@@ -5,6 +5,7 @@ import '../../../core/theme/app_radii.dart';
 import '../../../core/theme/ops_colors.dart';
 import '../../../core/widgets/state_views.dart';
 import '../../../core/widgets/status_chip.dart';
+import '../../../core/widgets/tab_shortcuts.dart';
 import '../../employee/application/employee_providers.dart';
 import '../../venues/application/venues_providers.dart';
 import '../application/floor_providers.dart';
@@ -115,6 +116,7 @@ class _FloorPlanScreenState extends ConsumerState<FloorPlanScreen> {
               onPressed: () => setState(() => _selectedTableIds.clear()),
             ),
         ],
+        bottom: tabShortcutsFor(ref, floorTabShortcuts),
       ),
       body: tablesStreamAsync.when(
         data: (tables) {

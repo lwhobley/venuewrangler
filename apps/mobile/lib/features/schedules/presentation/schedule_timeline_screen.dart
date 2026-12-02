@@ -9,6 +9,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/auth/auth_providers.dart';
 import '../../../core/theme/ops_colors.dart';
 import '../../../core/widgets/state_views.dart';
+import '../../../core/widgets/tab_shortcuts.dart';
 import '../../venues/application/venue_clock.dart';
 import '../../venues/application/venues_providers.dart';
 import '../../venues/presentation/venue_time_widgets.dart';
@@ -409,6 +410,7 @@ class _ScheduleTimelineScreenState
             onPressed: () => context.go('/schedules'),
           ),
         ],
+        bottom: tabShortcutsFor(ref, scheduleTabShortcuts),
       ),
       body: shiftsAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),

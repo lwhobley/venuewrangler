@@ -1,4 +1,5 @@
 import '../../../core/widgets/dialog_save_button.dart';
+import '../../../core/widgets/tab_shortcuts.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -50,9 +51,11 @@ class TaskListScreen extends ConsumerWidget {
           IconButton(
             icon: const Icon(Icons.view_kanban_outlined),
             tooltip: 'Task board',
-            onPressed: () => context.go('/tasks/board'),
+            // Replace, not go: Tasks is opened from More, and Back should still return there.
+            onPressed: () => context.replace('/tasks/board'),
           ),
         ],
+        bottom: tabShortcutsFor(ref, taskShortcuts),
       ),
       body: Column(
         children: [

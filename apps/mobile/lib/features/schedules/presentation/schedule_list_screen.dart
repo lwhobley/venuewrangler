@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/errors/app_error.dart';
+import '../../../core/widgets/tab_shortcuts.dart';
 import '../../../core/auth/auth_providers.dart';
 import '../../../core/widgets/show_dialog_disposing.dart';
 import '../../ai/application/ai_providers.dart';
@@ -45,6 +46,7 @@ class ScheduleListScreen extends ConsumerWidget {
             onPressed: () => context.go('/schedules/timeline'),
           ),
         ],
+        bottom: tabShortcutsFor(ref, scheduleTabShortcuts),
       ),
       body: Column(
         children: [

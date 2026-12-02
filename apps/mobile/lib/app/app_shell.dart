@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../core/theme/app_radii.dart';
+import '../features/notifications/application/notifications_providers.dart';
 
 /// The five top-level destinations, always one tap away. Each tab keeps its own navigation
 /// stack (StatefulShellRoute.indexedStack), so switching tabs and coming back returns you to
 /// where you were.
-class AppShell extends StatelessWidget {
+class AppShell extends ConsumerWidget {
   const AppShell({
     super.key,
     required this.navigationShell,
@@ -36,9 +38,9 @@ class AppShell extends StatelessWidget {
       label: 'Schedule',
     ),
     NavigationDestination(
-      icon: Icon(Icons.view_kanban_outlined),
-      selectedIcon: Icon(Icons.view_kanban),
-      label: 'Tasks',
+      icon: Icon(Icons.chat_bubble_outline),
+      selectedIcon: Icon(Icons.chat_bubble),
+      label: 'Chat',
     ),
     NavigationDestination(
       icon: Icon(Icons.apps_outlined),
@@ -77,7 +79,27 @@ class AppShell extends StatelessWidget {
   ];
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    // Home (always the first tab) carries the unread count, so new notifications are
+    // visible from every tab, not only on the Home screen's bell.
+    final unread = ref.watch(unreadNotificationsCountProvider);
+    final shown = [
+      for (var i = 0; i < destinations.length; i++)
+        i == 0 && unread > 0
+            ? NavigationDestination(
+                icon: Badge(
+                  label: Text(unread > 99 ? '99+' : '$unread'),
+                  child: destinations[i].icon,
+                ),
+                selectedIcon: Badge(
+                  label: Text(unread > 99 ? '99+' : '$unread'),
+                  child: destinations[i].selectedIcon ?? destinations[i].icon,
+                ),
+                label: destinations[i].label,
+                tooltip: '${destinations[i].label}, $unread unread',
+              )
+            : destinations[i],
+    ];
     return Scaffold(
       body: navigationShell,
       // Floating dark pill dock: the theme colours the bar, this gives it the capsule shape.
@@ -92,7 +114,7 @@ class AppShell extends StatelessWidget {
             removeBottom: true,
             child: NavigationBar(
               selectedIndex: navigationShell.currentIndex,
-              destinations: destinations,
+              destinations: shown,
               onDestinationSelected: (index) {
                 HapticFeedback.selectionClick();
                 // Re-tapping the current tab pops it back to its first screen.

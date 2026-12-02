@@ -451,10 +451,23 @@ StatefulShellRoute _fullShell(GlobalKey<NavigatorState> rootKey) {
           ),
         ],
       ),
-      // Tasks — opens on the board; /tasks is the list view.
+      // Chat
       StatefulShellBranch(
-        initialLocation: '/tasks/board',
         routes: [
+          GoRoute(
+            path: '/chat',
+            builder: (context, state) => const ChatScreen(),
+          ),
+        ],
+      ),
+      // More — the menu, plus every screen it opens (pushed, so Back returns to the menu).
+      // Tasks, checklists and incidents live here too; Home links to them as well.
+      StatefulShellBranch(
+        routes: [
+          GoRoute(
+            path: '/more',
+            builder: (context, state) => const MoreScreen(),
+          ),
           GoRoute(
             path: '/tasks',
             builder: (context, state) => const TaskListScreen(),
@@ -482,19 +495,6 @@ StatefulShellRoute _fullShell(GlobalKey<NavigatorState> rootKey) {
           GoRoute(
             path: '/incidents',
             builder: (context, state) => const IncidentListScreen(),
-          ),
-        ],
-      ),
-      // More
-      StatefulShellBranch(
-        routes: [
-          GoRoute(
-            path: '/more',
-            builder: (context, state) => const MoreScreen(),
-          ),
-          GoRoute(
-            path: '/chat',
-            builder: (context, state) => const ChatScreen(),
           ),
           GoRoute(
             path: '/inventory',

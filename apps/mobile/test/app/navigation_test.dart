@@ -6,6 +6,8 @@ import 'package:venuewrangler_mobile/app/app_shell.dart';
 import 'package:venuewrangler_mobile/app/router.dart';
 import 'package:venuewrangler_mobile/core/auth/auth_providers.dart';
 import 'package:venuewrangler_mobile/core/theme/app_theme.dart';
+import 'package:venuewrangler_mobile/core/widgets/tab_shortcuts.dart';
+import 'package:venuewrangler_mobile/features/notifications/application/notifications_providers.dart';
 import 'package:venuewrangler_mobile/features/venues/application/venues_providers.dart';
 import 'package:venuewrangler_mobile/features/venues/domain/venue.dart';
 
@@ -209,9 +211,13 @@ void main() {
     addTearDown(router.dispose);
 
     await tester.pumpWidget(
-      MaterialApp.router(theme: AppTheme.dark(), routerConfig: router),
+      ProviderScope(
+        overrides: [unreadNotificationsCountProvider.overrideWith((ref) => 0)],
+        child: MaterialApp.router(theme: AppTheme.dark(), routerConfig: router),
+      ),
     );
     expect(find.text('Home'), findsWidgets);
+    expect(find.byType(Badge), findsNothing);
     expect(find.byType(NavigationBar), findsOneWidget);
 
     await tester.tap(find.text('Floor'));
@@ -238,6 +244,116 @@ void main() {
     await tester.tap(find.text('Floor'));
     await tester.pumpAndSettle();
     expect(find.text('Floor page'), findsOneWidget);
+  });
+
+  testWidgets('manager tabs are Home, Floor, Schedule, Chat, More', (tester) async {
+    expect(
+      [for (final d in AppShell.fullDestinations) d.label],
+      ['Home', 'Floor', 'Schedule', 'Chat', 'More'],
+    );
+  });
+
+  testWidgets('the Home tab shows the unread notification count',
+      (tester) async {
+    final router = GoRouter(
+      initialLocation: '/',
+      routes: [
+        StatefulShellRoute.indexedStack(
+          builder: (context, state, shell) => AppShell(
+            navigationShell: shell,
+            destinations: AppShell.employeeDestinations,
+          ),
+          branches: [
+            for (final p in ['/', '/c', '/s', '/f', '/ch'])
+              StatefulShellBranch(
+                routes: [
+                  GoRoute(path: p, builder: (_, __) => const Scaffold()),
+                ],
+              ),
+          ],
+        ),
+      ],
+    );
+    addTearDown(router.dispose);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [unreadNotificationsCountProvider.overrideWith((ref) => 3)],
+        child: MaterialApp.router(theme: AppTheme.dark(), routerConfig: router),
+      ),
+    );
+    expect(find.byType(Badge), findsOneWidget);
+    expect(find.text('3'), findsOneWidget);
+  });
+
+  group('manager screens sit in the tab that shows them', () {
+    Future<GoRouter> managerRouter() async {
+      final container = ProviderContainer(
+        overrides: [
+          isSignedInProvider.overrideWithValue(true),
+          mfaChallengeRequiredProvider.overrideWithValue(false),
+          myVenueRoleProvider.overrideWith((ref) async => 'venue_manager'),
+          activeVenueProvider.overrideWith(
+            (ref) => Venue(
+              id: 'v',
+              organizationId: 'o',
+              name: 'Venue',
+              createdAt: DateTime(2026),
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      await container.read(myVenueRoleProvider.future);
+      return container.read(routerProvider);
+    }
+
+    /// Index of the shell branch whose routes include [path].
+    int branchOf(GoRouter router, String path) {
+      final shell = router.configuration.routes
+          .whereType<StatefulShellRoute>()
+          .single;
+      for (var i = 0; i < shell.branches.length; i++) {
+        bool has(List<RouteBase> routes, String prefix) => routes.any((r) {
+              if (r is! GoRoute) return false;
+              final full = r.path.startsWith('/')
+                  ? r.path
+                  : '${prefix == '/' ? '' : prefix}/${r.path}';
+              return full == path || has(r.routes, full);
+            });
+        if (has(shell.branches[i].routes, '')) return i;
+      }
+      return -1;
+    }
+
+    test('tab shortcuts and More items stay inside their own tab', () async {
+      final router = await managerRouter();
+      // Indexes match AppShell.fullDestinations.
+      const floor = 1, schedule = 2, chat = 3, more = 4;
+      for (final s in floorTabShortcuts) {
+        expect(branchOf(router, s.route), floor, reason: s.route);
+      }
+      for (final s in scheduleTabShortcuts) {
+        expect(branchOf(router, s.route), schedule, reason: s.route);
+      }
+      for (final s in taskShortcuts) {
+        expect(branchOf(router, s.route), more, reason: s.route);
+      }
+      expect(branchOf(router, '/tasks/board'), more);
+      expect(branchOf(router, '/chat'), chat);
+      for (final path in [
+        '/events',
+        '/inventory',
+        '/crm',
+        '/documents',
+        '/pos',
+        '/billing',
+        '/integrations',
+        '/settings',
+      ]) {
+        expect(branchOf(router, path), more, reason: path);
+      }
+    });
   });
 
   group('employee app', () {

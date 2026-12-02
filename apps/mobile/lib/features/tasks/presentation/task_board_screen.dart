@@ -10,6 +10,7 @@ import '../../../core/theme/app_radii.dart';
 import '../../../core/theme/ops_colors.dart';
 import '../../../core/widgets/state_views.dart';
 import '../../../core/widgets/status_chip.dart';
+import '../../../core/widgets/tab_shortcuts.dart';
 import '../../venues/application/venues_providers.dart';
 import '../../workforce/application/workforce_providers.dart';
 import '../../workforce/domain/workforce_models.dart';
@@ -166,9 +167,11 @@ class _TaskBoardScreenState extends ConsumerState<TaskBoardScreen> {
           IconButton(
             icon: const Icon(Icons.view_list_outlined),
             tooltip: 'List view',
-            onPressed: () => context.go('/tasks'),
+            // Replace, not go: Tasks is opened from More, and Back should still return there.
+            onPressed: () => context.replace('/tasks'),
           ),
         ],
+        bottom: tabShortcutsFor(ref, taskShortcuts),
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _create(venue.id),
