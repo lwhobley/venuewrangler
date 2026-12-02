@@ -58,6 +58,8 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
   final String? Function()? _currentUserId;
   late final Future<void> _loaded;
   bool _flushing = false;
+  bool _flushRequested = false;
+  String? _nextFlushUserId;
   int _queueGeneration = 0;
 
   // Every write to the store goes through this chain so two overlapping writes (an enqueue
@@ -192,92 +194,109 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
   /// Attempts every pending mutation once, in queue order (oldest first), so an earlier
   /// change to the same record is applied — and can be conflict-detected against — before a
   /// later one. Safe to call repeatedly (e.g. on every connectivity-restored event); a second
-  /// call while one is already running is a no-op.
+  /// call while one is already running schedules another pass.
   ///
   /// When auth is configured, only entries stamped for the current user run.
   /// Null-owner legacy rows are dropped on load / sign-out and are never flushed.
   Future<void> flush({String? onlyUserId}) async {
     final effectiveUserId = onlyUserId ?? _currentUserId?.call();
     if (_currentUserId != null && effectiveUserId == null) return;
-    if (_flushing) return;
+    if (_flushing) {
+      _flushRequested = true;
+      _nextFlushUserId = effectiveUserId;
+      return;
+    }
     _flushing = true;
     try {
-      await _loaded;
-      // Outcomes are recorded by id and applied to the queue as it is *after* the loop, not
-      // to the list this loop started from: handlers are awaited, and anything enqueued (or
-      // cleared by a sign-out) in the meantime must survive the flush.
-      final settled = <String>{};
-      final retried = <String, PendingMutation>{};
-      final newConflicts = <PendingMutation>[];
-      final generation = _queueGeneration;
-
-      for (final mutation in List<PendingMutation>.of(state.pending)) {
-        if (generation != _queueGeneration ||
-            (_currentUserId != null && _currentUserId() != effectiveUserId)) {
-          break;
-        }
-        if (!state.pending.any((m) => m.id == mutation.id) ||
-            mutation.isConflict ||
-            mutation.attemptCount >= kMaxMutationAttempts ||
-            (_currentUserId != null && mutation.userId != effectiveUserId) ||
-            (_currentUserId == null &&
-                mutation.userId != null &&
-                mutation.userId != effectiveUserId)) {
-          continue;
-        }
-        final handler = _handlers[mutation.kind];
-        if (handler == null) {
-          // No feature has registered a handler for this kind (e.g. an older app version
-          // queued it). Keep it rather than silently dropping someone's unsynced change.
-          continue;
-        }
-
-        final result = await _tryApply(handler, mutation);
-        if (result == null) {
-          // No answer from the server (still offline or the connection dropped). That is not
-          // an attempt: the mutation stays exactly as it was.
-          continue;
-        }
-        switch (result.outcome) {
-          case MutationOutcome.applied:
-            settled.add(mutation.id);
-          case MutationOutcome.conflict:
-            settled.add(mutation.id);
-            newConflicts.add(mutation.withConflict(result.message));
-          case MutationOutcome.retryableFailure:
-            final attempted = mutation.withIncrementedAttempt();
-            if (attempted.attemptCount >= kMaxMutationAttempts) {
-              // Moves out of pending (settled) and into conflicts, never both.
-              final conflicted = attempted.withConflict(
-                'This change reached the retry limit and needs your review.',
-              );
-              settled.add(mutation.id);
-              newConflicts.add(conflicted);
-            } else {
-              retried[mutation.id] = attempted;
-            }
-        }
-      }
-
-      // Runs even when the user or the queue generation changed mid-flush: whatever the server
-      // already applied must be removed now, or the next flush would replay it. Ids that a
-      // sign-out already cleared are simply absent from state and ignored below.
-      final queuedIds = {for (final m in state.pending) m.id};
-      state = state.copyWith(
-        pending: [
-          for (final m in state.pending)
-            if (!settled.contains(m.id)) retried[m.id] ?? m,
-        ],
-        conflicts: [
-          ...state.conflicts,
-          for (final c in newConflicts)
-            if (queuedIds.contains(c.id)) c,
-        ],
-      );
-      await _persist();
+      var userId = effectiveUserId;
+      do {
+        _flushRequested = false;
+        await _flushOnce(userId);
+        if (!mounted || !_flushRequested) break;
+        userId = _currentUserId == null ? _nextFlushUserId : _currentUserId();
+      } while (_currentUserId == null || userId != null);
     } finally {
       _flushing = false;
+      _nextFlushUserId = null;
     }
+  }
+
+  Future<void> _flushOnce(String? effectiveUserId) async {
+    await _loaded;
+    if (!mounted) return;
+    // Outcomes are recorded by id and applied to the queue as it is *after* the loop, not
+    // to the list this loop started from: handlers are awaited, and anything enqueued (or
+    // cleared by a sign-out) in the meantime must survive the flush.
+    final settled = <String>{};
+    final retried = <String, PendingMutation>{};
+    final newConflicts = <PendingMutation>[];
+    final generation = _queueGeneration;
+
+    for (final mutation in List<PendingMutation>.of(state.pending)) {
+      if (generation != _queueGeneration ||
+          (_currentUserId != null && _currentUserId() != effectiveUserId)) {
+        break;
+      }
+      if (!state.pending.any((m) => m.id == mutation.id) ||
+          mutation.isConflict ||
+          mutation.attemptCount >= kMaxMutationAttempts ||
+          (_currentUserId != null && mutation.userId != effectiveUserId) ||
+          (_currentUserId == null &&
+              mutation.userId != null &&
+              mutation.userId != effectiveUserId)) {
+        continue;
+      }
+      final handler = _handlers[mutation.kind];
+      if (handler == null) {
+        // No feature has registered a handler for this kind (e.g. an older app version
+        // queued it). Keep it rather than silently dropping someone's unsynced change.
+        continue;
+      }
+
+      final result = await _tryApply(handler, mutation);
+      if (!mounted) return;
+      if (result == null) {
+        // No answer from the server (still offline or the connection dropped). That is not
+        // an attempt: the mutation stays exactly as it was.
+        continue;
+      }
+      switch (result.outcome) {
+        case MutationOutcome.applied:
+          settled.add(mutation.id);
+        case MutationOutcome.conflict:
+          settled.add(mutation.id);
+          newConflicts.add(mutation.withConflict(result.message));
+        case MutationOutcome.retryableFailure:
+          final attempted = mutation.withIncrementedAttempt();
+          if (attempted.attemptCount >= kMaxMutationAttempts) {
+            // Moves out of pending (settled) and into conflicts, never both.
+            final conflicted = attempted.withConflict(
+              'This change reached the retry limit and needs your review.',
+            );
+            settled.add(mutation.id);
+            newConflicts.add(conflicted);
+          } else {
+            retried[mutation.id] = attempted;
+          }
+      }
+    }
+
+    // Runs even when the user or the queue generation changed mid-flush: whatever the server
+    // already applied must be removed now, or the next flush would replay it. Ids that a
+    // sign-out already cleared are simply absent from state and ignored below.
+    final queuedIds = {for (final m in state.pending) m.id};
+    state = state.copyWith(
+      pending: [
+        for (final m in state.pending)
+          if (!settled.contains(m.id)) retried[m.id] ?? m,
+      ],
+      conflicts: [
+        ...state.conflicts,
+        for (final c in newConflicts)
+          if (queuedIds.contains(c.id)) c,
+      ],
+    );
+    await _persist();
   }
 
   /// Returns the handler's result, or a thrown error converted to a retryable failure. Returns

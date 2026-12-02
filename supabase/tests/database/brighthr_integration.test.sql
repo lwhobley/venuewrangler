@@ -1,6 +1,6 @@
 -- pgTAP tests for the BrightHR integration (supabase/migrations/20261125100000).
 begin;
-select plan(18);
+select plan(23);
 
 insert into auth.users (id, email) values
   ('00000000-0000-0000-0000-000000000002', 'org-a-owner@example.com'),
@@ -173,6 +173,38 @@ select is(
   (select count(*)::int from public.brighthr_employee_mappings), 0,
   'deleting the membership removes the BrightHR link'
 );
+
+insert into public.brighthr_employee_mappings (connection_id, external_employee_id, staff_id)
+values ('30000000-0000-0000-0000-000000000001', 'bhr-1', '00000000-0000-0000-0000-000000000004');
+insert into public.brighthr_absences
+  (connection_id, external_absence_id, external_employee_id, absence_type, start_date, end_date)
+values
+  ('30000000-0000-0000-0000-000000000001', 'recent-linked', 'bhr-1', 'Holiday', current_date, current_date),
+  ('30000000-0000-0000-0000-000000000001', 'recent-unlinked', 'bhr-2', 'Holiday', current_date, current_date),
+  ('30000000-0000-0000-0000-000000000001', 'expired-linked', 'bhr-1', 'Holiday', current_date - 120, current_date - 120);
+
+set local role service_role;
+select is(
+  (select count(*)::int from public.claim_brighthr_sync_lease(1, '30000000-0000-0000-0000-000000000001')),
+  1, 'the first worker claims the connection');
+select is(
+  (select count(*)::int from public.claim_brighthr_sync_lease(1, '30000000-0000-0000-0000-000000000001')),
+  0, 'an overlapping worker cannot claim the same connection');
+select throws_ok(
+  $$ select public.prune_brighthr_sync_cache('30000000-0000-0000-0000-000000000001', now(), current_date - 90) $$,
+  '55000', 'BrightHR sync lease lost', 'only the lease owner can run cleanup');
+select lives_ok(
+  $$ select public.prune_brighthr_sync_cache(
+       '30000000-0000-0000-0000-000000000001',
+       (select sync_lease_until from public.brighthr_connections where id = '30000000-0000-0000-0000-000000000001'),
+       current_date - 90) $$,
+  'the current worker can prune using the authoritative mapping table');
+select results_eq(
+  $$ select external_absence_id from public.brighthr_absences
+     where external_absence_id in ('recent-linked', 'recent-unlinked', 'expired-linked') $$,
+  $$ values ('recent-linked'::text) $$,
+  'cleanup preserves a current linked absence and removes expired or unlinked ones');
+reset role;
 
 select * from finish();
 rollback;

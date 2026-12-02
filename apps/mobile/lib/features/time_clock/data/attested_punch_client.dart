@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/errors/app_error.dart';
 import '../../../core/errors/server_denials.dart';
+import '../../../core/errors/transport_failure.dart';
 import '../domain/time_entry.dart';
 
 /// Device proof for one punch request.
@@ -151,25 +152,12 @@ class AttestedPunchClient {
       final proof = await _proof.prove(payloadJson);
 
       punchSent = true;
-      final response = await _invoke({
+      return await _sendPunch({
         'action': 'punch',
         'payload_json': payloadJson,
         if (proof != null) 'platform': proof.platform,
         if (proof != null) 'evidence': proof.evidence,
       });
-      final entry = (response as Map?)?['entry'];
-      if (entry is! Map) {
-        // The punch may have been recorded; never fall back to a direct write here.
-        throw const UnknownError(_punchFailedMessage);
-      }
-      try {
-        return TimeEntry.fromJson(Map<String, dynamic>.from(entry));
-      } catch (_) {
-        // The server answered with an entry, so the punch was almost certainly recorded; only
-        // the reply could not be read. Saying "no connection" would invite a duplicate punch
-        // (review E12).
-        throw const UnknownError(_punchUnreadableMessage);
-      }
     } on FunctionException catch (error) {
       throw _map(error, serverMode: serverMode, punchSent: punchSent);
     } on AttestedPunchUnavailable {
@@ -177,9 +165,7 @@ class AttestedPunchClient {
     } on AppError {
       rethrow;
     } catch (_) {
-      // Transport failures (offline, timeout, socket) and malformed responses must surface as
-      // an AppError the screen can show; letting them escape left the spinner stopping with no
-      // message. Do not fall back to a direct write here: the punch may already have landed.
+      if (punchSent) throw const UnknownError(_punchUnreadableMessage);
       throw const NetworkError();
     }
   }
@@ -187,12 +173,39 @@ class AttestedPunchClient {
   bool _failClosed(String serverMode) =>
       _requireAttested || serverMode == 'enforce';
 
+  Future<TimeEntry> _sendPunch(Map<String, Object?> body) async {
+    try {
+      return _readPunch(await _invoke(body));
+    } on FunctionException catch (error) {
+      if (error.status != 408 && error.status < 500) rethrow;
+    } catch (error) {
+      if (error is! FormatException && !isTransportFailure(error)) rethrow;
+    }
+
+    // Replay the identical signed request. The server returns the receipt if
+    // the first submission committed before the response was interrupted.
+    try {
+      return _readPunch(await _invoke(body));
+    } catch (_) {
+      throw const UnknownError(_punchUnreadableMessage);
+    }
+  }
+
+  TimeEntry _readPunch(Object? response) {
+    final entry = response is Map ? response['entry'] : null;
+    if (entry is Map) {
+      try {
+        return TimeEntry.fromJson(Map<String, dynamic>.from(entry));
+      } catch (_) {
+        throw const FormatException('Invalid punch entry');
+      }
+    }
+    throw const FormatException('Missing punch entry');
+  }
+
   static const _punchUnreadableMessage =
       'Your punch was sent, but the app could not read the reply. Check your time entries '
       'before punching again.';
-
-  static const _punchFailedMessage =
-      'Could not record the punch. Please try again, or ask a manager to record your punch.';
 
   Object _map(
     FunctionException error, {
@@ -203,7 +216,8 @@ class AttestedPunchClient {
       return const PermissionDeniedError(venueGeofenceRequiredMessage);
     }
     final details = error.details;
-    final code = details is Map ? details['error'] as String? : null;
+    final rawCode = details is Map ? details['error'] : null;
+    final code = rawCode is String ? rawCode : null;
     switch (code) {
       case 'outside_geofence':
         return const PermissionDeniedError(

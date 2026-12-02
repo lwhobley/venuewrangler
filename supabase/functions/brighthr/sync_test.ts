@@ -51,8 +51,30 @@ async function buildAdmin(opts: {
       return Promise.resolve({ data: null, error: null });
     },
     from: (table: string) => ({
-      select: () => ({
-        eq: () => ({
+      select: () => {
+        let paged = false;
+        const rows = () => {
+          if (table === "brighthr_employee_mappings" && !paged) {
+            return opts.mappings ?? [
+              {
+                external_employee_id: "emp-1,weird)id",
+                staff_id: "staff-1",
+                external_reference_synced_at: "2026-12-01T00:00:00.000Z",
+                data_synced_at: null,
+              },
+            ];
+          }
+          return [];
+        };
+        const builder = {
+          eq: () => builder,
+          lt: () => builder,
+          order: () => builder,
+          limit: () => builder,
+          gt: () => {
+            paged = true;
+            return builder;
+          },
           maybeSingle: () =>
             Promise.resolve({
               data: table === "brighthr_connections"
@@ -66,20 +88,11 @@ async function buildAdmin(opts: {
                 : null,
               error: null,
             }),
-          order: () =>
-            Promise.resolve({
-              data: opts.mappings ?? [
-                {
-                  external_employee_id: "emp-1,weird)id",
-                  staff_id: "staff-1",
-                  external_reference_synced_at: "2026-12-01T00:00:00.000Z",
-                  data_synced_at: null,
-                },
-              ],
-              error: null,
-            }),
-        }),
-      }),
+          then: (resolve: (v: { data: unknown[]; error: null }) => void) =>
+            resolve({ data: rows(), error: null }),
+        };
+        return builder;
+      },
       insert: () => ({
         select: () => ({
           single: () => Promise.resolve({ data: { id: "run-1" }, error: null }),
@@ -111,6 +124,10 @@ async function buildAdmin(opts: {
           },
           gte: (col: string, val: unknown) => {
             filters.push(["gte", col, val]);
+            return builder;
+          },
+          in: (col: string, val: unknown) => {
+            filters.push(["in", col, val]);
             return builder;
           },
           then: (resolve: (v: { error: typeof error }) => void) => resolve({ error }),

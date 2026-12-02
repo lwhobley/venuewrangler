@@ -204,6 +204,36 @@ void main() {
       expect(store.saved.map((m) => m.id), ['arrived-during-sync']);
     });
 
+    test('a reconnect during a flush gives pending writes a follow-up pass',
+        () async {
+      final store = _InMemoryOfflineQueueStore();
+      final started = Completer<void>();
+      final reconnect = Completer<void>();
+      var calls = 0;
+      final controller = OfflineQueueController(store, {
+        'test_kind': (_) async {
+          if (++calls == 1) {
+            started.complete();
+            await reconnect.future;
+            throw const SocketException('connection dropped');
+          }
+          return const MutationResult(MutationOutcome.applied);
+        },
+      });
+      addTearDown(controller.dispose);
+      await controller.enqueue(_mutation());
+
+      final flushing = controller.flush();
+      await started.future;
+      await controller.flush();
+      reconnect.complete();
+      await flushing;
+
+      expect(calls, 2);
+      expect(controller.state.pending, isEmpty);
+      expect(store.saved, isEmpty);
+    });
+
     test('clearAll during a flush is not undone when the flush finishes',
         () async {
       final store = _InMemoryOfflineQueueStore();

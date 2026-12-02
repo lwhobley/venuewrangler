@@ -348,19 +348,24 @@ async function handleLink(
       staffId,
     );
     const nowIso = new Date().toISOString();
-    await admin.from("brighthr_employee_mappings")
+    const { error: mappingError } = await admin.from("brighthr_employee_mappings")
       .update({ external_reference_synced_at: nowIso })
       .eq("connection_id", connection.id).eq("external_employee_id", externalEmployeeId).eq("staff_id", staffId);
-    await admin.from("brighthr_employees")
+    if (mappingError) throw mappingError;
+    const { error: employeeError } = await admin.from("brighthr_employees")
       .update({ external_reference: staffId })
       .eq("connection_id", connection.id).eq("external_employee_id", externalEmployeeId);
+    if (employeeError) throw employeeError;
     referenceWritten = true;
   } catch (error) {
     console.error("brighthr: external reference write failed", error instanceof BrightHrError ? error.code : error);
   }
   // Pull this employee's absences and clockings on the next scheduled pass.
-  await admin.from("brighthr_connections").update({ next_sync_at: new Date().toISOString() })
+  const { error: scheduleError } = await admin.from("brighthr_connections").update({ next_sync_at: new Date().toISOString() })
     .eq("id", connection.id);
+  if (scheduleError) {
+    console.error("brighthr: failed to schedule employee sync", scheduleError.code);
+  }
   return jsonResponse({ linked: true, external_reference_written: referenceWritten });
 }
 
@@ -392,20 +397,26 @@ async function handleDispatch(
     const started = Date.now();
     for (const { connection_id, lease_until } of connections) {
       const remaining = DISPATCH_TIME_BUDGET_MS - (Date.now() - started);
-      if (remaining < 15_000) {
-        // Release our lease so the next dispatch picks it up straight away, without touching
-        // any newer lease if ours already expired.
-        await admin.from("brighthr_connections")
-          .update({ sync_lease_until: null })
-          .eq("id", connection_id)
-          .eq("sync_lease_until", lease_until);
-        continue;
+      // One connection's failure must not stop the rest of the batch.
+      try {
+        if (remaining < 15_000) {
+          // Release our lease so the next dispatch picks it up straight away, without touching
+          // any newer lease if ours already expired.
+          const { error } = await admin.from("brighthr_connections")
+            .update({ sync_lease_until: null })
+            .eq("id", connection_id)
+            .eq("sync_lease_until", lease_until);
+          if (error) throw error;
+          continue;
+        }
+        await deps.syncConnection(admin, connection_id, "scheduled", {
+          ...syncOptions(encryptionKey, deps),
+          leaseUntil: lease_until,
+          timeBudgetMs: remaining - 10_000,
+        });
+      } catch (error) {
+        console.error("brighthr: scheduled sync failed", error);
       }
-      await deps.syncConnection(admin, connection_id, "scheduled", {
-        ...syncOptions(encryptionKey, deps),
-        leaseUntil: lease_until,
-        timeBudgetMs: remaining - 10_000,
-      });
     }
   })();
   await deps.runInBackground(work);

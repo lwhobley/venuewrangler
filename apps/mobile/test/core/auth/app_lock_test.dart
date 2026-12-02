@@ -9,9 +9,14 @@ class _MemStore implements AppLockStore {
   AppPinRecord? record;
   int failures = 0;
   bool cleared = false;
+  bool failReads = false;
+  bool failWrites = false;
 
   @override
-  Future<AppPinRecord?> loadRecord() async => record;
+  Future<AppPinRecord?> loadRecord() async {
+    if (failReads) throw StateError('storage unavailable');
+    return record;
+  }
 
   @override
   Future<void> saveRecord(AppPinRecord r) async => record = r;
@@ -20,7 +25,10 @@ class _MemStore implements AppLockStore {
   Future<int> loadFailures() async => failures;
 
   @override
-  Future<void> saveFailures(int f) async => failures = f;
+  Future<void> saveFailures(int f) async {
+    if (failWrites) throw StateError('storage unavailable');
+    failures = f;
+  }
 
   @override
   Future<void> clear() async {
@@ -106,6 +114,16 @@ void main() {
       expect(state.failures, 2);
     });
 
+    test('unreadable storage requires sign-in for restored sessions', () async {
+      final store = _MemStore()..failReads = true;
+      final state = await loadInitialAppLockState(
+        store: store,
+        session: _session('user-1'),
+      );
+      expect(state.hasPin, isFalse);
+      expect(state.locked, isTrue);
+    });
+
     test('drops a PIN that belongs to someone else or to no session', () async {
       for (final session in [_session('user-2'), null]) {
         final store = _MemStore()..record = await _record('2580');
@@ -157,6 +175,16 @@ void main() {
       expect(result, AppUnlockResult.unlocked);
       expect(c.read(appLockProvider).locked, isFalse);
       expect(store.failures, 0);
+    });
+
+    test('a failed counter write keeps the restored session locked', () async {
+      final c = await containerWith(failures: 3);
+      store.failWrites = true;
+      await expectLater(
+        c.read(appLockProvider.notifier).unlock('2580'),
+        throwsStateError,
+      );
+      expect(c.read(appLockProvider).locked, isTrue);
     });
 
     test('wrong PINs are counted and persisted', () async {

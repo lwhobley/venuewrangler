@@ -25,6 +25,15 @@ screenshot (with no secrets visible) as SOC 2 evidence.
 
 Existing users are not forced to meet the new policy until they next change their password.
 
+### Staff imports
+
+The BrightHR importer sends invitations through the same authorized Edge Function as the
+app. A recipient accepts with a confirmed email address before receiving venue membership.
+If an earlier import distributed a shared starting password, use its import roster to identify
+those accounts and have affected staff reset through their own email address. Revoke existing
+sessions for accounts whose starting passwords were still in use. The legacy Flutter
+`must_change_password` flag is user metadata and cannot establish who changed a password.
+
 ## 2. Bot protection: Cloudflare Turnstile (Authentication -> Attack Protection)
 
 1. In the Cloudflare dashboard create a **Turnstile** widget (Managed mode) for the hostnames

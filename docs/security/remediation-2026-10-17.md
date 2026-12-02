@@ -78,8 +78,10 @@ update app_hidden.platform_settings set ai_monthly_org_budget_usd = 10;
 1. Deploy the migrations and the `time-clock-punch` function (mode `observe`, the default).
 2. Ship app builds that include the per-punch proof. Android needs the Google Cloud project
    number linked to the Play Console app at build time:
-   `--dart-define=PLAY_INTEGRITY_PROJECT_NUMBER=<number>`; `PLAY_INTEGRITY_SERVICE_ACCOUNT_JSON`
-   and `APP_ATTEST_TEAM_ID` / `APP_ATTEST_BUNDLE_ID` must be set as function secrets.
+   `--dart-define=PLAY_INTEGRITY_PROJECT_NUMBER=<number>`; `PLAY_INTEGRITY_PACKAGE_NAME`
+   (`com.venuewrangler.app`), `PLAY_INTEGRITY_SERVICE_ACCOUNT_JSON` and `APP_ATTEST_TEAM_ID` /
+   `APP_ATTEST_BUNDLE_ID` must be set as function secrets. Without the two Play Integrity secrets
+   every Android punch is reported `play_integrity_not_configured`.
    Local/dev builds leave `TIME_CLOCK_REQUIRE_ATTESTED` unset/false so a missing edge function
    can still fall back to a direct write while you iterate.
 3. On a real iPhone and a real Android phone, clock in and check the response and the row:

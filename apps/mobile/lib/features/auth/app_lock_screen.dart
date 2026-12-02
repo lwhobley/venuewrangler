@@ -71,19 +71,25 @@ class _AppLockScreenState extends ConsumerState<AppLockScreen> {
       _busy = true;
       _error = null;
     });
-    final result = await ref.read(appLockProvider.notifier).unlock(pin);
-    if (!mounted) return;
-    _pin.clear();
-    setState(() {
-      _busy = false;
-      _error = switch (result) {
-        AppUnlockResult.wrongPin => _wrongPinMessage(),
-        AppUnlockResult.signOutFailed =>
-          'Too many wrong PINs. Connect to the internet and tap '
-              '"Sign in with password".',
-        _ => null,
-      };
-    });
+    try {
+      final result = await ref.read(appLockProvider.notifier).unlock(pin);
+      if (!mounted) return;
+      _pin.clear();
+      setState(() => _error = switch (result) {
+            AppUnlockResult.wrongPin => _wrongPinMessage(),
+            AppUnlockResult.signOutFailed =>
+              'Too many wrong PINs. Connect to the internet and tap '
+                  '"Sign in with password".',
+            _ => null,
+          });
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error =
+            'Could not verify your PIN. Try again or sign in with your password.');
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   String _wrongPinMessage() {
@@ -111,7 +117,8 @@ class _AppLockScreenState extends ConsumerState<AppLockScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final exhausted = ref.watch(appLockProvider).attemptsLeft == 0;
+    final lock = ref.watch(appLockProvider);
+    final exhausted = lock.attemptsLeft == 0;
     return PopScope(
       canPop: false,
       child: Scaffold(
@@ -132,27 +139,28 @@ class _AppLockScreenState extends ConsumerState<AppLockScreen> {
                     ),
                     const SizedBox(height: 16),
                     Text(
-                      'Enter your PIN',
+                      lock.hasPin ? 'Enter your PIN' : 'Sign in again',
                       textAlign: TextAlign.center,
                       style: theme.textTheme.headlineSmall,
                     ),
                     const SizedBox(height: 16),
-                    TextField(
-                      key: const Key('app-lock-pin'),
-                      controller: _pin,
-                      autofocus: true,
-                      enabled: !_busy && !exhausted,
-                      obscureText: true,
-                      keyboardType: TextInputType.number,
-                      inputFormatters: [
-                        FilteringTextInputFormatter.digitsOnly,
-                        LengthLimitingTextInputFormatter(6),
-                      ],
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.headlineSmall,
-                      decoration: const InputDecoration(labelText: 'PIN'),
-                      onSubmitted: (_) => _submit(),
-                    ),
+                    if (lock.hasPin)
+                      TextField(
+                        key: const Key('app-lock-pin'),
+                        controller: _pin,
+                        autofocus: true,
+                        enabled: !_busy && !exhausted,
+                        obscureText: true,
+                        keyboardType: TextInputType.number,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                          LengthLimitingTextInputFormatter(6),
+                        ],
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.headlineSmall,
+                        decoration: const InputDecoration(labelText: 'PIN'),
+                        onSubmitted: (_) => _submit(),
+                      ),
                     if (_error != null) ...[
                       const SizedBox(height: 12),
                       Text(
@@ -162,20 +170,24 @@ class _AppLockScreenState extends ConsumerState<AppLockScreen> {
                       ),
                     ],
                     const SizedBox(height: 16),
-                    FilledButton(
-                      onPressed: _busy || exhausted ? null : _submit,
-                      child: _busy
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Text('Unlock'),
-                    ),
+                    if (lock.hasPin)
+                      FilledButton(
+                        onPressed: _busy || exhausted ? null : _submit,
+                        child: _busy
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Text('Unlock'),
+                      ),
                     const SizedBox(height: 8),
                     TextButton(
                       onPressed: _busy ? null : _usePassword,
-                      child: const Text('Forgot PIN? Sign in with password'),
+                      child: Text(lock.hasPin
+                          ? 'Forgot PIN? Sign in with password'
+                          : 'Sign in with password'),
                     ),
                   ],
                 ),

@@ -154,14 +154,26 @@ class AppLockStore {
 
   final SecureSessionStorage _storage;
 
-  Future<AppPinRecord?> loadRecord() async =>
-      AppPinRecord.decode(await _storage.read(appLockPinStorageKey));
+  Future<AppPinRecord?> loadRecord() async {
+    final raw = await _storage.read(appLockPinStorageKey);
+    final record = AppPinRecord.decode(raw);
+    if (raw != null && record == null) {
+      throw const FormatException('Invalid stored PIN record');
+    }
+    return record;
+  }
 
   Future<void> saveRecord(AppPinRecord record) =>
       _storage.write(appLockPinStorageKey, record.encode());
 
-  Future<int> loadFailures() async =>
-      int.tryParse(await _storage.read(appLockFailuresStorageKey) ?? '') ?? 0;
+  Future<int> loadFailures() async {
+    final raw = await _storage.read(appLockFailuresStorageKey);
+    final failures = raw == null ? 0 : int.tryParse(raw);
+    if (failures == null || failures < 0) {
+      throw const FormatException('Invalid PIN attempt counter');
+    }
+    return failures;
+  }
 
   Future<void> saveFailures(int failures) => failures == 0
       ? _storage.delete(appLockFailuresStorageKey)
@@ -227,8 +239,9 @@ Future<AppLockState> loadInitialAppLockState({
       failures: await store.loadFailures(),
     );
   } catch (_) {
-    // Storage unreadable: no PIN rather than a lock nobody can open.
-    return AppLockState.none;
+    return session == null
+        ? AppLockState.none
+        : const AppLockState(locked: true);
   }
 }
 
@@ -256,12 +269,11 @@ class AppLockController extends Notifier<AppLockState> {
   Future<AppUnlockResult> unlock(String pin) async {
     final record = state.record;
     if (record == null) {
-      state = state.copyWith(locked: false);
-      return AppUnlockResult.unlocked;
+      return state.locked ? signOut() : AppUnlockResult.unlocked;
     }
     if (state.failures < kAppLockMaxFailures && await record.matches(pin)) {
-      state = state.copyWith(locked: false, failures: 0);
       await _store.saveFailures(0);
+      state = state.copyWith(locked: false, failures: 0);
       return AppUnlockResult.unlocked;
     }
     final failures = state.failures + 1;

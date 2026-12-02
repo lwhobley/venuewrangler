@@ -18,6 +18,14 @@ const CREDENTIAL_ERROR_BACKOFF_MS = 6 * 60 * 60 * 1000;
 const RETENTION_DAYS = 90;
 const DEFAULT_TIME_BUDGET_MS = 100_000;
 const UPSERT_CHUNK = 500;
+const MAPPING_PAGE_SIZE = 250;
+
+type EmployeeMapping = {
+  external_employee_id: string;
+  staff_id: string;
+  external_reference_synced_at: string | null;
+  data_synced_at: string | null;
+};
 
 export interface SyncResult {
   status: "succeeded" | "partial" | "failed";
@@ -63,6 +71,27 @@ async function upsertChunks(
   }
 }
 
+async function listMappings(admin: SupabaseClient, connectionId: string): Promise<EmployeeMapping[]> {
+  const mappings: EmployeeMapping[] = [];
+  let cursor: string | undefined;
+  for (;;) {
+    let query = admin.from("brighthr_employee_mappings")
+      .select("external_employee_id, staff_id, external_reference_synced_at, data_synced_at")
+      .eq("connection_id", connectionId)
+      .order("external_employee_id")
+      .limit(MAPPING_PAGE_SIZE);
+    if (cursor !== undefined) query = query.gt("external_employee_id", cursor);
+    const { data, error } = await query;
+    if (error) throw error;
+    if (!data?.length) break;
+    mappings.push(...data);
+    cursor = data[data.length - 1].external_employee_id;
+  }
+  return mappings.sort((a, b) =>
+    (a.data_synced_at ?? "").localeCompare(b.data_synced_at ?? "")
+  );
+}
+
 export async function syncConnection(
   admin: SupabaseClient,
   connectionId: string,
@@ -84,6 +113,7 @@ export async function syncConnection(
     .from("brighthr_connections")
     .select("id, venue_id, client_id, encrypted_client_secret, venues(timezone)")
     .eq("id", connectionId)
+    .eq("sync_lease_until", opts.leaseUntil)
     .maybeSingle();
   if (connectionError) throw connectionError;
   if (!connection) return { ...result, status: "failed", errorCode: "not_found" };
@@ -92,7 +122,7 @@ export async function syncConnection(
   const venue = connection.venues as { timezone?: string } | { timezone?: string }[] | null;
   const venueTimeZone = (Array.isArray(venue) ? venue[0]?.timezone : venue?.timezone) ?? "UTC";
 
-  const { data: run } = await admin
+  const { data: run, error: runError } = await admin
     .from("brighthr_sync_runs")
     .insert({ connection_id: connectionId, trigger })
     .select("id")
@@ -104,6 +134,7 @@ export async function syncConnection(
   };
 
   try {
+    if (runError) throw runError;
     const clientSecret = await decryptToken(connection.encrypted_client_secret as string, opts.encryptionKey, {
       venueId,
       provider: "brighthr",
@@ -146,19 +177,16 @@ export async function syncConnection(
     }
 
     // 2 + 3. Linked employees.
-    const { data: mappings, error: mappingError } = await admin
-      .from("brighthr_employee_mappings")
-      .select("external_employee_id, staff_id, external_reference_synced_at, data_synced_at")
-      .eq("connection_id", connectionId)
-      .order("data_synced_at", { ascending: true, nullsFirst: true });
-    if (mappingError) throw mappingError;
+    const mappings = await listMappings(admin, connectionId);
 
     const referenceById = new Map(employees.map((e) => [e.externalEmployeeId, e.externalReference]));
-    const linkedIds = (mappings ?? []).map((m) => m.external_employee_id as string);
 
-    for (const mapping of mappings ?? []) {
-      const employeeId = mapping.external_employee_id as string;
-      const staffId = mapping.staff_id as string;
+    for (const mapping of mappings) {
+      if (now() - startedAt > budget) {
+        markPartial("time_budget_exhausted");
+        break;
+      }
+      const { external_employee_id: employeeId, staff_id: staffId } = mapping;
       if (referenceById.get(employeeId) === staffId && mapping.external_reference_synced_at) continue;
       try {
         await client.setExternalReference(employeeId, staffId);
@@ -182,7 +210,7 @@ export async function syncConnection(
     const clockingFrom = isoDate(today - 14 * 86_400_000);
     const clockingTo = isoDate(today + 86_400_000);
 
-    for (const employeeId of linkedIds) {
+    for (const { external_employee_id: employeeId, staff_id: staffId } of mappings) {
       if (now() - startedAt > budget) {
         markPartial("time_budget_exhausted");
         break;
@@ -234,7 +262,8 @@ export async function syncConnection(
 
         const { error: updateMappingError } = await admin.from("brighthr_employee_mappings")
           .update({ data_synced_at: rowSyncedAt })
-          .eq("connection_id", connectionId).eq("external_employee_id", employeeId);
+          .eq("connection_id", connectionId).eq("external_employee_id", employeeId)
+          .eq("staff_id", staffId);
         if (updateMappingError) throw updateMappingError;
 
         result.absences += absences.length;
@@ -269,6 +298,20 @@ export async function syncConnection(
   }
 
   const finishedAt = new Date(now()).toISOString();
+  if (run?.id) {
+    const { error } = await admin.from("brighthr_sync_runs").update({
+      status: result.status,
+      employees_synced: result.employees,
+      absences_synced: result.absences,
+      clockings_synced: result.clockings,
+      error_code: result.errorCode,
+      finished_at: finishedAt,
+    }).eq("id", run.id);
+    if (error) {
+      console.error("brighthr: could not save sync run", error.code);
+      if (result.status === "succeeded") markPartial("sync_run_write_failed");
+    }
+  }
   const credentialFailure = result.errorCode === "invalid_credentials" || result.errorCode === "forbidden";
   const nextSyncMs = result.status === "succeeded"
     ? SYNC_INTERVAL_MS

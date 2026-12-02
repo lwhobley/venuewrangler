@@ -146,18 +146,33 @@ async function handle(req: Request): Promise<Response> {
     throw error;
   }
   const payloadJson = body.payload_json as string;
+  const nonceHash = await sha256Hex(utf8(payload.nonce));
+  const requestHash = await sha256Hex(utf8(payloadJson));
 
   // Single-use nonce: spent before any other work so a failed verification cannot be retried
   // with the same proof.
   const { data: nonceOk, error: nonceError } = await serviceClient.rpc("consume_punch_nonce", {
     p_user_id: userId,
-    p_nonce_hash: await sha256Hex(utf8(payload.nonce)),
+    p_nonce_hash: nonceHash,
   });
   if (nonceError) {
     console.error("consume_punch_nonce failed", nonceError);
     return json({ error: "challenge_unavailable" }, 503);
   }
-  if (nonceOk !== true) return json({ error: "nonce_invalid_or_expired" }, 409);
+  if (nonceOk !== true) {
+    const { data: entry, error } = await serviceClient.rpc("read_attested_punch_receipt", {
+      p_user_id: userId,
+      p_nonce_hash: nonceHash,
+      p_request_hash: requestHash,
+    });
+    if (error) {
+      console.error("read_attested_punch_receipt failed", error);
+      return json({ error: "receipt_unavailable" }, 503);
+    }
+    if (!entry) return json({ error: "nonce_invalid_or_expired" }, 409);
+    const verified = payload.kind === "in" ? entry.clock_in_attested : entry.clock_out_attested;
+    return json({ status: verified ? "verified" : "unverified", reason: "already_recorded", entry });
+  }
 
   const mode = attestationMode();
   let attested = false;
@@ -183,7 +198,7 @@ async function handle(req: Request): Promise<Response> {
     return json({ error: "attestation_failed", reason }, 403);
   }
 
-  const { data: entry, error: punchError } = await serviceClient.rpc("record_attested_punch", {
+  const { data: entry, error: punchError } = await serviceClient.rpc("record_attested_punch_with_receipt", {
     p_user_id: userId,
     p_venue_id: payload.venue_id,
     p_kind: payload.kind,
@@ -192,6 +207,8 @@ async function handle(req: Request): Promise<Response> {
     p_accuracy_m: payload.accuracy_m,
     p_mocked: payload.mocked,
     p_attested: attested,
+    p_nonce_hash: nonceHash,
+    p_request_hash: requestHash,
     ...(payload.shift_id ? { p_shift_id: payload.shift_id } : {}),
   });
   if (punchError) return punchErrorResponse(punchError);
