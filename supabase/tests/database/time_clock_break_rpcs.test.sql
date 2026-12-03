@@ -1,5 +1,5 @@
 -- pgTAP tests for start/end break RPCs and attested punch shift_id
--- (20261123160000_time_clock_break_rpcs_and_shift.sql).
+-- (20261123155948_time_clock_break_rpcs_and_shift.sql).
 
 begin;
 select plan(10);

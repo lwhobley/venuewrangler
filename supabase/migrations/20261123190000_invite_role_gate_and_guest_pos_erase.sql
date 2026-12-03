@@ -12,7 +12,7 @@
 --      member's current role and the invited role. A re-invite that reconciles a pending
 --      invite records the re-inviter as invited_by, so the check follows whoever set the role.
 --
---   2. Guest erasure regression. 20261123150002 (M5) switched the pos_checks scrub in
+--   2. Guest erasure regression. 20261123155917 (M5) switched the pos_checks scrub in
 --      erase_guest to `guest_id = v_g.id`, but nothing writes pos_checks.guest_id (no backfill,
 --      toast-pos does not set it), so erasure left every POS check's guest_name/raw_payload
 --      intact. Scrub linked checks by id, and checks that were never linked by the previous
@@ -93,7 +93,7 @@ create policy invites_insert_managers on public.invites
 -- them as invited_by: accept_invite checks the inviter's authority, and keeping the original
 -- sender would both block a legitimate upgrade (manager invited as staff, admin re-invites as
 -- venue_manager) and let a manager borrow an admin's authority by editing the admin's invite.
--- Same body as 20261123170000, except the reconcile path may set invited_by to the caller.
+-- Same body as 20261123160000 (roster_legal_name_and_invite_reconcile), except the reconcile path may set invited_by to the caller.
 create or replace function app_hidden.enforce_invite_revoke_only()
 returns trigger
 language plpgsql

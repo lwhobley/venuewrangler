@@ -1,5 +1,5 @@
 -- pgTAP: H9 / M6 AI reservation commit caps + entitlement in reserve_ai_budget
--- (20261123150000_ai_budget_commit_caps_and_entitlement.sql).
+-- (20261123155517_ai_budget_commit_caps_and_entitlement.sql).
 
 begin;
 select plan(16);
