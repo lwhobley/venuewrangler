@@ -17,6 +17,8 @@ abstract interface class NotificationsRepository {
     int limit = 50,
   });
 
+  Future<int> unreadCount({required String venueId});
+
   Future<void> markAsRead({required String notificationId});
 
   Future<void> markAllAsRead({required String venueId});
@@ -104,6 +106,14 @@ class SupabaseNotificationsRepository implements NotificationsRepository {
     } catch (e) {
       throw UnknownError('Unexpected error loading notifications: $e');
     }
+  }
+
+  @override
+  Future<int> unreadCount({required String venueId}) async {
+    return await _client.rpc<int>(
+      'unread_notification_count_for_me',
+      params: {'p_venue_id': venueId},
+    );
   }
 
   @override

@@ -57,6 +57,19 @@ function str(value: unknown, max = 500): string | null {
   return trimmed.length === 0 ? null : trimmed.slice(0, max);
 }
 
+// Sync prunes missing rows, so an incomplete snapshot must fail before any pruning.
+function parseSnapshot<T>(rows: unknown[], parse: (row: unknown) => T | null): T[] {
+  const ids = new Set<string>();
+  return rows.map((row) => {
+    const id = isObject(row) && typeof row.id === "string" ? row.id.trim() : "";
+    if (!id || id.length > 100 || ids.has(id)) throw new BrightHrError("bad_response");
+    ids.add(id);
+    const parsed = parse(row);
+    if (parsed === null) throw new BrightHrError("bad_response");
+    return parsed;
+  });
+}
+
 export class BrightHrClient {
   private readonly fetchFn: typeof fetch;
   private readonly tokenUrl: string;
@@ -179,16 +192,14 @@ export class BrightHrClient {
 
   async listEmployees(): Promise<BrightHrEmployee[]> {
     const raw = await this.queryAll("/employees/v1/query", {});
-    return raw.map(parseEmployee).filter((e): e is BrightHrEmployee => e !== null);
+    return parseSnapshot(raw, parseEmployee);
   }
 
   async listAbsences(employeeId: string, from: string, to: string): Promise<BrightHrAbsence[]> {
     const raw = await this.queryAll("/absences/v1/query", {
       filters: { employeeId, from, to },
     });
-    return raw
-      .map((item) => parseAbsence(item, employeeId))
-      .filter((a): a is BrightHrAbsence => a !== null);
+    return parseSnapshot(raw, (item) => parseAbsence(item, employeeId));
   }
 
   async listClockings(
@@ -200,9 +211,7 @@ export class BrightHrClient {
     const raw = await this.queryAll("/blip/v1/clockings/query", {
       filters: { employeeId, from, to },
     });
-    return raw
-      .map((item) => parseClocking(item, employeeId, fallbackTimeZone))
-      .filter((c): c is BrightHrClocking => c !== null);
+    return parseSnapshot(raw, (item) => parseClocking(item, employeeId, fallbackTimeZone));
   }
 
   async setExternalReference(employeeId: string, externalReference: string): Promise<void> {

@@ -38,10 +38,8 @@ String passwordResetRedirectFor({
   if (isWeb) return '$webOrigin/app/';
   return switch (platform) {
     TargetPlatform.iOS => kPasswordResetUniversalLink,
-    // TODO(F06): use kPasswordResetUniversalLink on Android too once
-    // site/.well-known/assetlinks.json lists the Play App Signing certificate, so App Links
-    // verify; see site/.well-known/assetlinks.json.NEEDS_REAL_FINGERPRINT.md. Until then an
-    // unverified https link could open a browser or a disambiguation dialog instead of the app.
+    // Keep the existing Android recovery redirect until the HTTPS recovery flow
+    // has been tested end to end with a Play-installed build.
     _ => kPasswordResetRedirect,
   };
 }

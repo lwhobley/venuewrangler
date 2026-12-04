@@ -64,30 +64,30 @@ select results_eq(
 -- record_attested_punch (service role): attested in/out, membership check, flags.
 -- ---------------------------------------------------------------------------
 set local role service_role;
-select public.issue_punch_nonce('d1000000-0000-0000-0000-000000000003', repeat('a', 64));
-select ok(public.consume_punch_nonce('d1000000-0000-0000-0000-000000000003', repeat('a', 64)),
+select public.issue_punch_nonce('d1000000-0000-0000-0000-000000000003', repeat('c', 64));
+select ok(public.consume_punch_nonce('d1000000-0000-0000-0000-000000000003', repeat('c', 64)),
   'the initial punch consumes its challenge');
 select lives_ok(
   $$ select public.record_attested_punch_with_receipt(
        'd1000000-0000-0000-0000-000000000003', 'd3000000-0000-0000-0000-0000000000a1',
-       'in', 29.7604, -95.3698, 12.0, false, true, repeat('a', 64), repeat('b', 64)) $$,
+       'in', 29.7604, -95.3698, 12.0, false, true, repeat('c', 64), repeat('d', 64)) $$,
   'an attested clock-in is recorded for the verified user');
 select is(
-  public.read_attested_punch_receipt('d1000000-0000-0000-0000-000000000003', repeat('a', 64), repeat('b', 64))->>'id',
-  (select id::text from public.time_entries where user_id = 'd1000000-0000-0000-0000-000000000003'),
+  public.read_attested_punch_receipt('d1000000-0000-0000-0000-000000000003', repeat('c', 64), repeat('d', 64))->>'id',
+  (select receipt_entry_id::text from public.punch_nonces where nonce_hash = repeat('c', 64)),
   'a retry can retrieve the committed entry');
-select ok(not public.consume_punch_nonce('d1000000-0000-0000-0000-000000000003', repeat('a', 64)),
+select ok(not public.consume_punch_nonce('d1000000-0000-0000-0000-000000000003', repeat('c', 64)),
   'retrieving a receipt does not reopen the nonce');
 select ok(
-  public.read_attested_punch_receipt('d1000000-0000-0000-0000-000000000003', repeat('a', 64), repeat('c', 64)) is null,
+  public.read_attested_punch_receipt('d1000000-0000-0000-0000-000000000003', repeat('c', 64), repeat('e', 64)) is null,
   'an altered request cannot retrieve the receipt');
 select ok(
-  public.read_attested_punch_receipt('d1000000-0000-0000-0000-000000000002', repeat('a', 64), repeat('b', 64)) is null,
+  public.read_attested_punch_receipt('d1000000-0000-0000-0000-000000000002', repeat('c', 64), repeat('d', 64)) is null,
   'another user cannot retrieve the receipt');
 select throws_ok(
   $$ select public.record_attested_punch_with_receipt(
        'd1000000-0000-0000-0000-000000000003', 'd3000000-0000-0000-0000-0000000000a1',
-       'in', 29.7604, -95.3698, 12.0, false, true, repeat('a', 64), repeat('b', 64)) $$,
+       'in', 29.7604, -95.3698, 12.0, false, true, repeat('c', 64), repeat('d', 64)) $$,
   '22023', 'punch nonce unavailable', 'a nonce with a receipt cannot record a second punch');
 reset role;
 select results_eq(

@@ -1,3 +1,4 @@
+import java.io.File
 import java.util.Properties
 
 plugins {
@@ -9,11 +10,25 @@ plugins {
     id("com.google.gms.google-services")
 }
 
+val signingPropertiesPath = providers.environmentVariable("VENUEWRANGLER_SIGNING_PROPERTIES").orNull
+val windowsSigningFile = providers.environmentVariable("LOCALAPPDATA").orNull
+    ?.let { File(it, "VenueWrangler/signing/key.properties") }
+val signingPropertiesFile = signingPropertiesPath?.let { rootProject.file(it) }
+    ?: windowsSigningFile?.takeIf { it.isFile }
+    ?: rootProject.file("key.properties")
 val keyProperties = Properties().apply {
-    val f = rootProject.file("key.properties")
-    if (f.exists()) f.inputStream().use { load(it) }
+    if (signingPropertiesPath != null || signingPropertiesFile.exists()) {
+        signingPropertiesFile.inputStream().use { load(it) }
+    }
 }
-val hasReleaseKey = keyProperties.getProperty("storeFile") != null
+// Passwords come from the environment (e.g. pasted from the password manager for one build) so
+// they need not sit in a file beside the keystore; key.properties values are only a fallback.
+val storePassword = providers.environmentVariable("VENUEWRANGLER_STORE_PASSWORD").orNull
+    ?: keyProperties.getProperty("storePassword")
+val keyPassword = providers.environmentVariable("VENUEWRANGLER_KEY_PASSWORD").orNull
+    ?: keyProperties.getProperty("keyPassword")
+    ?: storePassword
+val hasReleaseKey = keyProperties.getProperty("storeFile") != null && storePassword != null
 
 android {
     namespace = "com.venuewrangler.app"
@@ -43,10 +58,10 @@ android {
     signingConfigs {
         if (hasReleaseKey) {
             create("release") {
-                storeFile = rootProject.file(keyProperties.getProperty("storeFile"))
-                storePassword = keyProperties.getProperty("storePassword")
+                storeFile = signingPropertiesFile.parentFile.resolve(keyProperties.getProperty("storeFile"))
+                this.storePassword = storePassword
                 keyAlias = keyProperties.getProperty("keyAlias")
-                keyPassword = keyProperties.getProperty("keyPassword")
+                this.keyPassword = keyPassword
             }
         }
     }
@@ -69,7 +84,9 @@ android {
 tasks.matching { it.name == "assembleRelease" || it.name == "bundleRelease" }.configureEach {
     doFirst {
         if (!hasReleaseKey) {
-            throw GradleException("Release signing requires android/key.properties; refusing an unsigned or debug-signed release")
+            throw GradleException(
+                "Release signing needs VENUEWRANGLER_SIGNING_PROPERTIES (storeFile, keyAlias) and VENUEWRANGLER_STORE_PASSWORD",
+            )
         }
     }
 }

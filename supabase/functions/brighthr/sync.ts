@@ -1,7 +1,8 @@
 // One BrightHR sync pass for one venue connection. Runs with the service client only.
 //
-// 1. Employees: upsert the full directory; remove ones BrightHR no longer returns (which
-//    cascades their link). An empty directory never wipes existing rows.
+// 1. Employees: upsert the full, validated directory (any malformed record fails the run before
+//    anything is pruned); remove unlinked ones BrightHR no longer returns. Linked employees are
+//    kept, since deleting one would cascade its link. An empty directory never wipes rows.
 // 2. External references: write the linked member's id back to BrightHR where it differs.
 // 3. Absences (-30d..+180d) and clockings (-14d..+1d) for linked employees only, least recently
 //    synced first, within a time budget; stale rows in each fetched window are removed.
@@ -92,6 +93,40 @@ async function listMappings(admin: SupabaseClient, connectionId: string): Promis
   );
 }
 
+async function deleteStaleUnlinkedEmployees(
+  admin: SupabaseClient,
+  connectionId: string,
+  syncedAt: string,
+  linkedIds: Set<string>,
+): Promise<void> {
+  const stale: string[] = [];
+  let cursor: string | undefined;
+  for (;;) {
+    let query = admin.from("brighthr_employees")
+      .select("external_employee_id")
+      .eq("connection_id", connectionId)
+      .lt("synced_at", syncedAt)
+      .order("external_employee_id")
+      .limit(MAPPING_PAGE_SIZE);
+    if (cursor !== undefined) query = query.gt("external_employee_id", cursor);
+    const { data, error } = await query;
+    if (error) throw error;
+    if (!data?.length) break;
+    for (const row of data) {
+      if (!linkedIds.has(row.external_employee_id)) stale.push(row.external_employee_id);
+    }
+    cursor = data[data.length - 1].external_employee_id;
+  }
+  for (let i = 0; i < stale.length; i += MAPPING_PAGE_SIZE) {
+    const { error } = await admin.from("brighthr_employees")
+      .delete()
+      .eq("connection_id", connectionId)
+      .lt("synced_at", syncedAt)
+      .in("external_employee_id", stale.slice(i, i + MAPPING_PAGE_SIZE));
+    if (error) throw error;
+  }
+}
+
 export async function syncConnection(
   admin: SupabaseClient,
   connectionId: string,
@@ -167,19 +202,19 @@ export async function syncConnection(
     );
     result.employees = employees.length;
 
+    // 2 + 3. Linked employees. Read the links before reconciling the directory: deleting an
+    // employee cascades to its manager-reviewed link, so linked employees are never pruned here.
+    // A linked employee BrightHR stopped returning stays cached until a manager unlinks it.
+    const allMappings = await listMappings(admin, connectionId);
+    const linkedIds = new Set(allMappings.map((m) => m.external_employee_id));
+
     if (employees.length > 0) {
-      const { error } = await admin
-        .from("brighthr_employees")
-        .delete()
-        .eq("connection_id", connectionId)
-        .lt("synced_at", syncedAt);
-      if (error) throw error;
+      await deleteStaleUnlinkedEmployees(admin, connectionId, syncedAt, linkedIds);
     }
 
-    // 2 + 3. Linked employees.
-    const mappings = await listMappings(admin, connectionId);
-
     const referenceById = new Map(employees.map((e) => [e.externalEmployeeId, e.externalReference]));
+    // Only employees in this snapshot are written back to or fetched from BrightHR.
+    const mappings = allMappings.filter((m) => referenceById.has(m.external_employee_id));
 
     for (const mapping of mappings) {
       if (now() - startedAt > budget) {

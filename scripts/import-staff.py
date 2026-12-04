@@ -25,6 +25,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -120,6 +121,25 @@ def parse_pairs(values: list[str]) -> dict[str, str]:
     return out
 
 
+def save_checkpoint(path, plan):
+    fields = ["name", "email", "title", "role", "result", "organization_id", "venue_id"]
+    # Keep the previous complete report readable if the next write is interrupted.
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", newline="", encoding="utf-8",
+                                         dir=os.path.dirname(os.path.abspath(path)), delete=False) as report:
+            temporary = report.name
+            writer = csv.DictWriter(report, fieldnames=fields)
+            writer.writeheader()
+            writer.writerows(plan)
+            report.flush()
+            os.fsync(report.fileno())
+        os.replace(temporary, path)
+    finally:
+        if temporary and os.path.exists(temporary):
+            os.unlink(temporary)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("xlsx")
@@ -196,6 +216,8 @@ def main() -> int:
         if input("Send invitation emails? Type YES: ") != "YES":
             sys.exit("Cancelled.")
 
+    save_checkpoint(args.out, plan)
+    if pending:
         stopped = False
         for row in pending:
             if stopped:
@@ -208,12 +230,12 @@ def main() -> int:
                 error = body.get("error", "invite_failed") if isinstance(body, dict) else "invite_failed"
                 row["result"] = f"failed ({status}: {error})"
                 stopped = status in (0, 401, 429, 503)
+            # A console record survives even if the report write below fails.
+            print(f"  {row['result']:<23} {row['email']}", flush=True)
+            save_checkpoint(args.out, plan)
 
-    with open(args.out, "w", newline="", encoding="utf-8") as report:
-        fields = ["name", "email", "title", "role", "result", "organization_id", "venue_id"]
-        writer = csv.DictWriter(report, fieldnames=fields)
-        writer.writeheader()
-        writer.writerows(plan)
+        if stopped:
+            save_checkpoint(args.out, plan)
     failures = sum(row["result"].startswith("failed") for row in plan)
     print(f"Done. {failures} failed. Report written to {args.out}")
     return int(failures > 0)

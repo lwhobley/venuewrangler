@@ -180,8 +180,8 @@ class AppLockStore {
       : _storage.write(appLockFailuresStorageKey, '$failures');
 
   Future<void> clear() async {
-    await _storage.delete(appLockPinStorageKey);
     await _storage.delete(appLockFailuresStorageKey);
+    await _storage.delete(appLockPinStorageKey);
   }
 }
 
@@ -298,8 +298,8 @@ class AppLockController extends Notifier<AppLockState> {
   /// Sets (or replaces) the PIN for [userId]. Runs PBKDF2, so callers show progress.
   Future<void> setPin({required String userId, required String pin}) async {
     final record = await AppPinRecord.create(userId: userId, pin: pin);
-    await _store.saveRecord(record);
     await _store.saveFailures(0);
+    await _store.saveRecord(record);
     state = AppLockState(record: record);
   }
 
@@ -323,7 +323,10 @@ class AppLockController extends Notifier<AppLockState> {
     return false;
   }
 
-  Future<void> removePin() => _forget();
+  Future<void> removePin() async {
+    await _store.clear();
+    state = AppLockState.none;
+  }
 
   Future<void> _forget() async {
     state = AppLockState.none;
@@ -352,10 +355,19 @@ class AppLockController extends Notifier<AppLockState> {
         }
         if (state.locked || state.failures > 0) {
           state = state.copyWith(locked: false, failures: 0);
-          unawaited(_store.saveFailures(0));
+          unawaited(_resetFailuresAfterSignIn());
         }
       default:
         break;
+    }
+  }
+
+  Future<void> _resetFailuresAfterSignIn() async {
+    try {
+      await _store.saveFailures(0);
+    } catch (_) {
+      // Fresh credentials already unlocked this session. A later cold start
+      // still uses the last persisted counter and requires authentication.
     }
   }
 }

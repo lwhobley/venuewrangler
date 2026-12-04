@@ -61,12 +61,27 @@ final notificationsFeedProvider =
     FutureProvider.autoDispose<List<NotificationEvent>>((ref) async {
   final currentVenue = ref.watch(activeVenueProvider);
   if (currentVenue == null) return [];
+  ref.watch(
+    authStateChangesProvider
+        .select((auth) => auth.valueOrNull?.session?.user.id),
+  );
 
   final repo = ref.watch(notificationsRepositoryProvider);
   return repo.getNotifications(venueId: currentVenue.id);
 });
 
+final venueUnreadCountProvider = FutureProvider.autoDispose<int>((ref) async {
+  final venue = ref.watch(activeVenueProvider);
+  if (venue == null) return 0;
+  ref.watch(
+    authStateChangesProvider
+        .select((auth) => auth.valueOrNull?.session?.user.id),
+  );
+  return ref
+      .watch(notificationsRepositoryProvider)
+      .unreadCount(venueId: venue.id);
+});
+
 final unreadNotificationsCountProvider = Provider.autoDispose<int>((ref) {
-  final feed = ref.watch(notificationsFeedProvider).valueOrNull ?? [];
-  return feed.where((e) => !e.isRead).length;
+  return ref.watch(venueUnreadCountProvider).asData?.value ?? 0;
 });

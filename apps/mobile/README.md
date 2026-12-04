@@ -60,3 +60,16 @@ database instead of the client.
 - **Feature folders**: each `lib/features/*` directory not yet implemented has a short
   `README.md` explaining its scope and which Phase 0 reference behavior it should be built
   from — check there before starting a feature so work doesn't drift from the mapping table.
+
+## Android release signing
+
+Set `VENUEWRANGLER_SIGNING_PROPERTIES` to the path of the private signing
+properties file. Relative `storeFile` paths resolve beside that file. On
+Windows the default private location is `%LOCALAPPDATA%\VenueWrangler\signing`.
+Keep the encrypted signing backup and its recovery password separately.
+
+Keep only `storeFile` and `keyAlias` in that file. Supply the passwords for the
+build from the password manager through `VENUEWRANGLER_STORE_PASSWORD` (and
+`VENUEWRANGLER_KEY_PASSWORD` if the key password differs), so the keystore and
+its passwords are never stored together. Values in the file still work as a
+fallback.

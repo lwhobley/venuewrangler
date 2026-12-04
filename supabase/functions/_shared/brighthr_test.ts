@@ -49,6 +49,25 @@ function client(handler: Handler) {
   return { c, calls: fake.calls, sleeps };
 }
 
+Deno.test("malformed records reject snapshots before cache reconciliation", async () => {
+  const { c } = client((url) => url === TOKEN_URL
+    ? json({ access_token: "tok" })
+    : json({ items: [{ id: "first", start: "2026-01-01" }, {}] }));
+  for (const load of [
+    () => c.listEmployees(),
+    () => c.listAbsences("e", "2026-01-01", "2026-02-01"),
+    () => c.listClockings("e", "2026-01-01", "2026-02-01", "UTC"),
+  ]) {
+    try {
+      await load();
+    } catch (error) {
+      if (error instanceof BrightHrError && error.code === "bad_response") continue;
+      throw error;
+    }
+    throw new Error("Accepted an incomplete snapshot");
+  }
+});
+
 Deno.test("getToken sends a client-credentials form and caches the token", async () => {
   const { c, calls } = client((url) => {
     if (url === TOKEN_URL) return json({ access_token: "tok", token_type: "Bearer", expires_in: 3600 });

@@ -75,17 +75,21 @@ class _AppLockScreenState extends ConsumerState<AppLockScreen> {
       final result = await ref.read(appLockProvider.notifier).unlock(pin);
       if (!mounted) return;
       _pin.clear();
-      setState(() => _error = switch (result) {
-            AppUnlockResult.wrongPin => _wrongPinMessage(),
-            AppUnlockResult.signOutFailed =>
-              'Too many wrong PINs. Connect to the internet and tap '
-                  '"Sign in with password".',
-            _ => null,
-          });
+      setState(() {
+        _error = switch (result) {
+          AppUnlockResult.wrongPin => _wrongPinMessage(),
+          AppUnlockResult.signOutFailed =>
+            'Too many wrong PINs. Connect to the internet and tap '
+                '"Sign in with password".',
+          _ => null,
+        };
+      });
     } catch (_) {
       if (mounted) {
-        setState(() => _error =
-            'Could not verify your PIN. Try again or sign in with your password.');
+        setState(() {
+          _error =
+              'Could not verify your PIN. Try again or sign in with your password.';
+        });
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -185,9 +189,11 @@ class _AppLockScreenState extends ConsumerState<AppLockScreen> {
                     const SizedBox(height: 8),
                     TextButton(
                       onPressed: _busy ? null : _usePassword,
-                      child: Text(lock.hasPin
-                          ? 'Forgot PIN? Sign in with password'
-                          : 'Sign in with password'),
+                      child: Text(
+                        lock.hasPin
+                            ? 'Forgot PIN? Sign in with password'
+                            : 'Sign in with password',
+                      ),
                     ),
                   ],
                 ),

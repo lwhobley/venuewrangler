@@ -86,6 +86,8 @@ class _PinSettingsScreenState extends ConsumerState<PinSettingsScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('PIN removed.')),
       );
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Could not remove the PIN.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }

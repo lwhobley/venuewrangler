@@ -44,7 +44,12 @@ const _sections = <(String, List<_Item>)>[
   (
     'Account',
     [
-      _Item(Icons.auto_awesome_outlined, 'Ask Wrangler', '/wrangler', tab: 'Home'),
+      _Item(
+        Icons.auto_awesome_outlined,
+        'Ask Wrangler',
+        '/wrangler',
+        tab: 'Home',
+      ),
       _Item(Icons.credit_card_outlined, 'Billing', '/billing'),
       _Item(Icons.extension_outlined, 'Integrations', '/integrations'),
       _Item(Icons.settings_outlined, 'Settings', '/settings'),
@@ -54,13 +59,33 @@ const _sections = <(String, List<_Item>)>[
 
 /// Screens in other tabs, so search can still find them from here.
 const _elsewhere = [
-  _Item(Icons.event_seat_outlined, 'Reservations', '/reservations', tab: 'Floor'),
+  _Item(
+    Icons.event_seat_outlined,
+    'Reservations',
+    '/reservations',
+    tab: 'Floor',
+  ),
   _Item(Icons.timer_outlined, 'Time clock', '/time-clock', tab: 'Schedule'),
-  _Item(Icons.assignment_outlined, 'Staff requests', '/staff-requests', tab: 'Schedule'),
+  _Item(
+    Icons.assignment_outlined,
+    'Staff requests',
+    '/staff-requests',
+    tab: 'Schedule',
+  ),
   _Item(Icons.groups_outlined, 'Staff', '/workforce', tab: 'Schedule'),
-  _Item(Icons.lightbulb_outline, 'Shift insights', '/shift-insights', tab: 'Schedule'),
+  _Item(
+    Icons.lightbulb_outline,
+    'Shift insights',
+    '/shift-insights',
+    tab: 'Schedule',
+  ),
   _Item(Icons.chat_bubble_outline, 'Team chat', '/chat', tab: 'Chat'),
-  _Item(Icons.notifications_outlined, 'Notifications', '/notifications', tab: 'Home'),
+  _Item(
+    Icons.notifications_outlined,
+    'Notifications',
+    '/notifications',
+    tab: 'Home',
+  ),
 ];
 
 /// Everything that isn't one of the four main tabs, grouped by what it's for.

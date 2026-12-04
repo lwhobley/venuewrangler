@@ -247,9 +247,11 @@ void main() {
             isA<UnknownError>().having(
               (e) => e.message,
               'message',
-              contains(status >= 500
-                  ? 'Check your time entries'
-                  : 'Could not record the punch'),
+              contains(
+                status >= 500
+                    ? 'Check your time entries'
+                    : 'Could not record the punch',
+              ),
             ),
           ),
           reason: 'mode=$mode status=$status',
@@ -268,26 +270,33 @@ void main() {
     );
     await expectLater(
       _punch(client),
-      throwsA(isA<UnknownError>().having(
-        (error) => error.message,
-        'message',
-        contains('Check your time entries'),
-      )),
+      throwsA(
+        isA<UnknownError>().having(
+          (error) => error.message,
+          'message',
+          contains('Check your time entries'),
+        ),
+      ),
     );
   });
 
   test('replays the same signed request after a lost response', () async {
     final bodies = <Map<String, Object?>>[];
-    final proofs = _Proofs(const PunchProof(
-      platform: 'ios',
-      evidence: {'key_id': 'k1', 'assertion': 'QQ=='},
-    ));
-    final client = _client((body) async {
-      if (body['action'] == 'challenge') return {'nonce': 'N' * 43};
-      bodies.add(body);
-      if (bodies.length == 1) throw TimeoutException('lost reply');
-      return {'reason': 'already_recorded', 'entry': _entryJson()};
-    }, proofs);
+    final proofs = _Proofs(
+      const PunchProof(
+        platform: 'ios',
+        evidence: {'key_id': 'k1', 'assertion': 'QQ=='},
+      ),
+    );
+    final client = _client(
+      (body) async {
+        if (body['action'] == 'challenge') return {'nonce': 'N' * 43};
+        bodies.add(body);
+        if (bodies.length == 1) throw TimeoutException('lost reply');
+        return {'reason': 'already_recorded', 'entry': _entryJson()};
+      },
+      proofs,
+    );
 
     expect((await _punch(client)).attested, isTrue);
     expect(bodies, hasLength(2));

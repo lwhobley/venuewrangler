@@ -62,7 +62,7 @@ http.Response _json(http.Request r, Object? body, [int status = 200]) =>
 
 void main() {
   test(
-      'clockIn: a server error from the attested punch fails the punch with no direct write',
+      'clockIn: an ambiguous attested response asks the worker to check entries without a direct write',
       () async {
     final requests = <http.Request>[];
     final supabase = _supabase(requests, (r) => _json(r, _entryJson()));
@@ -88,7 +88,7 @@ void main() {
         isA<AppError>().having(
           (e) => e.message,
           'message',
-          contains('Could not record the punch'),
+          contains('Check your time entries'),
         ),
       ),
     );

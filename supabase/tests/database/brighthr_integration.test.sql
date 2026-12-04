@@ -1,6 +1,6 @@
 -- pgTAP tests for the BrightHR integration (supabase/migrations/20261125100000).
 begin;
-select plan(23);
+select plan(25);
 
 insert into auth.users (id, email) values
   ('00000000-0000-0000-0000-000000000002', 'org-a-owner@example.com'),
@@ -190,6 +190,11 @@ select is(
 select is(
   (select count(*)::int from public.claim_brighthr_sync_lease(1, '30000000-0000-0000-0000-000000000001')),
   0, 'an overlapping worker cannot claim the same connection');
+select is(
+  (select count(*)::int from public.connect_brighthr_for_sync(
+    '20000000-0000-0000-0000-0000000000a1', 'other-client', 'new-secret',
+    '00000000-0000-0000-0000-000000000004')),
+  0, 'reconnect leaves the active run and its credentials alone');
 select throws_ok(
   $$ select public.prune_brighthr_sync_cache('30000000-0000-0000-0000-000000000001', now(), current_date - 90) $$,
   '55000', 'BrightHR sync lease lost', 'only the lease owner can run cleanup');
@@ -204,6 +209,15 @@ select results_eq(
      where external_absence_id in ('recent-linked', 'recent-unlinked', 'expired-linked') $$,
   $$ values ('recent-linked'::text) $$,
   'cleanup preserves a current linked absence and removes expired or unlinked ones');
+update public.brighthr_connections
+set sync_lease_until = now() - interval '1 minute'
+where id = '30000000-0000-0000-0000-000000000001';
+select is(
+  (select connection_id from public.connect_brighthr_for_sync(
+    '20000000-0000-0000-0000-0000000000a1', 'client-abc', 'new-secret',
+    '00000000-0000-0000-0000-000000000004')),
+  '30000000-0000-0000-0000-000000000001'::uuid,
+  'reconnecting the same account preserves its data and claims a new lease');
 reset role;
 
 select * from finish();

@@ -32,6 +32,7 @@ class _MemStore implements AppLockStore {
 
   @override
   Future<void> clear() async {
+    if (failWrites) throw StateError('storage unavailable');
     cleared = true;
     record = null;
     failures = 0;
@@ -284,6 +285,17 @@ void main() {
           .read(appLockProvider.notifier)
           .onAuthEvent(AuthChangeEvent.signedOut, null);
       expect(c.read(appLockProvider).hasPin, isFalse);
+    });
+
+    test('failed PIN removal preserves the active and stored PIN', () async {
+      final c = await containerWith(locked: false);
+      store.failWrites = true;
+      final controller = c.read(appLockProvider.notifier);
+      await expectLater(controller.removePin(), throwsStateError);
+      expect(c.read(appLockProvider).hasPin, isTrue);
+      expect(store.record, isNotNull);
+      controller.lock();
+      expect(c.read(appLockProvider).locked, isTrue);
     });
 
     test('lock() does nothing without a PIN', () async {

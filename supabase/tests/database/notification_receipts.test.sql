@@ -1,5 +1,5 @@
 begin;
-select plan(5);
+select plan(7);
 
 insert into auth.users(id,email) values
   ('00000000-0000-0000-0000-000000000011','manager-receipts@example.com'),
@@ -48,5 +48,15 @@ select ok(
   'staff feed now marks the broadcast read'
 );
 
+reset role;
+insert into public.notification_events(venue_id,audience,kind,title,body)
+select '20000000-0000-0000-0000-000000000011','venue_staff','general','Broadcast','Update'
+from generate_series(1,61);
+set local role authenticated;
+select is(public.unread_notification_count_for_me('20000000-0000-0000-0000-000000000011'),
+  61::bigint, 'counts unread broadcasts beyond the first page and excludes the read one');
+set local "request.jwt.claim.sub" to '00000000-0000-0000-0000-000000000013';
+select is(public.unread_notification_count_for_me('20000000-0000-0000-0000-000000000011'),
+  0::bigint, 'an outsider cannot count venue broadcasts');
 select * from finish();
 rollback;

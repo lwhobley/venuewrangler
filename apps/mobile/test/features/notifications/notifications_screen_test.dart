@@ -13,6 +13,10 @@ class _FakeNotificationsRepository implements NotificationsRepository {
   _FakeNotificationsRepository({List<NotificationEvent>? initial})
       : notifications = initial ?? [];
 
+  @override
+  Future<int> unreadCount({required String venueId}) async =>
+      notifications.where((event) => !event.isRead).length;
+
   List<NotificationEvent> notifications;
   bool markAsReadCalled = false;
   bool markAllAsReadCalled = false;
@@ -112,6 +116,21 @@ void main() {
 
     expect(find.text('Notifications'), findsOneWidget);
     expect(find.text('No notifications yet'), findsOneWidget);
+    fakeRepo.notifications = [
+      NotificationEvent(
+        id: 'new',
+        organizationId: 'org-1',
+        venueId: testVenue.id,
+        audience: 'user',
+        kind: 'announcement',
+        title: 'New message',
+        body: 'Inbox refreshed',
+        createdAt: DateTime.now(),
+      ),
+    ];
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 400));
+    await tester.pumpAndSettle();
+    expect(find.text('New message'), findsOneWidget);
   });
 
   testWidgets('renders notifications feed and marks item as read on tap',

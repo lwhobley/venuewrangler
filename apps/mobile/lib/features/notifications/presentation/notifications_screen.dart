@@ -32,6 +32,7 @@ class NotificationsScreen extends ConsumerWidget {
                       .read(notificationsRepositoryProvider)
                       .markAllAsRead(venueId: currentVenue.id);
                   container.invalidate(notificationsFeedProvider);
+                  container.invalidate(venueUnreadCountProvider);
                 } catch (_) {
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
@@ -47,30 +48,42 @@ class NotificationsScreen extends ConsumerWidget {
       ),
       body: notificationsAsync.when(
         data: (notifications) {
-          if (notifications.isEmpty) {
-            return const EmptyState(
-              icon: Icons.notifications_none,
-              message: 'No notifications yet',
-            );
-          }
-
           return RefreshIndicator(
-            onRefresh: () async =>
-                ref.refresh(notificationsFeedProvider.future),
-            child: ListView.separated(
-              itemCount: notifications.length,
-              separatorBuilder: (_, __) => const Divider(height: 1),
-              itemBuilder: (context, index) {
-                final item = notifications[index];
-                return _NotificationListTile(item: item);
-              },
-            ),
+            onRefresh: () {
+              ref.invalidate(venueUnreadCountProvider);
+              return ref.refresh(notificationsFeedProvider.future);
+            },
+            child: notifications.isEmpty
+                ? const CustomScrollView(
+                    physics: AlwaysScrollableScrollPhysics(),
+                    slivers: [
+                      SliverFillRemaining(
+                        hasScrollBody: false,
+                        child: EmptyState(
+                          icon: Icons.notifications_none,
+                          message: 'No notifications yet',
+                        ),
+                      ),
+                    ],
+                  )
+                : ListView.separated(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    itemCount: notifications.length,
+                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    itemBuilder: (context, index) {
+                      final item = notifications[index];
+                      return _NotificationListTile(item: item);
+                    },
+                  ),
           );
         },
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (_, __) => ErrorState(
           message: 'Could not load notifications.',
-          onRetry: () => ref.invalidate(notificationsFeedProvider),
+          onRetry: () {
+            ref.invalidate(venueUnreadCountProvider);
+            ref.invalidate(notificationsFeedProvider);
+          },
         ),
       ),
     );
@@ -150,6 +163,7 @@ class _NotificationListTile extends ConsumerWidget {
                 .read(notificationsRepositoryProvider)
                 .markAsRead(notificationId: item.id);
             container.invalidate(notificationsFeedProvider);
+            container.invalidate(venueUnreadCountProvider);
           } catch (_) {
             if (context.mounted) {
               ScaffoldMessenger.of(context).showSnackBar(

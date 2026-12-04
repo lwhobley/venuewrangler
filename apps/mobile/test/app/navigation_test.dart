@@ -246,7 +246,8 @@ void main() {
     expect(find.text('Floor page'), findsOneWidget);
   });
 
-  testWidgets('manager tabs are Home, Floor, Schedule, Chat, More', (tester) async {
+  testWidgets('manager tabs are Home, Floor, Schedule, Chat, More',
+      (tester) async {
     expect(
       [for (final d in AppShell.fullDestinations) d.label],
       ['Home', 'Floor', 'Schedule', 'Chat', 'More'],
@@ -310,9 +311,8 @@ void main() {
 
     /// Index of the shell branch whose routes include [path].
     int branchOf(GoRouter router, String path) {
-      final shell = router.configuration.routes
-          .whereType<StatefulShellRoute>()
-          .single;
+      final shell =
+          router.configuration.routes.whereType<StatefulShellRoute>().single;
       for (var i = 0; i < shell.branches.length; i++) {
         bool has(List<RouteBase> routes, String prefix) => routes.any((r) {
               if (r is! GoRoute) return false;

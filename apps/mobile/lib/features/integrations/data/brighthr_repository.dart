@@ -55,33 +55,38 @@ class SupabaseBrightHrRepository implements BrightHrRepository {
 
   @override
   Future<List<BrightHrEmployee>> fetchEmployees(String connectionId) async {
-    final results = await Future.wait([
-      _client
+    final employees = <BrightHrEmployee>[];
+    String? afterId;
+    while (true) {
+      var query = _client
           .from('brighthr_employees')
           .select(
-            'external_employee_id, given_name, family_name, email, job_title, employment_end',
+            'external_employee_id, given_name, family_name, email, job_title, employment_end, '
+            'mapping:brighthr_employee_mappings(staff_id, external_reference_synced_at)',
           )
-          .eq('connection_id', connectionId)
-          .order('family_name')
-          .order('given_name'),
-      _client
-          .from('brighthr_employee_mappings')
-          .select(
-            'external_employee_id, staff_id, external_reference_synced_at',
-          )
-          .eq('connection_id', connectionId),
-    ]);
-    final mappings = {
-      for (final m in results[1]) m['external_employee_id'] as String: m,
-    };
-    return results[0]
-        .map(
-          (row) => BrightHrEmployee.fromJson(
+          .eq('connection_id', connectionId);
+      if (afterId != null) query = query.gt('external_employee_id', afterId);
+      final page = await query.order('external_employee_id').limit(500);
+      if (page.isEmpty) break;
+      for (final row in page) {
+        employees.add(
+          BrightHrEmployee.fromJson(
             row,
-            mapping: mappings[row['external_employee_id']],
+            mapping: row['mapping'] as Map<String, dynamic>?,
           ),
-        )
-        .toList(growable: false);
+        );
+      }
+      afterId = employees.last.externalEmployeeId;
+    }
+    employees.sort((a, b) {
+      final family = (a.familyName ?? '').compareTo(b.familyName ?? '');
+      if (family != 0) return family;
+      final given = (a.givenName ?? '').compareTo(b.givenName ?? '');
+      return given != 0
+          ? given
+          : a.externalEmployeeId.compareTo(b.externalEmployeeId);
+    });
+    return employees;
   }
 
   @override
