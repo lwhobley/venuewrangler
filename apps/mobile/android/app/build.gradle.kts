@@ -23,12 +23,12 @@ val keyProperties = Properties().apply {
 }
 // Passwords come from the environment (e.g. pasted from the password manager for one build) so
 // they need not sit in a file beside the keystore; key.properties values are only a fallback.
-val storePassword = providers.environmentVariable("VENUEWRANGLER_STORE_PASSWORD").orNull
+val releaseStorePassword = providers.environmentVariable("VENUEWRANGLER_STORE_PASSWORD").orNull
     ?: keyProperties.getProperty("storePassword")
-val keyPassword = providers.environmentVariable("VENUEWRANGLER_KEY_PASSWORD").orNull
+val releaseKeyPassword = providers.environmentVariable("VENUEWRANGLER_KEY_PASSWORD").orNull
     ?: keyProperties.getProperty("keyPassword")
-    ?: storePassword
-val hasReleaseKey = keyProperties.getProperty("storeFile") != null && storePassword != null
+    ?: releaseStorePassword
+val hasReleaseKey = keyProperties.getProperty("storeFile") != null && releaseStorePassword != null
 
 android {
     namespace = "com.venuewrangler.app"
@@ -59,9 +59,9 @@ android {
         if (hasReleaseKey) {
             create("release") {
                 storeFile = signingPropertiesFile.parentFile.resolve(keyProperties.getProperty("storeFile"))
-                this.storePassword = storePassword
+                storePassword = releaseStorePassword
                 keyAlias = keyProperties.getProperty("keyAlias")
-                this.keyPassword = keyPassword
+                keyPassword = releaseKeyPassword
             }
         }
     }
