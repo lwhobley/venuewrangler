@@ -11,6 +11,7 @@ import 'package:uuid/uuid.dart';
 import '../../../core/auth/auth_providers.dart';
 import '../../../core/errors/transport_failure.dart';
 import '../../../core/offline/offline_queue_providers.dart';
+import '../../../core/widgets/show_dialog_disposing.dart';
 import '../../media/application/image_picker_service.dart';
 import '../../media/application/media_providers.dart';
 import '../../media/application/photo_annotator.dart';
@@ -122,8 +123,9 @@ class IncidentListScreen extends ConsumerWidget {
     var severity = IncidentSeverity.medium;
     String? photoPath;
 
-    await showDialog<bool>(
+    await showDialogDisposing<bool>(
       context: context,
+      disposables: [titleController, descriptionController],
       builder: (context) => StatefulBuilder(
         builder: (context, setState) => AlertDialog(
           title: const Text('Report an incident'),

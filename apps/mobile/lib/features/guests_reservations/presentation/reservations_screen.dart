@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/theme/ops_colors.dart';
+import '../../../core/widgets/show_dialog_disposing.dart';
 import '../../../core/widgets/state_views.dart';
 import '../../../core/widgets/status_chip.dart';
 import '../../venues/application/venues_providers.dart';
@@ -376,8 +377,9 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
     var saving = false;
     String? validationError;
 
-    await showDialog<void>(
+    await showDialogDisposing<void>(
       context: context,
+      disposables: [nameCtrl, partyCtrl, phoneCtrl, emailCtrl, requestsCtrl],
       builder: (dialogCtx) => StatefulBuilder(
         builder: (dialogCtx, update) => AlertDialog(
           title: const Text('New Reservation'),
@@ -510,10 +512,6 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
         ),
       ),
     );
-    // The controllers are deliberately not disposed here: showDialog completes when the route is
-    // popped, but the dialog keeps rebuilding through its exit animation, and a disposed
-    // controller throws if a TextField builds with it. Nothing listens to them once the dialog
-    // is gone, so they are simply collected.
   }
 }
 

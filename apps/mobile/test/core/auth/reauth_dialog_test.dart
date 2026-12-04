@@ -83,11 +83,13 @@ void main() {
           mfaRepositoryProvider.overrideWithValue(mfa ?? FakeMfaRepository()),
         ],
         child: MaterialApp(
-          home: Consumer(
-            builder: (context, ref, _) => TextButton(
-              onPressed: () async =>
-                  result = await confirmPasswordReauth(context, ref),
-              child: const Text('go'),
+          home: Scaffold(
+            body: Consumer(
+              builder: (context, ref, _) => TextButton(
+                onPressed: () async =>
+                    result = await confirmPasswordReauth(context, ref),
+                child: const Text('go'),
+              ),
             ),
           ),
         ),
@@ -238,6 +240,72 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).first, 'Correct-Horse-1');
     await tester.enterText(find.byType(TextField).last, '123456');
+    await tester.tap(find.text('Confirm'));
+    await tester.pumpAndSettle();
+
+    expect(result, isFalse);
+  });
+
+  testWidgets(
+      'fails closed and shows the error when listFactors fails and user.factors '
+      'cannot prove MFA status', (tester) async {
+    final auth = _FakeAuthRepository(_session());
+    final mfa = FakeMfaRepository()..listFactorsError = Exception('offline');
+    await pumpTrigger(tester, auth: auth, mfa: mfa);
+
+    await tester.tap(find.text('go'));
+    await tester.pumpAndSettle();
+
+    expect(result, isFalse);
+    expect(find.text('Confirm your password'), findsNothing);
+    expect(
+      find.textContaining('Could not verify your two-step sign-in status'),
+      findsOneWidget,
+    );
+    expect(auth.signIns, isEmpty);
+  });
+
+  testWidgets('a listFactors failure is harmless when user.factors has TOTP',
+      (tester) async {
+    final auth = _FakeAuthRepository(
+      _session(
+        factors: [
+          Factor(
+            id: 'f1',
+            friendlyName: 'Authenticator',
+            factorType: FactorType.totp,
+            status: FactorStatus.verified,
+            createdAt: DateTime(2026),
+            updatedAt: DateTime(2026),
+          ),
+        ],
+      ),
+    );
+    final mfa = FakeMfaRepository()..listFactorsError = Exception('offline');
+    await pumpTrigger(tester, auth: auth, mfa: mfa);
+
+    await tester.tap(find.text('go'));
+    await tester.pumpAndSettle();
+    expect(find.text('Authenticator code'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField).first, 'Correct-Horse-1');
+    await tester.enterText(find.byType(TextField).last, '123456');
+    await tester.tap(find.text('Confirm'));
+    await tester.pumpAndSettle();
+
+    expect(result, isTrue);
+  });
+
+  testWidgets(
+      'aborts when the session is left at AAL1 even though no factor was '
+      'resolved before the dialog', (tester) async {
+    final auth = _FakeAuthRepository(_session());
+    final mfa = FakeMfaRepository(required: true);
+    await pumpTrigger(tester, auth: auth, mfa: mfa);
+
+    await tester.tap(find.text('go'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Correct-Horse-1');
     await tester.tap(find.text('Confirm'));
     await tester.pumpAndSettle();
 

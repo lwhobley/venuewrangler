@@ -1,3 +1,4 @@
+import '../../../core/widgets/show_dialog_disposing.dart';
 import '../../venues/application/venue_clock.dart';
 import '../../../core/widgets/dialog_save_button.dart';
 import 'package:flutter/material.dart';
@@ -134,8 +135,14 @@ class _LeadsTab extends ConsumerWidget {
     final phoneController = TextEditingController();
     final companyController = TextEditingController();
 
-    await showDialog<bool>(
+    await showDialogDisposing<bool>(
       context: context,
+      disposables: [
+        nameController,
+        emailController,
+        phoneController,
+        companyController,
+      ],
       builder: (context) => AlertDialog(
         title: const Text('New lead'),
         content: Column(
@@ -238,14 +245,15 @@ class _BeosTab extends ConsumerWidget {
 
   Future<void> _showCreateBeoDialog(BuildContext context, WidgetRef ref) async {
     final container = ProviderScope.containerOf(context, listen: false);
-    final nameController = TextEditingController();
-    final guestCountController = TextEditingController();
     final clock = container.read(venueClockProvider);
     if (!ensureSupported(context, clock)) return;
+    final nameController = TextEditingController();
+    final guestCountController = TextEditingController();
     DateTime? eventDate;
 
-    await showDialog<bool>(
+    await showDialogDisposing<bool>(
       context: context,
+      disposables: [nameController, guestCountController],
       builder: (context) => StatefulBuilder(
         builder: (context, setState) => AlertDialog(
           title: const Text('New BEO'),

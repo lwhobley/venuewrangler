@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/widgets/show_dialog_disposing.dart';
 import '../application/crm_providers.dart';
 import '../domain/crm_lead.dart';
 
@@ -110,7 +111,8 @@ class CrmLeadDetailScreen extends ConsumerWidget {
   Future<void> _showAddNoteDialog(BuildContext context, WidgetRef ref) async {
     final container = ProviderScope.containerOf(context, listen: false);
     final controller = TextEditingController();
-    final text = await showDialog<String>(
+    final text = await showDialogDisposing<String>(
+      disposables: [controller],
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Add note'),

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/errors/app_error.dart';
+import '../../../core/errors/unapplied_update.dart';
 import '../domain/chat_contact.dart';
 import '../domain/chat_message.dart';
 import '../domain/conversation.dart';
@@ -135,7 +136,18 @@ class SupabaseChatRepository implements ChatRepository {
 
   @override
   Future<void> deleteMessage({required String messageId}) async {
-    await _client.from('messages').delete().eq('id', messageId);
+    final row = await _client
+        .from('messages')
+        .delete()
+        .eq('id', messageId)
+        .select('id')
+        .maybeSingle();
+    if (row == null) {
+      await throwForUnappliedUpdate(
+        rowExists: () => rowExistsById(_client, 'messages', messageId),
+        denialMessage: 'Message deletion was not applied',
+      );
+    }
   }
 
   @override

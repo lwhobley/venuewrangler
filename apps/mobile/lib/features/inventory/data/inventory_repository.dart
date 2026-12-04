@@ -1,5 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/errors/unapplied_update.dart';
 import '../domain/inventory_item.dart';
 import '../domain/inventory_v2.dart';
 
@@ -101,9 +102,18 @@ class SupabaseInventoryRepository implements InventoryRepository {
 
   @override
   Future<void> deleteItem(String itemId) async {
-    await _client
+    final row = await _client
         .from('inventory_items')
-        .update({'is_active': false}).eq('id', itemId);
+        .update({'is_active': false})
+        .eq('id', itemId)
+        .select('id')
+        .maybeSingle();
+    if (row == null) {
+      await throwForUnappliedUpdate(
+        rowExists: () => rowExistsById(_client, 'inventory_items', itemId),
+        denialMessage: 'Item removal was not applied',
+      );
+    }
   }
 
   // Avoid the Data API's default 1000-row limit truncating stock and valuations.

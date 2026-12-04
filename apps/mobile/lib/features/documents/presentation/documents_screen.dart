@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/errors/app_error.dart';
+import '../../../core/widgets/show_dialog_disposing.dart';
 import '../../venues/application/venues_providers.dart';
 import '../application/document_picker_service.dart';
 import '../application/documents_providers.dart';
@@ -103,8 +104,9 @@ class DocumentsScreen extends ConsumerWidget {
     final titleController = TextEditingController(text: picked.name);
     var category = 'sop';
 
-    await showDialog<bool>(
+    await showDialogDisposing<bool>(
       context: context,
+      disposables: [titleController],
       builder: (context) => StatefulBuilder(
         builder: (context, setState) => AlertDialog(
           title: const Text('Upload document'),
@@ -170,9 +172,6 @@ class DocumentsScreen extends ConsumerWidget {
         ),
       ),
     );
-    // titleController is deliberately not disposed here: showDialog completes when the route is
-    // popped, but the dialog keeps rebuilding through its exit animation, and a disposed
-    // controller throws if the TextField builds with it. Nothing references it afterwards.
   }
 }
 

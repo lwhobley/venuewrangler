@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/errors/app_error.dart';
 import '../../../core/auth/auth_providers.dart';
+import '../../../core/widgets/show_dialog_disposing.dart';
 import '../../ai/application/ai_providers.dart';
 import '../../ai/domain/ai_models.dart';
 import '../../schedules/application/schedules_providers.dart';
@@ -260,8 +261,9 @@ class WorkforceRosterScreen extends ConsumerWidget {
     final emailController = TextEditingController(text: prefillEmail);
     var role = WorkforceRole.staff;
 
-    await showDialog<bool>(
+    await showDialogDisposing<bool>(
       context: context,
+      disposables: [emailController],
       builder: (context) => StatefulBuilder(
         builder: (context, setState) => AlertDialog(
           title: const Text('Invite staff'),
@@ -338,7 +340,8 @@ class WorkforceRosterScreen extends ConsumerWidget {
   ) async {
     final textController = TextEditingController();
 
-    final pastedText = await showDialog<String>(
+    final pastedText = await showDialogDisposing<String>(
+      disposables: [textController],
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Paste a staff list'),

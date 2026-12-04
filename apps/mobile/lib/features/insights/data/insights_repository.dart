@@ -2,6 +2,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/errors/app_error.dart';
 import '../../../core/errors/transport_failure.dart';
+import '../../../core/errors/unapplied_update.dart';
 import '../../ai/data/ai_repository.dart';
 import '../domain/shift_insight.dart';
 
@@ -137,7 +138,18 @@ class SupabaseInsightsRepository implements InsightsRepository {
   @override
   Future<void> deleteInsight({required String insightId}) async {
     try {
-      await _client.from('shift_insights').delete().eq('id', insightId);
+      final row = await _client
+          .from('shift_insights')
+          .delete()
+          .eq('id', insightId)
+          .select('id')
+          .maybeSingle();
+      if (row == null) {
+        await throwForUnappliedUpdate(
+          rowExists: () => rowExistsById(_client, 'shift_insights', insightId),
+          denialMessage: 'Insight deletion was not applied',
+        );
+      }
     } on PostgrestException catch (e) {
       throw _mapPostgrestException(e);
     } catch (error) {
