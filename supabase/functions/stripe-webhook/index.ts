@@ -15,13 +15,32 @@ import { planItem, subscriptionEventAction } from "../_shared/stripe-price.ts";
 
 initObservability();
 
-Deno.serve(async (req) => {
+export interface StripeWebhookDeps {
+  env: (name: string) => string | undefined;
+  createStripeClient: typeof createStripeClient;
+  createServiceClient: typeof createServiceClient;
+}
+
+const defaultDeps: StripeWebhookDeps = {
+  env: (name) => Deno.env.get(name),
+  createStripeClient,
+  createServiceClient,
+};
+
+if (import.meta.main) {
+  Deno.serve((req) => handleStripeWebhook(req));
+}
+
+export async function handleStripeWebhook(
+  req: Request,
+  deps: StripeWebhookDeps = defaultDeps,
+): Promise<Response> {
   if (req.method !== "POST") {
     return new Response(JSON.stringify({ error: "method_not_allowed" }), { status: 405 });
   }
 
   const signature = req.headers.get("stripe-signature");
-  const webhookSecret = Deno.env.get("STRIPE_WEBHOOK_SECRET");
+  const webhookSecret = deps.env("STRIPE_WEBHOOK_SECRET");
   if (!signature || !webhookSecret) {
     return new Response(JSON.stringify({ error: "missing_signature_or_secret" }), {
       status: 400,
@@ -29,7 +48,7 @@ Deno.serve(async (req) => {
   }
 
   const rawBody = await req.text();
-  const stripe = createStripeClient();
+  const stripe = deps.createStripeClient();
 
   let event: Stripe.Event;
   try {
@@ -39,7 +58,7 @@ Deno.serve(async (req) => {
     return new Response(JSON.stringify({ error: "invalid_signature" }), { status: 400 });
   }
 
-  const serviceClient = createServiceClient();
+  const serviceClient = deps.createServiceClient();
 
   // Idempotency: never apply the same Stripe event twice (retries, redelivery).
   const { data: alreadySeen } = await serviceClient
@@ -99,12 +118,12 @@ Deno.serve(async (req) => {
   // customer onto one of their prices. STRIPE_ALLOWED_PRICE_IDS (comma list) gates which
   // prices can grant entitlement. In production (live Stripe key or ENVIRONMENT/APP_ENV=production)
   // an empty allowlist is a misconfiguration: subscription events return 500 until it is set (M19).
-  const allowedPriceIds = (Deno.env.get("STRIPE_ALLOWED_PRICE_IDS") ?? "")
+  const allowedPriceIds = (deps.env("STRIPE_ALLOWED_PRICE_IDS") ?? "")
     .split(",")
     .map((id) => id.trim())
     .filter((id) => id.length > 0);
-  const appEnv = (Deno.env.get("ENVIRONMENT") ?? Deno.env.get("APP_ENV") ?? "").toLowerCase();
-  const stripeKey = Deno.env.get("STRIPE_SECRET_KEY") ?? "";
+  const appEnv = (deps.env("ENVIRONMENT") ?? deps.env("APP_ENV") ?? "").toLowerCase();
+  const stripeKey = deps.env("STRIPE_SECRET_KEY") ?? "";
   const requirePriceAllowlist =
     appEnv === "production" || appEnv === "prod" || stripeKey.startsWith("sk_live_");
   // Only block subscription-affecting events when the allowlist is missing in production.
@@ -137,9 +156,13 @@ Deno.serve(async (req) => {
   try {
     switch (event.type) {
       case "checkout.session.completed": {
-        if (priceAllowlistMisconfigured()) return await refuseMissingPriceAllowlist();
-
         const session = event.data.object as Stripe.Checkout.Session;
+        // Shared Stripe account: ignore non-subscription checkouts (e.g. one-off payment or
+        // setup checkouts from unrelated products, which may have no customer) and ack with 200.
+        if (session.mode !== "subscription") {
+          break;
+        }
+        if (priceAllowlistMisconfigured()) return await refuseMissingPriceAllowlist();
 
         const metadataOrganizationId = session.metadata?.organization_id;
         const customerId =
@@ -292,4 +315,4 @@ Deno.serve(async (req) => {
   }
 
   return new Response(JSON.stringify({ received: true }), { status: 200 });
-});
+}

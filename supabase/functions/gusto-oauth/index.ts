@@ -89,20 +89,39 @@ async function revokeGustoAccessToken(
   }
 }
 
+export interface GustoOAuthDeps {
+  env: (name: string) => string | undefined;
+  createUserClient: typeof createUserClient;
+  createServiceClient: typeof createServiceClient;
+  getCallerVenueRoles: typeof getCallerVenueRoles;
+  requireCallerMfa: typeof requireCallerMfa;
+  enforceRateLimit: typeof enforceRateLimit;
+}
+
+const defaultDeps: GustoOAuthDeps = {
+  env: (name) => Deno.env.get(name),
+  createUserClient,
+  createServiceClient,
+  getCallerVenueRoles,
+  requireCallerMfa,
+  enforceRateLimit,
+};
+
 async function requireVenueManager(
   authHeader: string | null,
   venueId: string,
+  deps: GustoOAuthDeps,
 ): Promise<{ userId: string } | { error: Response }> {
   if (!authHeader) {
     return { error: jsonResponse({ error: "missing_authorization_header" }, 401) };
   }
-  const userClient = createUserClient(authHeader);
+  const userClient = deps.createUserClient(authHeader);
   const { data: userData, error: userError } = await userClient.auth.getUser();
   if (userError || !userData?.user) {
     return { error: jsonResponse({ error: "invalid_or_expired_session" }, 401) };
   }
   // Org owners/admins hold org-level memberships (venue_id null) — cover both rows.
-  const callerRoles = await getCallerVenueRoles(userClient, userData.user.id, venueId);
+  const callerRoles = await deps.getCallerVenueRoles(userClient, userData.user.id, venueId);
   if (!callerRoles) {
     return { error: jsonResponse({ error: "not_a_venue_manager" }, 403) };
   }
@@ -112,43 +131,48 @@ async function requireVenueManager(
   return { userId: userData.user.id };
 }
 
-serveWithCors(async (req) => {
-  const preflight = handleCorsPreflight(req);
-  if (preflight) return preflight;
+if (import.meta.main) {
+  serveWithCors(async (req) => {
+    const preflight = handleCorsPreflight(req);
+    if (preflight) return preflight;
 
-  try {
-    return await handleRequest(req);
-  } catch (error) {
-    console.error("gusto-oauth: unexpected error", error);
-    captureException(error, { function: "gusto-oauth", path: new URL(req.url).pathname });
-    await flushObservability();
-    // The browser is waiting on /callback, so send it to the error page rather than JSON.
-    const oauthErrorUrl = Deno.env.get("PAYROLL_OAUTH_ERROR_URL");
-    if (oauthErrorUrl && new URL(req.url).pathname.endsWith("/callback")) {
-      return redirectResponse(withQuery(oauthErrorUrl, { provider: "gusto", reason: "internal_error" }));
+    try {
+      return await handleRequest(req);
+    } catch (error) {
+      console.error("gusto-oauth: unexpected error", error);
+      captureException(error, { function: "gusto-oauth", path: new URL(req.url).pathname });
+      await flushObservability();
+      // The browser is waiting on /callback, so send it to the error page rather than JSON.
+      const oauthErrorUrl = Deno.env.get("PAYROLL_OAUTH_ERROR_URL");
+      if (oauthErrorUrl && new URL(req.url).pathname.endsWith("/callback")) {
+        return redirectResponse(withQuery(oauthErrorUrl, { provider: "gusto", reason: "internal_error" }));
+      }
+      return jsonResponse({ error: "internal_error" }, 500);
     }
-    return jsonResponse({ error: "internal_error" }, 500);
-  }
-});
+  });
+}
 
-async function handleRequest(req: Request): Promise<Response> {
+export async function handleRequest(
+  req: Request,
+  deps: GustoOAuthDeps = defaultDeps,
+): Promise<Response> {
   const url = new URL(req.url);
-  const encryptionKey = Deno.env.get("PAYROLL_TOKEN_ENCRYPTION_KEY");
+  const encryptionKey = deps.env("PAYROLL_TOKEN_ENCRYPTION_KEY");
   // Separate HMAC key for OAuth state signing, never the AES-GCM data key. No fallback to
   // PAYROLL_TOKEN_ENCRYPTION_KEY: a missing key fails closed with the not-configured error.
-  const stateSigningKey = Deno.env.get("OAUTH_STATE_SIGNING_KEY");
+  const stateSigningKey = deps.env("OAUTH_STATE_SIGNING_KEY");
   // No sandbox default: GUSTO_API_BASE must be set explicitly (demo or production).
-  const apiBase = Deno.env.get("GUSTO_API_BASE");
-  const clientId = Deno.env.get("GUSTO_CLIENT_ID");
-  const clientSecret = Deno.env.get("GUSTO_CLIENT_SECRET");
-  const redirectUri = Deno.env.get("GUSTO_REDIRECT_URI");
-  const scopes = Deno.env.get("GUSTO_OAUTH_SCOPES") ?? DEFAULT_SCOPES;
+  const apiBase = deps.env("GUSTO_API_BASE");
+  const clientId = deps.env("GUSTO_CLIENT_ID");
+  const clientSecret = deps.env("GUSTO_CLIENT_SECRET");
+  const redirectUri = deps.env("GUSTO_REDIRECT_URI");
+  const scopes = deps.env("GUSTO_OAUTH_SCOPES") ?? DEFAULT_SCOPES;
 
   if (!encryptionKey || !stateSigningKey || !apiBase || !clientId || !clientSecret || !redirectUri) {
     console.error("gusto-oauth is not fully configured");
     // Callbacks must redirect (the browser is waiting), API calls get JSON.
     if (url.pathname.endsWith("/callback")) {
-      const errorUrl = Deno.env.get("PAYROLL_OAUTH_ERROR_URL") ?? "venuewrangler://integrations/error";
+      const errorUrl = deps.env("PAYROLL_OAUTH_ERROR_URL") ?? "venuewrangler://integrations/error";
       return redirectResponse(withQuery(errorUrl, { provider: "gusto", reason: "not_configured" }));
     }
     return jsonResponse({ error: "billing_not_configured" }, 500);
@@ -167,14 +191,14 @@ async function handleRequest(req: Request): Promise<Response> {
     if (!payload.venue_id) return jsonResponse({ error: "missing_venue_id" }, 400);
     if (!isUuid(payload.venue_id)) return jsonResponse({ error: "invalid_venue_id" }, 400);
 
-    const auth = await requireVenueManager(req.headers.get("Authorization"), payload.venue_id);
+    const auth = await requireVenueManager(req.headers.get("Authorization"), payload.venue_id, deps);
     if ("error" in auth) return auth.error;
     // MFA step-up before minting a consent link (audit F04), after the manager check.
-    const mfaBlocked = await requireCallerMfa(createUserClient(req.headers.get("Authorization")!));
+    const mfaBlocked = await deps.requireCallerMfa(deps.createUserClient(req.headers.get("Authorization")!));
     if (mfaBlocked) return mfaBlocked;
 
-    const limited = await enforceRateLimit(
-      createServiceClient(),
+    const limited = await deps.enforceRateLimit(
+      deps.createServiceClient(),
       `oauth-connect:gusto:user:${auth.userId}`,
       30,
       3600,
@@ -296,11 +320,14 @@ async function handleRequest(req: Request): Promise<Response> {
     if (!payload.venue_id) return jsonResponse({ error: "missing_venue_id" }, 400);
     if (!isUuid(payload.venue_id)) return jsonResponse({ error: "invalid_venue_id" }, 400);
 
-    const auth = await requireVenueManager(req.headers.get("Authorization"), payload.venue_id);
+    const auth = await requireVenueManager(req.headers.get("Authorization"), payload.venue_id, deps);
     if ("error" in auth) return auth.error;
+    // MFA step-up before disconnecting the payroll integration (audit F04), after the manager check.
+    const mfaBlocked = await deps.requireCallerMfa(deps.createUserClient(req.headers.get("Authorization")!));
+    if (mfaBlocked) return mfaBlocked;
 
-    const serviceClient = createServiceClient();
-    const limited = await enforceRateLimit(
+    const serviceClient = deps.createServiceClient();
+    const limited = await deps.enforceRateLimit(
       serviceClient,
       `oauth-disconnect:gusto:user:${auth.userId}`,
       30,
