@@ -76,9 +76,8 @@ select throws_ok(
 reset role;
 
 -- M2: no 23503 path remains in the function body.
-select unlike(
-  pg_get_functiondef('public.render_email_template(uuid, uuid, uuid)'::regprocedure),
-  '%23503%',
+select ok(
+  position('23503' in pg_get_functiondef('public.render_email_template(uuid, uuid, uuid)'::regprocedure)) = 0,
   'render_email_template no longer raises 23503'
 );
 
