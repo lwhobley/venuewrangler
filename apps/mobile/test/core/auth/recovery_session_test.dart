@@ -76,6 +76,33 @@ void main() {
     });
   });
 
+  group('passwordRecoveryMarker', () {
+    test('is the user id and recovery timestamp', () {
+      expect(
+        passwordRecoveryMarker(
+          _sessionWithAmr([
+            {'method': 'password', 'timestamp': 5},
+            {'method': 'recovery', 'timestamp': 1700000000},
+          ]),
+        ),
+        'u1:1700000000',
+      );
+    });
+
+    test('is null without a timestamped recovery entry', () {
+      expect(passwordRecoveryMarker(_sessionWithAmr(['recovery'])), isNull);
+      expect(
+        passwordRecoveryMarker(
+          _sessionWithAmr([
+            {'method': 'password', 'timestamp': 5},
+          ]),
+        ),
+        isNull,
+      );
+      expect(passwordRecoveryMarker(null), isNull);
+    });
+  });
+
   group('resolvePasswordRecoveryPending', () {
     test('uses the durable latch when present', () async {
       final storage = _MemoryStorage()
@@ -99,6 +126,33 @@ void main() {
       );
       expect(pending, isTrue);
       expect(storage.map[passwordRecoveryStorageKey], 'true');
+    });
+
+    test('a recovery that already set a new password does not re-latch',
+        () async {
+      final session = _sessionWithAmr([
+        {'method': 'recovery', 'timestamp': 1700000000},
+      ]);
+      final storage = _MemoryStorage()
+        ..map[passwordRecoveryCompletedStorageKey] = 'u1:1700000000';
+      final pending = await resolvePasswordRecoveryPending(
+        session: session,
+        storage: storage,
+      );
+      expect(pending, isFalse);
+      expect(storage.map.containsKey(passwordRecoveryStorageKey), isFalse);
+    });
+
+    test('a newer reset link still forces the reset screen', () async {
+      final storage = _MemoryStorage()
+        ..map[passwordRecoveryCompletedStorageKey] = 'u1:1700000000';
+      final pending = await resolvePasswordRecoveryPending(
+        session: _sessionWithAmr([
+          {'method': 'recovery', 'timestamp': 1700009999},
+        ]),
+        storage: storage,
+      );
+      expect(pending, isTrue);
     });
 
     test('is false with no session', () async {

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Bulk-create staff accounts for one venue from a BrightHR "Employee Contacts" export.
 
-Run by an admin on their own machine. The service-role key and the starting password are
-read from the environment / typed at a prompt, never stored in this file or the output.
+Run by an admin on their own machine. The service-role key is read from the environment and
+never stored in this file or the output.
 
     pip install openpyxl
     $env:SUPABASE_URL = "https://<ref>.supabase.co"
@@ -13,14 +13,16 @@ read from the environment / typed at a prompt, never stored in this file or the 
         --dry-run
 
 What it does for each row (column "Email (account)" and "Name"):
-- No account yet: creates one with the starting password, email already confirmed, and
-  user_metadata.must_change_password = true, so the app makes them pick their own password
-  at first sign-in (app/router.dart holds them on /reset-password).
+- No account yet: creates one with its own random starting password, email already
+  confirmed, and user_metadata.must_change_password = true, so the app makes them pick their
+  own password at first sign-in (app/router.dart holds them on /reset-password). Every account
+  gets a different password, so a coworker cannot sign in as someone else before they do.
 - Account exists: leaves the password alone and only adds the venue membership.
 - Adds a membership (default role "staff") for the venue; an existing one is left as is.
 
-Writes a CSV report (name, email, job title, role, result). The report never contains the
-password; hand that out separately and ask people to sign in once soon.
+Writes a CSV report (name, email, job title, role, result) that never contains passwords.
+New accounts' starting passwords go to a separate credentials file (--credentials-out, readable
+only by you). Give each person only their own password, privately, then delete that file.
 """
 
 from __future__ import annotations
@@ -31,6 +33,9 @@ import getpass
 import json
 import os
 import re
+import secrets
+import stat
+import string
 import sys
 import urllib.error
 import urllib.parse
@@ -55,6 +60,30 @@ def password_problem(pw: str) -> str | None:
     if not re.search(r"[^A-Za-z0-9]", pw):
         return "add a symbol such as ! or #"
     return None
+
+
+def generate_password(length: int = 20) -> str:
+    """A random password that satisfies password_problem. Uses the secrets module (CSPRNG) and
+    leaves out look-alike characters so it can be read out or typed by hand."""
+    lower = "abcdefghjkmnpqrstuvwxyz"
+    upper = "ABCDEFGHJKMNPQRSTUVWXYZ"
+    digits = "23456789"
+    symbols = "!#%+=?@"
+    alphabet = lower + upper + digits + symbols
+    while True:
+        pw = "".join(secrets.choice(alphabet) for _ in range(length))
+        if password_problem(pw) is None:
+            return pw
+
+
+def write_private_csv(path: str, rows: list[dict], fieldnames: list[str]) -> None:
+    """Writes a CSV that only the current user can read (0600 where the OS supports it)."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, stat.S_IRUSR | stat.S_IWUSR)
+    with os.fdopen(fd, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=fieldnames)
+        w.writeheader()
+        for r in rows:
+            w.writerow({k: r.get(k, "") for k in fieldnames})
 
 
 def read_rows(path: str) -> list[dict]:
@@ -175,6 +204,8 @@ def main() -> None:
     ap.add_argument("--role", action="append", default=[], help="email=role override (repeatable)")
     ap.add_argument("--exclude", action="append", default=[], help="email to skip (repeatable)")
     ap.add_argument("--out", default="staff-import-report.csv")
+    ap.add_argument("--credentials-out", default="staff-import-credentials.csv",
+                    help="where new accounts' starting passwords are written (private file)")
     ap.add_argument("--dry-run", action="store_true", help="show the plan; change nothing")
     args = ap.parse_args()
 
@@ -225,31 +256,24 @@ def main() -> None:
         print("Dry run: nothing changed.")
         return
 
-    password = ""
-    if creating:
-        while True:
-            password = getpass.getpass("Starting password for new accounts: ")
-            problem = password_problem(password)
-            if problem:
-                print(f"  Rejected: {problem}.")
-                continue
-            if getpass.getpass("Type it again: ") != password:
-                print("  They don't match.")
-                continue
-            break
+    if creating and os.path.exists(args.credentials_out):
+        sys.exit(f"{args.credentials_out} already exists; move or delete it first.")
     if input(f"Apply to the live project? Type YES: ") != "YES":
         sys.exit("Cancelled.")
 
     report = []
+    credentials = []
     for p in plan:
         result = p["action"]
         if p["action"] == "create account":
+            password = generate_password()
             status, body = api.create_user(p["email"], password, p["name"])
             if status not in (200, 201):
                 msg = (body or {}).get("msg") or (body or {}).get("message") or body
                 report.append({**p, "result": f"FAILED creating account ({status}): {msg}"})
                 continue
             existing[p["email"]] = body["id"]
+            credentials.append({"name": p["name"], "email": p["email"], "starting_password": password})
             result = "account created"
         if p["action"].startswith("skip"):
             report.append({**p, "result": result})
@@ -267,8 +291,13 @@ def main() -> None:
         w.writeheader()
         for r in report:
             w.writerow({k: r.get(k, "") for k in w.fieldnames})
+    if credentials:
+        write_private_csv(args.credentials_out, credentials, ["name", "email", "starting_password"])
     failed = sum("FAILED" in r["result"] for r in report)
     print(f"Done. {len(report) - failed} ok, {failed} failed. Report: {args.out}")
+    if credentials:
+        print(f"Starting passwords for {len(credentials)} new accounts: {args.credentials_out}")
+        print("  Give each person only their own password, privately, then delete that file.")
 
 
 if __name__ == "__main__":

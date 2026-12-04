@@ -147,17 +147,35 @@ async function handle(req: Request): Promise<Response> {
   }
   const payloadJson = body.payload_json as string;
 
+  const nonceHash = await sha256Hex(utf8(payload.nonce));
+  // Binds the receipt to this exact signed payload, so a retry can only read back the entry
+  // that this same request recorded.
+  const requestHash = await sha256Hex(utf8(payloadJson));
+
   // Single-use nonce: spent before any other work so a failed verification cannot be retried
   // with the same proof.
   const { data: nonceOk, error: nonceError } = await serviceClient.rpc("consume_punch_nonce", {
     p_user_id: userId,
-    p_nonce_hash: await sha256Hex(utf8(payload.nonce)),
+    p_nonce_hash: nonceHash,
   });
   if (nonceError) {
     console.error("consume_punch_nonce failed", nonceError);
     return json({ error: "challenge_unavailable" }, 503);
   }
-  if (nonceOk !== true) return json({ error: "nonce_invalid_or_expired" }, 409);
+  if (nonceOk !== true) {
+    // A retry of a punch that was recorded but whose reply was lost: answer with the entry it
+    // recorded instead of refusing (the client would otherwise punch again with a new nonce).
+    const { data: earlier, error: receiptError } = await serviceClient.rpc("read_attested_punch_receipt", {
+      p_user_id: userId,
+      p_nonce_hash: nonceHash,
+      p_request_hash: requestHash,
+    });
+    if (receiptError) console.error("read_attested_punch_receipt failed", receiptError);
+    if (earlier && typeof earlier === "object") {
+      return json({ status: "replayed", reason: "replayed", entry: earlier });
+    }
+    return json({ error: "nonce_invalid_or_expired" }, 409);
+  }
 
   const mode = attestationMode();
   let attested = false;
@@ -183,7 +201,8 @@ async function handle(req: Request): Promise<Response> {
     return json({ error: "attestation_failed", reason }, 403);
   }
 
-  const { data: entry, error: punchError } = await serviceClient.rpc("record_attested_punch", {
+  // Records the punch and its receipt (nonce + request hash -> entry) in one transaction.
+  const { data: entry, error: punchError } = await serviceClient.rpc("record_attested_punch_with_receipt", {
     p_user_id: userId,
     p_venue_id: payload.venue_id,
     p_kind: payload.kind,
@@ -192,6 +211,8 @@ async function handle(req: Request): Promise<Response> {
     p_accuracy_m: payload.accuracy_m,
     p_mocked: payload.mocked,
     p_attested: attested,
+    p_nonce_hash: nonceHash,
+    p_request_hash: requestHash,
     ...(payload.shift_id ? { p_shift_id: payload.shift_id } : {}),
   });
   if (punchError) return punchErrorResponse(punchError);

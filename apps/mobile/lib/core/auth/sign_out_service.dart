@@ -71,7 +71,12 @@ Future<void> runSignOutCleanup(
   return gate.runOnce(() => _cleanup(container, owner));
 }
 
-Future<void> _cleanup(ProviderContainer container, String? userId) async {
+/// Stops push registration and revokes this device's push token server-side. The revoke RPCs
+/// are granted only to `authenticated`, so this must run while the session is still alive; a
+/// UI sign-out calls it before `signOut()`. On success the stored token is forgotten so the
+/// post-sign-out cleanup does not retry unauthenticated. On failure (offline, or the session
+/// is already gone) the token is kept as a pending revocation for the next signed-in session.
+Future<void> _revokePushToken(ProviderContainer container) async {
   const storage = SecureSessionStorage();
   try {
     await container.read(pushRegistrationServiceProvider).dispose();
@@ -86,6 +91,7 @@ Future<void> _cleanup(ProviderContainer container, String? userId) async {
                   await storage.read(pushInstallationSecretStorageKey),
             );
         await storage.delete(pendingPushTokenRevocationStorageKey);
+        await storage.delete(registeredPushTokenStorageKey);
       } catch (_) {
         // Preserve the device token across secure-session cleanup so the next signed-in
         // session can revoke it before registering this device for another account.
@@ -96,6 +102,13 @@ Future<void> _cleanup(ProviderContainer container, String? userId) async {
     // Network failure must not trap a person in the previous account.
     debugPrint('Sign-out: push token revocation skipped: $error');
   }
+}
+
+Future<void> _cleanup(ProviderContainer container, String? userId) async {
+  const storage = SecureSessionStorage();
+  // A UI sign-out already revoked the token while signed in; this covers server-initiated
+  // sign-outs, where it can only queue the token for the next session.
+  await _revokePushToken(container);
   try {
     // clearAll also drops legacy null-owner rows. When the owner is unknown, still call it
     // so those orphans are pruned without touching other users' stamped entries.
@@ -119,8 +132,9 @@ Future<void> _cleanup(ProviderContainer container, String? userId) async {
   }
 }
 
-/// Single sign-out path every screen must use: ends the auth session first, then clears the
-/// per-user offline queue and secure session values. Signing out before the wipe means a
+/// Single sign-out path every screen must use: revokes this device's push token while still
+/// signed in, ends the auth session, then clears the per-user offline queue and secure
+/// session values. Signing out before the wipe means a
 /// failed `signOut()` leaves local data intact so the person can keep working offline and
 /// retry. Flush already filters by the current user, so a brief window after a successful
 /// remote sign-out (before local prune finishes) cannot replay another account's writes.
@@ -135,6 +149,9 @@ Future<void> signOutAndClearScopedData(ProviderContainer container) async {
   } catch (_) {
     // No auth wiring (some tests): the cleanup then has no owner to prune.
   }
+  // Revoke while the session can still authorize the RPC; after signOut() it would fail and
+  // the previous account's notifications would keep reaching this device.
+  await _revokePushToken(container);
   try {
     await container.read(authRepositoryProvider).signOut();
   } catch (_) {

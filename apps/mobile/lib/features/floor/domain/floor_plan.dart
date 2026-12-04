@@ -23,14 +23,19 @@ class FloorPlan {
       height: (json['height'] as num?)?.toDouble() ?? 800.0,
       backgroundImageUrl: json['background_image_url'] as String?,
       isActive: json['is_active'] as bool? ?? true,
-      labels: [
-        for (final item in (json['labels'] as List?) ?? const [])
-          if (FloorPlanLabel.tryFromJson(item) case final label?) label,
-      ],
+      labels: _parseLabels(json['labels']),
       createdAt: DateTime.parse(json['created_at'] as String),
       updatedAt: DateTime.parse(json['updated_at'] as String),
     );
   }
+
+  /// A non-list value (missing column, bad data) yields no labels rather than failing the
+  /// whole plan, the same as a malformed element does.
+  static List<FloorPlanLabel> _parseLabels(Object? raw) => [
+        if (raw is List)
+          for (final item in raw)
+            if (FloorPlanLabel.tryFromJson(item) case final label?) label,
+      ];
 
   final String id;
   final String organizationId;

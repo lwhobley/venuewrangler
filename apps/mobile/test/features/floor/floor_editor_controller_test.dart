@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:venuewrangler_mobile/features/floor/application/floor_editor_controller.dart';
 import 'package:venuewrangler_mobile/features/floor/data/floor_repository.dart';
 import 'package:venuewrangler_mobile/features/floor/domain/editor_table.dart';
+import 'package:venuewrangler_mobile/features/floor/domain/floor_plan.dart';
 import 'package:venuewrangler_mobile/features/floor/domain/floor_table.dart';
 
 FloorTable _live(String id, String label, {double x = 0, double y = 0}) {
@@ -55,6 +56,26 @@ FloorEditorController _controller() {
 }
 
 void main() {
+  test('flags tables placed on a labelled area', () {
+    FlutterSecureStorage.setMockInitialValues({});
+    final c = FloorEditorController(userId: 'user-a')
+      ..load(
+        live: [_live('a', 'T1'), _live('b', 'T2', x: 200)],
+        planWidth: 1000,
+        planHeight: 800,
+        labels: const [
+          FloorPlanLabel(text: 'Stage', x: 0, y: 0, width: 100, height: 100),
+        ],
+      );
+
+    expect(c.state.onLabelIds, {'a'});
+
+    // Labels survive edits, and moving off the area clears the flag.
+    c.moveTo('a', 400, 400);
+    expect(c.state.labels, hasLength(1));
+    expect(c.state.onLabelIds, isEmpty);
+  });
+
   test('moving snaps to the grid and stays inside the plan', () {
     final c = _controller();
     c.moveTo('a', 47, 33);

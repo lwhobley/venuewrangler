@@ -19,6 +19,25 @@ bool sessionLooksLikePasswordRecovery(Session? session) {
   return false;
 }
 
+/// Identifies the password recovery that produced [session]: the user id plus the `recovery`
+/// AMR entry's timestamp, e.g. `u1:1700000000`. GoTrue keeps that AMR entry on every token
+/// refreshed from a recovery sign-in, so after the password is reset this marker lets bootstrap
+/// tell "this recovery is finished" apart from a newer reset link (which has a new timestamp).
+/// Null when the session is not a recovery session or the entry carries no timestamp.
+String? passwordRecoveryMarker(Session? session) {
+  if (session == null) return null;
+  final payload = decodeJwtPayload(session.accessToken);
+  final amr = payload?['amr'];
+  if (amr is! List) return null;
+  for (final entry in amr) {
+    if (entry is Map && entry['method'] == 'recovery') {
+      final timestamp = entry['timestamp'];
+      if (timestamp is num) return '${session.user.id}:${timestamp.toInt()}';
+    }
+  }
+  return null;
+}
+
 /// Decodes the middle segment of a JWT without verifying the signature.
 /// Returns null when the token is malformed.
 Map<String, dynamic>? decodeJwtPayload(String token) {
