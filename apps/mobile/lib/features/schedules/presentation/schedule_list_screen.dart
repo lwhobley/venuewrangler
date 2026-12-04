@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/errors/app_error.dart';
 import '../../../core/auth/auth_providers.dart';
+import '../../../core/widgets/show_dialog_disposing.dart';
 import '../../ai/application/ai_providers.dart';
 import '../../ai/domain/ai_models.dart';
 import '../../venues/application/venue_clock.dart';
@@ -188,8 +189,9 @@ class ScheduleListScreen extends ConsumerWidget {
     var start = prefillStart ?? clock.now;
     var end = prefillEnd ?? start.add(const Duration(hours: 4));
 
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showDialogDisposing<bool>(
       context: context,
+      disposables: [roleLabelController],
       builder: (context) => StatefulBuilder(
         builder: (context, setState) => AlertDialog(
           title: const Text('Add shift'),
@@ -331,7 +333,8 @@ class ScheduleListScreen extends ConsumerWidget {
   ) async {
     final textController = TextEditingController();
 
-    final context_ = await showDialog<String>(
+    final context_ = await showDialogDisposing<String>(
+      disposables: [textController],
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Suggest shift coverage'),

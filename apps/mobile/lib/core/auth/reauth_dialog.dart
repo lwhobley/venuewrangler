@@ -11,8 +11,9 @@ import 'auth_repository.dart';
 ///
 /// Returns `true` when the action may proceed: the password was confirmed, or the account has
 /// no password to confirm (OAuth-only sign-in, or no email on file), in which case the dialog
-/// is skipped. Returns `false` if the person cancels, or if MFA was required and AAL2 was not
-/// restored after the dialog.
+/// is skipped. Returns `false` if the person cancels, if the account's authenticator status
+/// cannot be determined (the error is shown in a snackbar), or if MFA was required and AAL2 was
+/// not restored after the dialog.
 ///
 /// Confirming signs in again with the same email, which issues a fresh session at AAL1. When
 /// the account has a verified authenticator the dialog therefore also asks for a code and
@@ -34,7 +35,23 @@ Future<bool> confirmPasswordReauth(
   final mfa = ref.read(mfaRepositoryProvider);
   // Prefer a live factor list over session user.factors — that list can be empty/stale
   // while the account still has a verified authenticator (H6).
-  final totpFactorId = await _resolveVerifiedTotpFactorId(user, mfa);
+  final String? totpFactorId;
+  try {
+    totpFactorId = await _resolveVerifiedTotpFactorId(user, mfa);
+  } catch (error) {
+    // Fail closed: without proof of the MFA status, a password-only step-up could end at AAL1.
+    if (context.mounted) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text(
+            'Could not verify your two-step sign-in status. Check your '
+            'connection and try again. ($error)',
+          ),
+        ),
+      );
+    }
+    return false;
+  }
   if (!context.mounted) return false;
 
   final reauth = ref.read(reauthInProgressProvider.notifier);
@@ -55,9 +72,7 @@ Future<bool> confirmPasswordReauth(
     if (confirmed != true) return false;
     // Abort if MFA was required but the session is still AAL1 — never let callers proceed
     // believing step-up finished.
-    if (totpFactorId != null && mfa.challengeRequired) {
-      return false;
-    }
+    if (mfa.challengeRequired) return false;
     return true;
   } finally {
     reauth.state = false;
@@ -86,20 +101,17 @@ String? _verifiedTotpFactorIdFromUser(User user) {
   return null;
 }
 
+/// Throws when the factor list cannot be loaded and the session user does not already prove a
+/// verified authenticator.
 Future<String?> _resolveVerifiedTotpFactorId(
   User user,
   MfaRepository mfa,
 ) async {
   final fromUser = _verifiedTotpFactorIdFromUser(user);
   if (fromUser != null) return fromUser;
-  try {
-    final factors = await mfa.listFactors();
-    for (final factor in factors) {
-      if (factor.verified) return factor.id;
-    }
-  } catch (_) {
-    // If listing fails, fall through — password-only step-up when we cannot prove MFA.
-    // Callers that need AAL2 still fail server-side.
+  final factors = await mfa.listFactors();
+  for (final factor in factors) {
+    if (factor.verified) return factor.id;
   }
   return null;
 }

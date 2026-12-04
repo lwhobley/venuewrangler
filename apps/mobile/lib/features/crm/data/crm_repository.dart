@@ -294,7 +294,18 @@ class SupabaseCrmRepository implements CrmRepository {
 
   @override
   Future<void> deleteBeoCharge({required String chargeId}) async {
-    await _client.from('crm_beo_charges').delete().eq('id', chargeId);
+    final row = await _client
+        .from('crm_beo_charges')
+        .delete()
+        .eq('id', chargeId)
+        .select('id')
+        .maybeSingle();
+    if (row == null) {
+      await throwForUnappliedUpdate(
+        rowExists: () => rowExistsById(_client, 'crm_beo_charges', chargeId),
+        denialMessage: 'Charge deletion was not applied',
+      );
+    }
   }
 
   @override

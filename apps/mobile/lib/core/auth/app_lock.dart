@@ -292,8 +292,24 @@ class AppLockController extends Notifier<AppLockState> {
   }
 
   /// Checks [pin] against the stored PIN without changing the lock (used before change/remove).
-  Future<bool> verify(String pin) async =>
-      await state.record?.matches(pin) ?? false;
+  /// Wrong PINs count toward the same persisted limit as [unlock]: reaching
+  /// [kAppLockMaxFailures] signs the person out, and no guess is accepted past the limit.
+  Future<bool> verify(String pin) async {
+    final record = state.record;
+    if (record == null || state.failures >= kAppLockMaxFailures) return false;
+    if (await record.matches(pin)) {
+      if (state.failures > 0) {
+        state = state.copyWith(failures: 0);
+        await _store.saveFailures(0);
+      }
+      return true;
+    }
+    final failures = state.failures + 1;
+    state = state.copyWith(failures: failures);
+    await _store.saveFailures(failures);
+    if (failures >= kAppLockMaxFailures) await signOut();
+    return false;
+  }
 
   Future<void> removePin() => _forget();
 

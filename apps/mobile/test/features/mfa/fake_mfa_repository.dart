@@ -11,6 +11,7 @@ class FakeMfaRepository implements MfaRepository {
   List<MfaFactor> factors;
   bool required;
   bool aal1;
+  Object? listFactorsError;
   Object? challengeError;
   Object? verifyError;
   final challenges = <(String, String)>[];
@@ -24,7 +25,10 @@ class FakeMfaRepository implements MfaRepository {
   bool get isAal1 => aal1;
 
   @override
-  Future<List<MfaFactor>> listFactors() async => factors;
+  Future<List<MfaFactor>> listFactors() async {
+    if (listFactorsError != null) throw listFactorsError!;
+    return factors;
+  }
 
   @override
   Future<MfaEnrollment> enrollTotp({String? issuer}) async =>

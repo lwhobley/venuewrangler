@@ -2,6 +2,7 @@ import '../../../core/widgets/dialog_save_button.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../../core/widgets/show_dialog_disposing.dart';
 import '../../venues/application/venue_clock.dart';
 import '../../venues/application/venues_providers.dart';
 import '../../venues/presentation/venue_time_widgets.dart';
@@ -97,8 +98,9 @@ class EventListScreen extends ConsumerWidget {
     var start = clock.now;
     var end = start.add(const Duration(hours: 3));
 
-    await showDialog<bool>(
+    await showDialogDisposing<bool>(
       context: context,
+      disposables: [nameController, notesController],
       builder: (context) => StatefulBuilder(
         builder: (context, setState) => AlertDialog(
           title: const Text('Add event'),

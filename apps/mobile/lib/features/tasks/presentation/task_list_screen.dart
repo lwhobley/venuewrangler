@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/errors/transport_failure.dart';
 import '../../../core/offline/offline_queue_providers.dart';
 import '../../../core/offline/pending_mutation.dart';
+import '../../../core/widgets/show_dialog_disposing.dart';
 import '../../venues/application/venues_providers.dart';
 import '../application/tasks_providers.dart';
 import '../domain/operational_task.dart';
@@ -120,8 +121,9 @@ class TaskListScreen extends ConsumerWidget {
   ) async {
     final container = ProviderScope.containerOf(context, listen: false);
     final controller = TextEditingController();
-    await showDialog<bool>(
+    await showDialogDisposing<bool>(
       context: context,
+      disposables: [controller],
       builder: (context) => AlertDialog(
         title: const Text('New task'),
         content: TextField(

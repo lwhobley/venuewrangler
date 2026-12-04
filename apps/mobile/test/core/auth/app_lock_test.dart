@@ -185,6 +185,41 @@ void main() {
       expect(c.read(appLockProvider).locked, isTrue);
     });
 
+    test('verify counts wrong PINs toward the shared limit', () async {
+      final c = await containerWith(locked: false, failures: 1);
+      final notifier = c.read(appLockProvider.notifier);
+      expect(await notifier.verify('1111'), isFalse);
+      expect(c.read(appLockProvider).failures, 2);
+      expect(store.failures, 2);
+      expect(signOuts, 0);
+    });
+
+    test('verify with the right PIN resets the counter', () async {
+      final c = await containerWith(locked: false, failures: 3);
+      expect(await c.read(appLockProvider.notifier).verify('2580'), isTrue);
+      expect(c.read(appLockProvider).failures, 0);
+      expect(store.failures, 0);
+    });
+
+    test('the last allowed wrong PIN in verify signs the person out', () async {
+      final c = await containerWith(
+        locked: false,
+        failures: kAppLockMaxFailures - 1,
+      );
+      expect(await c.read(appLockProvider.notifier).verify('1111'), isFalse);
+      expect(signOuts, 1);
+      expect(c.read(appLockProvider).hasPin, isFalse);
+    });
+
+    test('once exhausted verify rejects even the right PIN', () async {
+      final c = await containerWith(
+        locked: false,
+        failures: kAppLockMaxFailures,
+      );
+      expect(await c.read(appLockProvider.notifier).verify('2580'), isFalse);
+      expect(signOuts, 0);
+    });
+
     test('a failed sign-out keeps the lock up', () async {
       final c = await containerWith();
       signOutFails = true;

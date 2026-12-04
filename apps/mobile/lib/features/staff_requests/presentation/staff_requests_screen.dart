@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/auth/auth_providers.dart';
 import '../../../core/theme/ops_colors.dart';
+import '../../../core/widgets/show_dialog_disposing.dart';
 import '../../schedules/application/schedules_providers.dart';
 import '../../schedules/domain/shift.dart';
 import '../../venues/application/venue_clock.dart';
@@ -264,7 +265,8 @@ class _StaffRequestTile extends ConsumerWidget {
   ) async {
     final container = ProviderScope.containerOf(context, listen: false);
     final notesController = TextEditingController();
-    final shouldProceed = await showDialog<bool>(
+    final shouldProceed = await showDialogDisposing<bool>(
+      disposables: [notesController],
       context: context,
       builder: (context) => AlertDialog(
         title: Text('${status.displayLabel} Request'),

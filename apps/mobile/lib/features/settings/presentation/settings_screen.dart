@@ -1,3 +1,4 @@
+import '../../../core/widgets/show_dialog_disposing.dart';
 import '../../venues/presentation/venue_location_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -191,7 +192,8 @@ class SettingsScreen extends ConsumerWidget {
     final container = ProviderScope.containerOf(context, listen: false);
     final controller = TextEditingController(text: currentName);
 
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showDialogDisposing<bool>(
+      disposables: [controller],
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Display name'),
