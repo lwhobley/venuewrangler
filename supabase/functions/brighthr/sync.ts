@@ -69,6 +69,7 @@ export async function syncConnection(
   trigger: SyncTrigger,
   opts: {
     encryptionKey: string;
+    leaseUntil: string;
     clientOptions?: Partial<BrightHrClientOptions>;
     timeBudgetMs?: number;
     now?: () => number;
@@ -161,12 +162,14 @@ export async function syncConnection(
       if (referenceById.get(employeeId) === staffId && mapping.external_reference_synced_at) continue;
       try {
         await client.setExternalReference(employeeId, staffId);
-        await admin.from("brighthr_employee_mappings")
+        const { error: mappingRefError } = await admin.from("brighthr_employee_mappings")
           .update({ external_reference_synced_at: new Date(now()).toISOString() })
           .eq("connection_id", connectionId).eq("external_employee_id", employeeId).eq("staff_id", staffId);
-        await admin.from("brighthr_employees")
+        if (mappingRefError) throw mappingRefError;
+        const { error: employeeRefError } = await admin.from("brighthr_employees")
           .update({ external_reference: staffId })
           .eq("connection_id", connectionId).eq("external_employee_id", employeeId);
+        if (employeeRefError) throw employeeRefError;
       } catch (error) {
         if (error instanceof BrightHrError && error.code === "invalid_credentials") throw error;
         markPartial(error instanceof BrightHrError ? `external_reference_${error.code}` : "external_reference_failed");
@@ -217,18 +220,22 @@ export async function syncConnection(
         })), "connection_id,external_clocking_id");
 
         // Anything in the fetched windows that BrightHR did not return again was cancelled/removed.
-        await admin.from("brighthr_absences").delete()
+        const { error: deleteAbsencesError } = await admin.from("brighthr_absences").delete()
           .eq("connection_id", connectionId).eq("external_employee_id", employeeId)
           .lte("start_date", absenceTo).gte("end_date", absenceFrom)
           .lt("synced_at", rowSyncedAt);
-        await admin.from("brighthr_clockings").delete()
+        if (deleteAbsencesError) throw deleteAbsencesError;
+
+        const { error: deleteClockingsError } = await admin.from("brighthr_clockings").delete()
           .eq("connection_id", connectionId).eq("external_employee_id", employeeId)
           .gte("clock_in_at", `${clockingFrom}T00:00:00Z`).lt("clock_in_at", `${clockingTo}T00:00:00Z`)
           .lt("synced_at", rowSyncedAt);
+        if (deleteClockingsError) throw deleteClockingsError;
 
-        await admin.from("brighthr_employee_mappings")
+        const { error: updateMappingError } = await admin.from("brighthr_employee_mappings")
           .update({ data_synced_at: rowSyncedAt })
           .eq("connection_id", connectionId).eq("external_employee_id", employeeId);
+        if (updateMappingError) throw updateMappingError;
 
         result.absences += absences.length;
         result.clockings += clockings.length;
@@ -239,20 +246,25 @@ export async function syncConnection(
       }
     }
 
-    // 4. Prune unlinked and expired data.
+    // 4. Prune unlinked and expired data via the lease-fenced SQL RPC (no string-interpolated
+    // PostgREST filters, and checks live employee links in the database).
     const retentionCutoff = isoDate(today - RETENTION_DAYS * 86_400_000);
-    const linkedFilter = `(${linkedIds.map((id) => `"${id.replaceAll('"', "")}"`).join(",")})`;
-    for (const table of ["brighthr_absences", "brighthr_clockings"]) {
-      let query = admin.from(table).delete().eq("connection_id", connectionId);
-      if (linkedIds.length > 0) query = query.not("external_employee_id", "in", linkedFilter);
-      await query;
-    }
-    await admin.from("brighthr_absences").delete().eq("connection_id", connectionId).lt("end_date", retentionCutoff);
-    await admin.from("brighthr_clockings").delete().eq("connection_id", connectionId)
-      .lt("clock_in_at", `${retentionCutoff}T00:00:00Z`);
+    const { error: pruneError } = await admin.rpc("prune_brighthr_sync_cache", {
+      p_connection_id: connectionId,
+      p_lease_until: opts.leaseUntil,
+      p_cutoff: retentionCutoff,
+    });
+    if (pruneError) throw pruneError;
   } catch (error) {
     result.status = "failed";
-    result.errorCode = error instanceof BrightHrError ? error.code : "internal_error";
+    const pgCode = typeof error === "object" && error !== null && "code" in error
+      ? (error as { code?: unknown }).code
+      : undefined;
+    result.errorCode = error instanceof BrightHrError
+      ? error.code
+      : pgCode === "55000"
+      ? "lease_lost"
+      : "internal_error";
     if (!(error instanceof BrightHrError)) console.error("brighthr: sync failed", error);
   }
 
@@ -266,16 +278,24 @@ export async function syncConnection(
     ? RETRY_SOON_MS
     : RETRY_SOON_MS * 3;
 
-  await admin.from("brighthr_connections").update({
+  // Fence on our exact sync_lease_until so a slow worker whose lease expired cannot clear or
+  // overwrite a newer worker's lease.
+  const { error: finishConnError } = await admin.from("brighthr_connections").update({
     status: credentialFailure ? "error" : "connected",
     last_sync_at: finishedAt,
     last_sync_status: result.status,
-    last_error: result.status === "succeeded" || !result.errorCode ? null : userFacingError(result.errorCode),    next_sync_at: new Date(now() + nextSyncMs).toISOString(),
+    last_error: result.status === "succeeded" || !result.errorCode ? null : userFacingError(result.errorCode),
+    next_sync_at: new Date(now() + nextSyncMs).toISOString(),
     sync_lease_until: null,
-  }).eq("id", connectionId);
+  })
+    .eq("id", connectionId)
+    .eq("sync_lease_until", opts.leaseUntil);
+  if (finishConnError) {
+    console.error("brighthr: failed to finalize connection status", finishConnError);
+  }
 
   if (run?.id) {
-    await admin.from("brighthr_sync_runs").update({
+    const { error: finishRunError } = await admin.from("brighthr_sync_runs").update({
       status: result.status,
       employees_synced: result.employees,
       absences_synced: result.absences,
@@ -283,6 +303,9 @@ export async function syncConnection(
       error_code: result.errorCode,
       finished_at: finishedAt,
     }).eq("id", run.id);
+    if (finishRunError) {
+      console.error("brighthr: failed to finalize sync run", finishRunError);
+    }
   }
 
   return result;

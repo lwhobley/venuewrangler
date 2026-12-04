@@ -36,15 +36,51 @@ const DISPATCH_TIME_BUDGET_MS = 120_000;
 
 type Admin = ReturnType<typeof createServiceClient>;
 
-function clientOptions() {
+export interface BrightHrDeps {
+  env: (name: string) => string | undefined;
+  createServiceClient: typeof createServiceClient;
+  createUserClient: typeof createUserClient;
+  getCallerVenueRoles: typeof getCallerVenueRoles;
+  requireCallerMfa: typeof requireCallerMfa;
+  enforceRateLimit: typeof enforceRateLimit;
+  verifyBrightHrAccess: (opts: {
+    clientId: string;
+    clientSecret: string;
+    tokenUrl?: string;
+    apiBase?: string;
+  }) => Promise<void>;
+  setBrightHrExternalReference: (
+    opts: { clientId: string; clientSecret: string; tokenUrl?: string; apiBase?: string },
+    externalEmployeeId: string,
+    staffId: string,
+  ) => Promise<void>;
+  syncConnection: typeof syncConnection;
+  runInBackground: typeof runInBackground;
+}
+
+const defaultDeps: BrightHrDeps = {
+  env: (name) => Deno.env.get(name),
+  createServiceClient,
+  createUserClient,
+  getCallerVenueRoles,
+  requireCallerMfa,
+  enforceRateLimit,
+  verifyBrightHrAccess: (opts) => new BrightHrClient(opts).verifyAccess(),
+  setBrightHrExternalReference: (opts, externalEmployeeId, staffId) =>
+    new BrightHrClient(opts).setExternalReference(externalEmployeeId, staffId),
+  syncConnection,
+  runInBackground,
+};
+
+function clientOptions(deps: BrightHrDeps) {
   return {
-    tokenUrl: Deno.env.get("BRIGHTHR_TOKEN_URL") || undefined,
-    apiBase: Deno.env.get("BRIGHTHR_API_BASE") || undefined,
+    tokenUrl: deps.env("BRIGHTHR_TOKEN_URL") || undefined,
+    apiBase: deps.env("BRIGHTHR_API_BASE") || undefined,
   };
 }
 
-function syncOptions(encryptionKey: string) {
-  return { encryptionKey, clientOptions: clientOptions() };
+function syncOptions(encryptionKey: string, deps: BrightHrDeps) {
+  return { encryptionKey, clientOptions: clientOptions(deps) };
 }
 
 function constantTimeEqual(a: string, b: string): boolean {
@@ -81,14 +117,15 @@ async function readJson(req: Request): Promise<Record<string, unknown> | null> {
 async function requireVenueManager(
   authHeader: string | null,
   venueId: string,
+  deps: BrightHrDeps,
 ): Promise<{ userId: string; authHeader: string } | { error: Response }> {
   if (!authHeader) return { error: jsonResponse({ error: "missing_authorization_header" }, 401) };
-  const userClient = createUserClient(authHeader);
+  const userClient = deps.createUserClient(authHeader);
   const { data: userData, error: userError } = await userClient.auth.getUser();
   if (userError || !userData?.user) {
     return { error: jsonResponse({ error: "invalid_or_expired_session" }, 401) };
   }
-  const callerRoles = await getCallerVenueRoles(userClient, userData.user.id, venueId);
+  const callerRoles = await deps.getCallerVenueRoles(userClient, userData.user.id, venueId);
   if (!callerRoles || !isManager(callerRoles.roles)) {
     return { error: jsonResponse({ error: "not_a_venue_manager" }, 403) };
   }
@@ -105,63 +142,72 @@ async function connectionForVenue(admin: Admin, venueId: string) {
   return data as { id: string; client_id: string } | null;
 }
 
-/** Leases the connection so a manual sync never overlaps a scheduled one. */
-async function leaseConnection(admin: Admin, connectionId: string): Promise<boolean> {
-  const nowIso = new Date().toISOString();
-  const { data, error } = await admin
-    .from("brighthr_connections")
-    .update({ sync_lease_until: new Date(Date.now() + 10 * 60 * 1000).toISOString() })
-    .eq("id", connectionId)
-    .or(`sync_lease_until.is.null,sync_lease_until.lt.${nowIso}`)
-    .select("id")
-    .maybeSingle();
-  if (error) throw error;
-  return data !== null;
+interface SyncLease {
+  connection_id: string;
+  lease_until: string;
 }
 
-serveWithCors(async (req) => {
-  const preflight = handleCorsPreflight(req);
-  if (preflight) return preflight;
-  try {
-    return await handleRequest(req);
-  } catch (error) {
-    console.error("brighthr: unexpected error", error);
-    captureException(error, { function: "brighthr", path: new URL(req.url).pathname });
-    await flushObservability();
-    return jsonResponse({ error: "internal_error" }, 500);
+function firstLease(data: unknown): SyncLease | null {
+  const row = Array.isArray(data) ? data[0] : data;
+  if (
+    row &&
+    typeof row === "object" &&
+    typeof (row as Record<string, unknown>).connection_id === "string" &&
+    typeof (row as Record<string, unknown>).lease_until === "string"
+  ) {
+    return row as SyncLease;
   }
-});
+  return null;
+}
 
-async function handleRequest(req: Request): Promise<Response> {
+if (import.meta.main) {
+  serveWithCors(async (req) => {
+    const preflight = handleCorsPreflight(req);
+    if (preflight) return preflight;
+    try {
+      return await handleRequest(req);
+    } catch (error) {
+      console.error("brighthr: unexpected error", error);
+      captureException(error, { function: "brighthr", path: new URL(req.url).pathname });
+      await flushObservability();
+      return jsonResponse({ error: "internal_error" }, 500);
+    }
+  });
+}
+
+export async function handleRequest(
+  req: Request,
+  deps: BrightHrDeps = defaultDeps,
+): Promise<Response> {
   if (req.method !== "POST") return jsonResponse({ error: "method_not_allowed" }, 405);
   const path = new URL(req.url).pathname;
-  const encryptionKey = Deno.env.get("PAYROLL_TOKEN_ENCRYPTION_KEY");
+  const encryptionKey = deps.env("PAYROLL_TOKEN_ENCRYPTION_KEY");
   if (!encryptionKey) {
     console.error("brighthr is not configured: PAYROLL_TOKEN_ENCRYPTION_KEY missing");
     return jsonResponse({ error: "integration_not_configured" }, 500);
   }
-  const admin = createServiceClient();
+  const admin = deps.createServiceClient();
 
-  if (path.endsWith("/dispatch")) return await handleDispatch(req, admin, encryptionKey);
+  if (path.endsWith("/dispatch")) return await handleDispatch(req, admin, encryptionKey, deps);
 
   const body = await readJson(req);
   if (!body) return jsonResponse({ error: "invalid_json_body" }, 400);
   const venueId = body.venue_id;
   if (!isUuid(venueId)) return jsonResponse({ error: "invalid_venue_id" }, 400);
 
-  const auth = await requireVenueManager(req.headers.get("Authorization"), venueId);
+  const auth = await requireVenueManager(req.headers.get("Authorization"), venueId, deps);
   if ("error" in auth) return auth.error;
 
   // MFA step-up for connecting/disconnecting the HR integration (audit F04), after the manager
   // check. /sync and /link are routine operations and stay ungated.
   if (path.endsWith("/connect") || path.endsWith("/disconnect")) {
-    const mfaBlocked = await requireCallerMfa(createUserClient(auth.authHeader));
+    const mfaBlocked = await deps.requireCallerMfa(deps.createUserClient(auth.authHeader));
     if (mfaBlocked) return mfaBlocked;
   }
 
-  if (path.endsWith("/connect")) return await handleConnect(body, venueId, auth.userId, admin, encryptionKey);
-  if (path.endsWith("/sync")) return await handleSync(venueId, admin, encryptionKey);
-  if (path.endsWith("/link")) return await handleLink(body, venueId, auth.userId, auth.authHeader, admin, encryptionKey);
+  if (path.endsWith("/connect")) return await handleConnect(body, venueId, auth.userId, admin, encryptionKey, deps);
+  if (path.endsWith("/sync")) return await handleSync(venueId, admin, encryptionKey, deps);
+  if (path.endsWith("/link")) return await handleLink(body, venueId, auth.userId, auth.authHeader, admin, encryptionKey, deps);
   if (path.endsWith("/disconnect")) return await handleDisconnect(venueId, admin);
   return jsonResponse({ error: "not_found" }, 404);
 }
@@ -172,6 +218,7 @@ async function handleConnect(
   userId: string,
   admin: Admin,
   encryptionKey: string,
+  deps: BrightHrDeps,
 ): Promise<Response> {
   const clientId = typeof body.client_id === "string" ? body.client_id.trim() : "";
   const clientSecret = typeof body.client_secret === "string" ? body.client_secret.trim() : "";
@@ -181,11 +228,11 @@ async function handleConnect(
 
   // Each attempt is a credential check against BrightHR: keep it slow enough to be useless for
   // guessing and polite to their token endpoint.
-  const limited = await enforceRateLimit(admin, `brighthr-connect:user:${userId}`, 10, 3600);
+  const limited = await deps.enforceRateLimit(admin, `brighthr-connect:user:${userId}`, 10, 3600);
   if (limited) return limited;
 
   try {
-    await new BrightHrClient({ ...clientOptions(), clientId, clientSecret }).verifyAccess();
+    await deps.verifyBrightHrAccess({ ...clientOptions(deps), clientId, clientSecret });
   } catch (error) {
     if (error instanceof BrightHrError) {
       if (error.code === "invalid_credentials") return jsonResponse({ error: "brighthr_invalid_credentials" }, 400);
@@ -196,41 +243,53 @@ async function handleConnect(
   }
 
   const encryptedSecret = await encryptToken(clientSecret, encryptionKey, { venueId, provider: "brighthr" });
-  const existing = await connectionForVenue(admin, venueId);
-  // Different credentials may belong to a different BrightHR company: start clean so no employee
-  // link or imported record from the old account survives.
-  if (existing && existing.client_id !== clientId) {
-    const { error } = await admin.from("brighthr_connections").delete().eq("id", existing.id);
-    if (error) throw error;
+  // Atomically verify no sync lease is active, replace the connection if client_id changed,
+  // persist credentials, and claim the initial sync lease in one transaction.
+  const { data: claimedData, error: connectError } = await admin.rpc("connect_brighthr_for_sync", {
+    p_venue_id: venueId,
+    p_client_id: clientId,
+    p_encrypted_secret: encryptedSecret,
+    p_connected_by: userId,
+  });
+  if (connectError) throw connectError;
+
+  const lease = firstLease(claimedData);
+  if (!lease) {
+    return jsonResponse({ error: "sync_in_progress" }, 409);
   }
 
-  const { data: saved, error: saveError } = await admin
-    .from("brighthr_connections")
-    .upsert({
-      venue_id: venueId,
-      client_id: clientId,
-      encrypted_client_secret: encryptedSecret,
-      status: "connected",
-      last_error: null,
-      next_sync_at: new Date().toISOString(),
-      connected_by: userId,
-    }, { onConflict: "venue_id" })
-    .select("id")
-    .single();
-  if (saveError) throw saveError;
-
-  await leaseConnection(admin, saved.id);
-  await runInBackground(syncConnection(admin, saved.id, "connect", syncOptions(encryptionKey)));
+  await deps.runInBackground(
+    deps.syncConnection(admin, lease.connection_id, "connect", {
+      ...syncOptions(encryptionKey, deps),
+      leaseUntil: lease.lease_until,
+    }),
+  );
   return jsonResponse({ connected: true });
 }
 
-async function handleSync(venueId: string, admin: Admin, encryptionKey: string): Promise<Response> {
-  const limited = await enforceRateLimit(admin, `brighthr-sync:venue:${venueId}`, 6, 3600, { failOpen: true });
+async function handleSync(
+  venueId: string,
+  admin: Admin,
+  encryptionKey: string,
+  deps: BrightHrDeps,
+): Promise<Response> {
+  const limited = await deps.enforceRateLimit(admin, `brighthr-sync:venue:${venueId}`, 6, 3600, { failOpen: true });
   if (limited) return limited;
   const connection = await connectionForVenue(admin, venueId);
   if (!connection) return jsonResponse({ error: "not_connected" }, 404);
-  if (!await leaseConnection(admin, connection.id)) return jsonResponse({ error: "sync_in_progress" }, 409);
-  await runInBackground(syncConnection(admin, connection.id, "manual", syncOptions(encryptionKey)));
+  const { data: claimedData, error: claimError } = await admin.rpc("claim_brighthr_sync_lease", {
+    p_limit: 1,
+    p_connection_id: connection.id,
+  });
+  if (claimError) throw claimError;
+  const lease = firstLease(claimedData);
+  if (!lease) return jsonResponse({ error: "sync_in_progress" }, 409);
+  await deps.runInBackground(
+    deps.syncConnection(admin, lease.connection_id, "manual", {
+      ...syncOptions(encryptionKey, deps),
+      leaseUntil: lease.lease_until,
+    }),
+  );
   return jsonResponse({ started: true }, 202);
 }
 
@@ -241,6 +300,7 @@ async function handleLink(
   authHeader: string,
   admin: Admin,
   encryptionKey: string,
+  deps: BrightHrDeps,
 ): Promise<Response> {
   const externalEmployeeId = typeof body.external_employee_id === "string" ? body.external_employee_id : "";
   const staffId = body.staff_id ?? null;
@@ -249,14 +309,14 @@ async function handleLink(
   }
   if (staffId !== null && !isUuid(staffId)) return jsonResponse({ error: "invalid_staff_id" }, 400);
 
-  const limited = await enforceRateLimit(admin, `brighthr-link:user:${userId}`, 200, 3600, { failOpen: true });
+  const limited = await deps.enforceRateLimit(admin, `brighthr-link:user:${userId}`, 200, 3600, { failOpen: true });
   if (limited) return limited;
 
   const connection = await connectionForVenue(admin, venueId);
   if (!connection) return jsonResponse({ error: "not_connected" }, 404);
 
   // The caller's own JWT: the database, not this function, decides whether the link is allowed.
-  const { error: linkError } = await createUserClient(authHeader).rpc("link_brighthr_employee", {
+  const { error: linkError } = await deps.createUserClient(authHeader).rpc("link_brighthr_employee", {
     p_connection_id: connection.id,
     p_external_employee_id: externalEmployeeId,
     p_staff_id: staffId,
@@ -282,8 +342,11 @@ async function handleLink(
       encryptionKey,
       { venueId, provider: "brighthr" },
     );
-    await new BrightHrClient({ ...clientOptions(), clientId: secretRow!.client_id as string, clientSecret })
-      .setExternalReference(externalEmployeeId, staffId);
+    await deps.setBrightHrExternalReference(
+      { ...clientOptions(deps), clientId: secretRow!.client_id as string, clientSecret },
+      externalEmployeeId,
+      staffId,
+    );
     const nowIso = new Date().toISOString();
     await admin.from("brighthr_employee_mappings")
       .update({ external_reference_synced_at: nowIso })
@@ -307,34 +370,44 @@ async function handleDisconnect(venueId: string, admin: Admin): Promise<Response
   return jsonResponse({ disconnected: true });
 }
 
-async function handleDispatch(req: Request, admin: Admin, encryptionKey: string): Promise<Response> {
-  const expected = Deno.env.get("BRIGHTHR_SYNC_DISPATCH_SECRET");
+async function handleDispatch(
+  req: Request,
+  admin: Admin,
+  encryptionKey: string,
+  deps: BrightHrDeps,
+): Promise<Response> {
+  const expected = deps.env("BRIGHTHR_SYNC_DISPATCH_SECRET");
   const supplied = req.headers.get("x-dispatch-secret") ?? "";
   if (!expected || expected.length < 32 || !constantTimeEqual(supplied, expected)) {
     return jsonResponse({ error: "unauthorized" }, 401);
   }
 
-  const { data: claimed, error } = await admin.rpc("claim_brighthr_sync", { p_limit: DISPATCH_BATCH });
+  const { data: claimed, error } = await admin.rpc("claim_brighthr_sync_lease", { p_limit: DISPATCH_BATCH });
   if (error) {
     console.error("brighthr: claim failed", error.code);
     return jsonResponse({ error: "claim_failed" }, 500);
   }
-  const connections = (claimed ?? []) as { connection_id: string }[];
+  const connections = (claimed ?? []) as SyncLease[];
   const work = (async () => {
     const started = Date.now();
-    for (const { connection_id } of connections) {
+    for (const { connection_id, lease_until } of connections) {
       const remaining = DISPATCH_TIME_BUDGET_MS - (Date.now() - started);
       if (remaining < 15_000) {
-        // Release the lease so the next dispatch picks it up straight away.
-        await admin.from("brighthr_connections").update({ sync_lease_until: null }).eq("id", connection_id);
+        // Release our lease so the next dispatch picks it up straight away, without touching
+        // any newer lease if ours already expired.
+        await admin.from("brighthr_connections")
+          .update({ sync_lease_until: null })
+          .eq("id", connection_id)
+          .eq("sync_lease_until", lease_until);
         continue;
       }
-      await syncConnection(admin, connection_id, "scheduled", {
-        ...syncOptions(encryptionKey),
+      await deps.syncConnection(admin, connection_id, "scheduled", {
+        ...syncOptions(encryptionKey, deps),
+        leaseUntil: lease_until,
         timeBudgetMs: remaining - 10_000,
       });
     }
   })();
-  await runInBackground(work);
+  await deps.runInBackground(work);
   return jsonResponse({ claimed: connections.length }, 202);
 }

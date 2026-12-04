@@ -26,7 +26,30 @@ const RATE_LIMIT_WINDOW_MINUTES = 10;
 // finish (or abort) before its budget reservation expires.
 const RESERVATION_TTL_MARGIN_MS = 10_000;
 
-serveWithCors(async (req) => {
+export interface AiAssistantDeps {
+  env: (name: string) => string | undefined;
+  createUserClient: typeof createUserClient;
+  createServiceClient: typeof createServiceClient;
+  checkEntitlement: typeof checkEntitlement;
+  callGroqJson: typeof callGroqJson;
+}
+
+const defaultDeps: AiAssistantDeps = {
+  env: (name) => Deno.env.get(name),
+  createUserClient,
+  createServiceClient,
+  checkEntitlement,
+  callGroqJson,
+};
+
+if (import.meta.main) {
+  serveWithCors((req) => handleAiAssistant(req));
+}
+
+export async function handleAiAssistant(
+  req: Request,
+  deps: AiAssistantDeps = defaultDeps,
+): Promise<Response> {
   const preflight = handleCorsPreflight(req);
   if (preflight) return preflight;
 
@@ -48,26 +71,27 @@ serveWithCors(async (req) => {
   }
 
   try {
-    return await handleRequest(req, jsonResponse, correlationId);
+    return await handleRequest(req, jsonResponse, correlationId, deps);
   } catch (error) {
     console.error(`[${correlationId}]`, "unexpected error", error);
     captureException(error, { function: "ai-assistant", path: new URL(req.url).pathname, correlation_id: correlationId });
     await flushObservability();
     return jsonResponse({ error: "internal_error" }, 500);
   }
-});
+}
 
 async function handleRequest(
   req: Request,
   jsonResponse: (body: Record<string, unknown>, status?: number) => Response,
   correlationId: string,
+  deps: AiAssistantDeps,
 ): Promise<Response> {
   if (req.method !== "POST") {
     return jsonResponse({ error: "method_not_allowed" }, 405);
   }
 
   // Global kill switch (audit AI-01): set AI_DISABLED=true to stop all AI spend instantly.
-  if ((Deno.env.get("AI_DISABLED") ?? "").trim().toLowerCase() === "true") {
+  if ((deps.env("AI_DISABLED") ?? "").trim().toLowerCase() === "true") {
     return jsonResponse({ error: "ai_unavailable" }, 503);
   }
 
@@ -113,7 +137,7 @@ async function handleRequest(
     );
   }
 
-  const userClient = createUserClient(authHeader);
+  const userClient = deps.createUserClient(authHeader);
   const { data: userData, error: userError } = await userClient.auth.getUser();
   if (userError || !userData?.user) {
     return jsonResponse({ error: "invalid_or_expired_session" }, 401);
@@ -162,7 +186,7 @@ async function handleRequest(
     }
   }
 
-  const serviceClient = createServiceClient();
+  const serviceClient = deps.createServiceClient();
 
   // Org-level AI opt-in (audit AI-02). Read with the service client; fails closed if the
   // setting cannot be read.
@@ -180,7 +204,7 @@ async function handleRequest(
   }
 
   // Paywall enforcement (audit B-02): unentitled organizations get no AI spend.
-  const entitlement = await checkEntitlement(serviceClient, organizationId);
+  const entitlement = await deps.checkEntitlement(serviceClient, organizationId);
   if (entitlement === "not_entitled") {
     return jsonResponse({ error: "subscription_required" }, 402);
   }
@@ -188,8 +212,8 @@ async function handleRequest(
     return jsonResponse({ error: "entitlement_check_failed" }, 503);
   }
 
-  const model = Deno.env.get("GROQ_MODEL") ?? "openai/gpt-oss-120b";
-  const apiKey = Deno.env.get("GROQ_API_KEY");
+  const model = deps.env("GROQ_MODEL") ?? "openai/gpt-oss-120b";
+  const apiKey = deps.env("GROQ_API_KEY");
   if (!apiKey) {
     console.error(`[${correlationId}]`, "GROQ_API_KEY is not configured");
     return jsonResponse({ error: "ai_provider_not_configured" }, 500);
@@ -197,7 +221,7 @@ async function handleRequest(
   const pricing = pricingFor(model);
 
   const configuredMaxOutputTokens = parseInt(
-    Deno.env.get("AI_MAX_OUTPUT_TOKENS") ?? "2048",
+    deps.env("AI_MAX_OUTPUT_TOKENS") ?? "2048",
     10,
   );
   // Token limits must be whole numbers in [1, configured cap]; a fractional or out-of-range
@@ -217,17 +241,12 @@ async function handleRequest(
   const estimatedCost =
     estimatedInputTokens * pricing.input + maxOutputTokens * pricing.output;
 
-  // Display / client messaging only. Enforcement uses
-  // app_hidden.platform_settings.ai_monthly_org_budget_usd inside reserve_ai_budget.
-  const monthlyBudget = parseFloat(
-    Deno.env.get("AI_MONTHLY_ORG_BUDGET_USD") ?? "10",
-  );
   const reservationTtlSeconds = parseInt(
-    Deno.env.get("AI_BUDGET_RESERVATION_TTL_SECONDS") ?? "120",
+    deps.env("AI_BUDGET_RESERVATION_TTL_SECONDS") ?? "120",
     10,
   );
   // Provider timeout: GROQ_TIMEOUT_MS (default 60s), always clamped below the reservation TTL.
-  const configuredTimeoutMs = parseInt(Deno.env.get("GROQ_TIMEOUT_MS") ?? "", 10);
+  const configuredTimeoutMs = parseInt(deps.env("GROQ_TIMEOUT_MS") ?? "", 10);
   const requestedTimeoutMs = Number.isFinite(configuredTimeoutMs) && configuredTimeoutMs > 0
     ? configuredTimeoutMs
     : DEFAULT_GROQ_TIMEOUT_MS;
@@ -236,19 +255,18 @@ async function handleRequest(
     Math.min(requestedTimeoutMs, reservationTtlSeconds * 1000 - RESERVATION_TTL_MARGIN_MS),
   );
 
-  // Display / client messaging only. Enforcement uses
-  // app_hidden.platform_settings.ai_monthly_user_budget_usd inside reserve_ai_budget.
-  const monthlyUserBudget = parseFloat(Deno.env.get("AI_MONTHLY_USER_BUDGET_USD") ?? "3");
   // Atomic check-and-reserve: one RPC holds a per-org advisory lock, verifies org + per-user
-  // monthly budgets and rate limit (including in-flight reservations), and inserts the reservation.
-  // Never check-then-insert in two round trips — concurrent requests would overspend.
+  // monthly budgets (read from app_hidden.platform_settings) and rate limit (including
+  // in-flight reservations), and inserts the reservation. Never check-then-insert in two round
+  // trips — concurrent requests would overspend. p_monthly_budget_usd is ignored by the RPC and
+  // passed only for signature compatibility.
   const { data: reservationId, error: reservationError } = await serviceClient.rpc(
     "reserve_ai_budget",
     {
       p_org_id: organizationId,
       p_user_id: userId,
       p_estimated_usd: estimatedCost,
-      p_monthly_budget_usd: monthlyBudget,
+      p_monthly_budget_usd: 0,
       p_rate_limit_max: RATE_LIMIT_MAX_CALLS,
       p_rate_limit_window_minutes: RATE_LIMIT_WINDOW_MINUTES,
       p_ttl_seconds: reservationTtlSeconds,
@@ -268,7 +286,6 @@ async function handleRequest(
       return jsonResponse(
         {
           error: "monthly_user_budget_exceeded",
-          monthly_user_budget_usd: monthlyUserBudget,
           current_user_spend_usd: currentUserSpend ?? 0,
         },
         402,
@@ -282,7 +299,6 @@ async function handleRequest(
       return jsonResponse(
         {
           error: "monthly_budget_exceeded",
-          monthly_budget_usd: monthlyBudget,
           current_spend_usd: currentSpend ?? 0,
         },
         402,
@@ -335,7 +351,7 @@ async function handleRequest(
 
   let groqResult;
   try {
-    groqResult = await callGroqJson({
+    groqResult = await deps.callGroqJson({
       apiKey,
       model,
       systemPrompt,
