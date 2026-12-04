@@ -152,5 +152,11 @@ verify_jwt = false
 [functions.brighthr]
 verify_jwt = false
 
+[functions.staff-login]
+verify_jwt = false
+
+[functions.send-push]
+verify_jwt = false
+
 [analytics]
 enabled = false
