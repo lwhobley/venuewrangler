@@ -17,7 +17,9 @@ void main() {
   test('keeps a repeated shared first name ambiguous', () {
     final matches = matchReviewMentions('Ana helped. Thank you, Ana!', roster);
     expect(
-        matches.single.candidates.map((member) => member.userId), ['1', '2']);
+      matches.single.candidates.map((member) => member.userId),
+      ['1', '2'],
+    );
   });
 
   test('does not match a name inside another word', () {
