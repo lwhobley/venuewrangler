@@ -29,6 +29,7 @@ const _sections = <(String, List<_Item>)>[
       _Item(Icons.view_kanban_outlined, 'Tasks', '/tasks/board'),
       _Item(Icons.fact_check_outlined, 'Checklists', '/checklists'),
       _Item(Icons.report_outlined, 'Incidents', '/incidents'),
+      _Item(Icons.rate_review_outlined, 'Review mentions', '/review-mentions'),
     ],
   ),
   (
