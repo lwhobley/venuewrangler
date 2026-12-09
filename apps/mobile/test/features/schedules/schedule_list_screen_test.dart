@@ -12,10 +12,11 @@ import 'package:venuewrangler_mobile/features/venues/domain/venue.dart';
 import 'package:venuewrangler_mobile/features/workforce/domain/workforce_models.dart';
 
 class _Repo implements SchedulesRepository {
-  _Repo(this.shifts, {this.swaps = const []});
+  _Repo(this.shifts, {this.swaps = const [], this.jobRoles = const {}});
 
   final List<Shift> shifts;
   final List<ShiftSwap> swaps;
+  final Map<String, List<String>> jobRoles;
   final created = <({String? staffId, DateTime start, DateTime end})>[];
   final swapCalls = <String>[];
 
@@ -24,6 +25,10 @@ class _Repo implements SchedulesRepository {
 
   @override
   Future<List<ShiftSwap>> fetchSwapsForVenue(String venueId) async => swaps;
+
+  @override
+  Future<Map<String, List<String>>> fetchJobRoles(String venueId) async =>
+      jobRoles;
 
   @override
   Future<void> acceptSwap({
@@ -73,13 +78,14 @@ Future<_Repo> _pump(
   String timezone = 'America/Chicago',
   List<Shift> shifts = const [],
   List<ShiftSwap> swaps = const [],
+  Map<String, List<String>> jobRoles = const {},
   String userId = 'boss',
   bool canManage = true,
 }) async {
   tester.view.physicalSize = const Size(900, 1600);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  final repo = _Repo(shifts, swaps: swaps);
+  final repo = _Repo(shifts, swaps: swaps, jobRoles: jobRoles);
   final venue = Venue(
     id: 'venue-1',
     organizationId: 'org',
@@ -250,7 +256,9 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.text("Bob Busser hasn't worked a Bartender shift here before."),
+        find.text(
+          "Bob Busser isn't listed as a Bartender and hasn't worked one here before.",
+        ),
         findsOneWidget,
       );
       expect(find.text('Take shift'), findsNothing);
@@ -293,11 +301,35 @@ void main() {
       expect(repo.swapCalls, ['reopen swap-1']);
     });
 
-    test('hasWorkedRole ignores case, the swapped shift itself and blank roles',
+    testWidgets('no new-to-role warning when the person holds that job role',
+        (tester) async {
+      await _pump(
+        tester,
+        shifts: [barShift, bobBusserShift],
+        jobRoles: const {
+          'bob-id': ['Busser', 'Bartender'],
+        },
+        swaps: const [
+          ShiftSwap(
+            id: 'swap-1',
+            venueId: 'venue-1',
+            shiftId: 'bar-1',
+            requestedBy: 'alice-id',
+            status: ShiftSwapStatus.claimed,
+            acceptedBy: 'bob-id',
+          ),
+        ],
+      );
+
+      expect(find.text('Needs manager approval'), findsOneWidget);
+      expect(find.textContaining("isn't listed"), findsNothing);
+    });
+
+    test('coversRole ignores case, the swapped shift itself and blank roles',
         () {
       final shifts = [barShift, bobBusserShift];
       expect(
-        hasWorkedRole(
+        coversRole(
           shifts,
           userId: 'bob-id',
           roleLabel: 'busser',
@@ -306,7 +338,7 @@ void main() {
         isTrue,
       );
       expect(
-        hasWorkedRole(
+        coversRole(
           shifts,
           userId: 'alice-id',
           roleLabel: 'Bartender',
@@ -315,11 +347,21 @@ void main() {
         isFalse,
       );
       expect(
-        hasWorkedRole(
+        coversRole(
           shifts,
           userId: 'bob-id',
           roleLabel: null,
           exceptShiftId: 'x',
+        ),
+        isTrue,
+      );
+      expect(
+        coversRole(
+          shifts,
+          userId: 'bob-id',
+          roleLabel: 'Bartender',
+          exceptShiftId: 'x',
+          jobRoles: const [' bartender '],
         ),
         isTrue,
       );

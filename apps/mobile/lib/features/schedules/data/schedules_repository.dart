@@ -37,6 +37,10 @@ abstract interface class SchedulesRepository {
 
   Future<List<ShiftSwap>> fetchSwapsForVenue(String venueId);
 
+  /// The job roles each person holds at the venue (user id → roles), from their HR profiles.
+  /// Readable by any venue member; people with no roles set are left out.
+  Future<Map<String, List<String>>> fetchJobRoles(String venueId);
+
   /// Caller must currently be assigned to [shiftId] — enforced by RLS
   /// (shift_swaps_insert_own_shift), not duplicated here.
   Future<void> requestSwap({required String shiftId, String? offeredTo});
@@ -209,6 +213,20 @@ class SupabaseSchedulesRepository implements SchedulesRepository {
         .order('created_at', ascending: false);
 
     return rows.map(ShiftSwap.fromJson).toList(growable: false);
+  }
+
+  @override
+  Future<Map<String, List<String>>> fetchJobRoles(String venueId) async {
+    final rows = await _client.rpc(
+      'venue_job_roles',
+      params: {'p_venue_id': venueId},
+    ) as List<dynamic>;
+    return {
+      for (final row in rows.cast<Map<String, dynamic>>())
+        row['user_id'] as String: [
+          for (final r in (row['job_roles'] as List?) ?? const []) '$r',
+        ],
+    };
   }
 
   @override

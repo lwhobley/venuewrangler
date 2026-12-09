@@ -561,16 +561,19 @@ class _ShiftTile extends ConsumerWidget {
   }
 }
 
-/// Whether [userId] has worked a shift with [roleLabel] at this venue (other than [exceptShiftId]),
-/// so a manager can see when someone offers to cover a role they haven't done before.
-bool hasWorkedRole(
+/// Whether [userId] can cover [roleLabel]: it is one of their [jobRoles], or they have worked
+/// a shift in it at this venue (other than [exceptShiftId]). Lets a manager see when someone
+/// offers to take a shift in a role they don't do. Matching ignores case and spaces.
+bool coversRole(
   Iterable<Shift> shifts, {
   required String userId,
   required String? roleLabel,
   required String exceptShiftId,
+  List<String> jobRoles = const [],
 }) {
   final role = roleLabel?.trim().toLowerCase();
   if (role == null || role.isEmpty) return true;
+  if (jobRoles.any((r) => r.trim().toLowerCase() == role)) return true;
   return shifts.any(
     (s) =>
         s.id != exceptShiftId &&
@@ -608,15 +611,21 @@ class _SwapTile extends ConsumerWidget {
         currentUserId != null &&
         (swap.offeredTo == null || swap.offeredTo == currentUserId);
     final canDecide = claimed && canManage && !isRequester;
+    // Wait for job roles before warning, so a listed Bartender is never flagged as new.
+    final jobRoles = claimed && canManage
+        ? ref.watch(venueJobRolesProvider(swap.venueId)).valueOrNull
+        : null;
     final newToRole = claimed &&
         shifts != null &&
         shift != null &&
+        jobRoles != null &&
         swap.acceptedBy != null &&
-        !hasWorkedRole(
+        !coversRole(
           shifts,
           userId: swap.acceptedBy!,
           roleLabel: shift.roleLabel,
           exceptShiftId: shift.id,
+          jobRoles: jobRoles[swap.acceptedBy] ?? const [],
         );
 
     final lines = <String>[
@@ -685,7 +694,7 @@ class _SwapTile extends ConsumerWidget {
                 const SizedBox(width: 6),
                 Flexible(
                   child: Text(
-                    "$taker hasn't worked a ${shift.roleLabel} shift here before.",
+                    "$taker isn't listed as a ${shift.roleLabel} and hasn't worked one here before.",
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                           color: Theme.of(context).colorScheme.error,
                         ),

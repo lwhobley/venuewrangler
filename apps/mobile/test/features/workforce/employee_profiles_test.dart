@@ -86,6 +86,33 @@ void main() {
     );
     expect(hrFieldProblem('date_of_birth', '2026-02-31'), isNotNull);
   });
+  test('job roles are a manager-only list, deduplicated ignoring case', () {
+    expect(
+      hrUpdatePayload(
+        {'job_roles': 'Server, bartender , Server, , Bartender'},
+        manageEmployment: true,
+      ),
+      {
+        'job_roles': ['Server', 'bartender'],
+      },
+    );
+    expect(
+      hrUpdatePayload({'job_roles': 'Server'}, manageEmployment: false),
+      isEmpty,
+    );
+    expect(
+      hrUpdatePayload({'job_roles': ''}, manageEmployment: true),
+      {'job_roles': <String>[]},
+    );
+    final elevenRoles = List.generate(11, (i) => 'Role $i').join(', ');
+    expect(hrFieldProblem('job_roles', elevenRoles), isNotNull);
+    expect(hrFieldProblem('job_roles', 'R' * 61), isNotNull);
+    final profile = EmployeeHrProfile({
+      'job_roles': ['Server', 'Bartender'],
+    });
+    expect(profile.jobRoles, ['Server', 'Bartender']);
+    expect(profile.fieldText('job_roles'), 'Server, Bartender');
+  });
   test('manager cannot edit peer manager employment details', () {
     expect(canManageEmployeeDetails('venue_manager', 'venue_manager'), isFalse);
     expect(canManageEmployeeDetails('venue_manager', 'staff'), isTrue);

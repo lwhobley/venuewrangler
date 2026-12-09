@@ -36,3 +36,9 @@ final shiftSwapsForVenueProvider =
     FutureProvider.autoDispose.family<List<ShiftSwap>, String>((ref, venueId) {
   return ref.watch(schedulesRepositoryProvider).fetchSwapsForVenue(venueId);
 });
+
+/// user id → the job roles they hold at the venue (e.g. Server, Bartender).
+final venueJobRolesProvider = FutureProvider.autoDispose
+    .family<Map<String, List<String>>, String>((ref, venueId) {
+  return ref.watch(schedulesRepositoryProvider).fetchJobRoles(venueId);
+});
