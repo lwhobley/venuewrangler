@@ -3,7 +3,7 @@
 --   2. prune_brighthr_stale_employees lease fence and live-mapping protection
 --   3. punch_nonce_is_in_flight detection for recently consumed nonces without receipts
 begin;
-select plan(10);
+select plan(11);
 
 insert into auth.users (id, email) values
   ('00000000-0000-0000-0000-0000000000d1', 'org-a-owner@example.com'),
@@ -55,7 +55,7 @@ values
    '20000000-0000-0000-0000-0000000000d1', 'client-d1', 'v1.enc', 'connected', now() - interval '1 minute');
 
 insert into public.brighthr_employees
-  (connection_id, external_employee_id, full_name, synced_at)
+  (connection_id, external_employee_id, given_name, synced_at)
 values
   ('30000000-0000-0000-0000-0000000000d1', 'stale-linked', 'Linked Person', now() - interval '2 hours'),
   ('30000000-0000-0000-0000-0000000000d1', 'stale-unlinked', 'Old Person', now() - interval '2 hours'),
@@ -105,9 +105,14 @@ select is(
   false,
   'unconsumed nonce is not in flight'
 );
+-- Consume and check in separate statements: punch_nonce_is_in_flight is STABLE, so inside
+-- the consuming statement it would still see the nonce as unconsumed.
+select ok(
+  public.consume_punch_nonce('00000000-0000-0000-0000-0000000000d2', repeat('c', 64)),
+  'consume punch nonce'
+);
 select is(
-  (select public.consume_punch_nonce('00000000-0000-0000-0000-0000000000d2', repeat('c', 64))
-      and public.punch_nonce_is_in_flight('00000000-0000-0000-0000-0000000000d2', repeat('c', 64))),
+  public.punch_nonce_is_in_flight('00000000-0000-0000-0000-0000000000d2', repeat('c', 64)),
   true,
   'recently consumed nonce without receipt is reported in flight'
 );
