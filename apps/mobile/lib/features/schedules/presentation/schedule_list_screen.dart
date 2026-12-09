@@ -9,6 +9,8 @@ import '../../../core/auth/auth_providers.dart';
 import '../../../core/widgets/show_dialog_disposing.dart';
 import '../../ai/application/ai_providers.dart';
 import '../../ai/domain/ai_models.dart';
+import '../../availability/application/availability_check.dart';
+import '../../availability/application/availability_providers.dart';
 import '../../venues/application/venue_clock.dart';
 import '../../venues/application/venues_providers.dart';
 import '../../venues/presentation/venue_time_widgets.dart';
@@ -292,6 +294,27 @@ class ScheduleListScreen extends ConsumerWidget {
     );
 
     if (confirmed != true || !context.mounted) return;
+
+    final assignee = staffId;
+    if (assignee != null) {
+      final warning = await availabilityWarning(
+        () => container.read(availabilityRepositoryProvider),
+        venueId: venueId,
+        staffId: assignee,
+        start: start,
+        end: end,
+        name: people
+            .where((m) => m.userId == assignee)
+            .map((m) => m.displayName)
+            .firstOrNull,
+      );
+      if (!context.mounted) return;
+      if (warning != null &&
+          !await confirmDespiteAvailability(context, warning)) {
+        return;
+      }
+      if (!context.mounted) return;
+    }
 
     try {
       await container.read(schedulesRepositoryProvider).createShift(

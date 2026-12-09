@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:venuewrangler_mobile/core/auth/auth_providers.dart';
+import 'package:venuewrangler_mobile/features/availability/application/availability_providers.dart';
+import 'package:venuewrangler_mobile/features/availability/data/availability_repository.dart';
+import 'package:venuewrangler_mobile/features/availability/domain/staff_availability.dart';
 import 'package:venuewrangler_mobile/features/schedules/application/schedules_providers.dart';
 import 'package:venuewrangler_mobile/features/schedules/data/schedules_repository.dart';
 import 'package:venuewrangler_mobile/features/schedules/domain/shift.dart';
@@ -61,6 +64,36 @@ class _Repo implements SchedulesRepository {
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }
 
+/// Marks [offUserId] as Off on whatever date is asked for.
+class _Availability implements AvailabilityRepository {
+  _Availability(this.offUserId);
+
+  final String? offUserId;
+
+  @override
+  Future<List<StaffAvailability>> listVenueAvailability({
+    required String venueId,
+    required DateTime fromDate,
+    required DateTime toDate,
+  }) async =>
+      [
+        if (offUserId != null)
+          StaffAvailability(
+            id: 'av-1',
+            organizationId: 'org',
+            venueId: venueId,
+            userId: offUserId!,
+            date: fromDate,
+            status: AvailabilityStatus.unavailable,
+            notes: 'Family event',
+            updatedAt: DateTime(2026),
+          ),
+      ];
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+}
+
 const _alice = RosterMember(
   userId: 'alice-id',
   role: 'staff',
@@ -81,6 +114,7 @@ Future<_Repo> _pump(
   Map<String, List<String>> jobRoles = const {},
   String userId = 'boss',
   bool canManage = true,
+  String? offUserId,
 }) async {
   tester.view.physicalSize = const Size(900, 1600);
   tester.view.devicePixelRatio = 1;
@@ -98,6 +132,8 @@ Future<_Repo> _pump(
       overrides: [
         activeVenueProvider.overrideWith((ref) => venue),
         schedulesRepositoryProvider.overrideWithValue(repo),
+        availabilityRepositoryProvider
+            .overrideWithValue(_Availability(offUserId)),
         canManageActiveVenueProvider.overrideWith((ref) async => canManage),
         currentUserIdProvider.overrideWithValue(userId),
         scheduleRosterForVenueProvider
@@ -134,6 +170,54 @@ void main() {
     expect(saved.staffId, 'alice-id');
     expect(saved.start.isUtc, isTrue);
     expect(saved.end.difference(saved.start), const Duration(hours: 4));
+  });
+
+  testWidgets(
+      'scheduling someone marked Off warns first; Go back saves nothing',
+      (tester) async {
+    final repo = await _pump(tester, offUserId: 'alice-id');
+
+    Future<void> addForAlice() async {
+      await tester.tap(find.text('Add shift'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(DropdownButtonFormField<String?>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Alice Adams').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Add'));
+      await tester.pumpAndSettle();
+    }
+
+    await addForAlice();
+    expect(find.text('Availability conflict'), findsOneWidget);
+    expect(find.textContaining('Alice Adams marked'), findsOneWidget);
+    expect(find.textContaining('Family event'), findsOneWidget);
+
+    await tester.tap(find.text('Go back'));
+    await tester.pumpAndSettle();
+    expect(repo.created, isEmpty);
+
+    await addForAlice();
+    await tester.tap(find.text('Schedule anyway'));
+    await tester.pumpAndSettle();
+    expect(repo.created.single.staffId, 'alice-id');
+  });
+
+  testWidgets('open shifts and people without a clash are not asked',
+      (tester) async {
+    final repo = await _pump(tester, offUserId: 'bob-id');
+
+    await tester.tap(find.text('Add shift'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButtonFormField<String?>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Alice Adams').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Add'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Availability conflict'), findsNothing);
+    expect(repo.created.single.staffId, 'alice-id');
   });
 
   testWidgets(
