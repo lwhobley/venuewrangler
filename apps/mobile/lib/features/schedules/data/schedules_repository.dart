@@ -41,12 +41,19 @@ abstract interface class SchedulesRepository {
   /// (shift_swaps_insert_own_shift), not duplicated here.
   Future<void> requestSwap({required String shiftId, String? offeredTo});
 
-  /// Accepting reassigns the shift automatically via a database trigger — this call does not
-  /// separately update the shift.
+  /// Offers to take the shift (status claimed). The shift stays with its current owner until
+  /// a manager approves with [approveSwap]; the venue's managers are notified.
   Future<void> acceptSwap({
     required String swapId,
     required String accepterUserId,
   });
+
+  /// Manager approval: the shift moves to whoever claimed it, via a database trigger.
+  Future<void> approveSwap(String swapId);
+
+  /// Puts a claimed swap back to open: a manager rejecting the claim, or the person who
+  /// claimed it withdrawing. Anyone can then offer to take it again.
+  Future<void> reopenSwap(String swapId);
 
   Future<void> cancelSwap(String swapId);
 
@@ -220,7 +227,7 @@ class SupabaseSchedulesRepository implements SchedulesRepository {
     final row = await _client
         .from('shift_swaps')
         .update(
-          {'status': 'accepted', 'accepted_by': accepterUserId},
+          {'status': 'claimed', 'accepted_by': accepterUserId},
         )
         .eq('id', swapId)
         .select('id')
@@ -229,6 +236,38 @@ class SupabaseSchedulesRepository implements SchedulesRepository {
       await throwForUnappliedUpdate(
         rowExists: () => rowExistsById(_client, 'shift_swaps', swapId),
         denialMessage: 'Swap acceptance was not applied',
+      );
+    }
+  }
+
+  @override
+  Future<void> approveSwap(String swapId) async {
+    final row = await _client
+        .from('shift_swaps')
+        .update({'status': 'accepted'})
+        .eq('id', swapId)
+        .select('id')
+        .maybeSingle();
+    if (row == null) {
+      await throwForUnappliedUpdate(
+        rowExists: () => rowExistsById(_client, 'shift_swaps', swapId),
+        denialMessage: 'Swap approval was not applied',
+      );
+    }
+  }
+
+  @override
+  Future<void> reopenSwap(String swapId) async {
+    final row = await _client
+        .from('shift_swaps')
+        .update({'status': 'pending', 'accepted_by': null})
+        .eq('id', swapId)
+        .select('id')
+        .maybeSingle();
+    if (row == null) {
+      await throwForUnappliedUpdate(
+        rowExists: () => rowExistsById(_client, 'shift_swaps', swapId),
+        denialMessage: 'Swap reopen was not applied',
       );
     }
   }

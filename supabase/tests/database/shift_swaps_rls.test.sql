@@ -3,7 +3,7 @@
 -- members (...005 and ...008) to exercise accept/offered-to logic.
 
 begin;
-select plan(19);
+select plan(23);
 
 insert into auth.users (id, email) values
   ('00000000-0000-0000-0000-000000000002', 'org-a-owner@example.com'),
@@ -113,16 +113,51 @@ reset role;
 set local role authenticated;
 set local "request.jwt.claim.sub" to '00000000-0000-0000-0000-000000000008';
 
-select lives_ok(
+select throws_ok(
   $$ update public.shift_swaps set status = 'accepted', accepted_by = '00000000-0000-0000-0000-000000000008' where id = '50000000-0000-0000-0000-000000000001' $$,
-  'another staff member can accept an open swap request'
+  '42501', null,
+  'a staff member cannot approve a swap to themselves'
+);
+
+select lives_ok(
+  $$ update public.shift_swaps set status = 'claimed', accepted_by = '00000000-0000-0000-0000-000000000008' where id = '50000000-0000-0000-0000-000000000001' $$,
+  'another staff member can offer to take an open swap request'
+);
+
+select is(
+  (select staff_id from public.shifts where id = '40000000-0000-0000-0000-000000000001'),
+  '00000000-0000-0000-0000-000000000005'::uuid,
+  'an offer to take the shift does not move it before a manager approves'
+);
+
+reset role;
+set local role authenticated;
+set local "request.jwt.claim.sub" to '00000000-0000-0000-0000-000000000005';
+
+select throws_ok(
+  $$ update public.shift_swaps set status = 'accepted' where id = '50000000-0000-0000-0000-000000000001' $$,
+  '42501', null,
+  'the requester cannot approve their own swap'
+);
+
+reset role;
+set local role authenticated;
+set local "request.jwt.claim.sub" to '00000000-0000-0000-0000-000000000004';
+
+select lives_ok(
+  $$ update public.shift_swaps set status = 'accepted' where id = '50000000-0000-0000-0000-000000000001' $$,
+  'a venue_manager can approve the claimed swap'
 );
 
 select is(
   (select staff_id from public.shifts where id = '40000000-0000-0000-0000-000000000001'),
   '00000000-0000-0000-0000-000000000008'::uuid,
-  'accepting the swap reassigns the underlying shift to the accepter'
+  'approving the swap reassigns the underlying shift to the person who claimed it'
 );
+
+reset role;
+set local role authenticated;
+set local "request.jwt.claim.sub" to '00000000-0000-0000-0000-000000000008';
 
 select throws_ok(
   $$ update public.shift_swaps set status = 'cancelled' where id = '50000000-0000-0000-0000-000000000001' $$,
@@ -149,7 +184,7 @@ set local role authenticated;
 set local "request.jwt.claim.sub" to '00000000-0000-0000-0000-000000000008';
 
 select throws_ok(
-  $$ update public.shift_swaps set status = 'accepted', accepted_by = '00000000-0000-0000-0000-000000000008' where id = '50000000-0000-0000-0000-000000000002' $$,
+  $$ update public.shift_swaps set status = 'claimed', accepted_by = '00000000-0000-0000-0000-000000000008' where id = '50000000-0000-0000-0000-000000000002' $$,
   '42501',
   null,
   'a swap offered to a specific user cannot be accepted by someone else'
@@ -210,12 +245,20 @@ update public.shifts set staff_id = '00000000-0000-0000-0000-000000000008'
 reset role;
 set local role authenticated;
 set local "request.jwt.claim.sub" to '00000000-0000-0000-0000-000000000008';
+update public.shift_swaps set status='claimed',
+  accepted_by='00000000-0000-0000-0000-000000000008'
+  where id='50000000-0000-0000-0000-000000000004';
+reset role;
+set local role authenticated;
+set local "request.jwt.claim.sub" to '00000000-0000-0000-0000-000000000004';
 select throws_ok(
-  $$ update public.shift_swaps set status='accepted',
-       accepted_by='00000000-0000-0000-0000-000000000008'
+  $$ update public.shift_swaps set status='accepted'
      where id='50000000-0000-0000-0000-000000000004' $$,
   '40001', null, 'stale swap cannot reassign a shift that changed owners'
 );
+-- Close the claimed swap so the next insert on this venue starts clean.
+update public.shift_swaps set status='cancelled'
+  where id='50000000-0000-0000-0000-000000000004';
 
 -- M7: managers may change status/accepted_by but not attribution / targeting columns.
 -- Both seeded shifts are owned by ...008 after earlier accepts/reassignments.

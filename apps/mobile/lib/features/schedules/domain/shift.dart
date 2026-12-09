@@ -80,14 +80,22 @@ class Shift {
   int get hashCode => id.hashCode;
 }
 
+/// `claimed`: a teammate has offered to take the shift and a manager must approve it before
+/// the shift moves. `accepted`: approved, and the shift now belongs to `acceptedBy`.
 enum ShiftSwapStatus {
   pending,
+  claimed,
   accepted,
   declined,
   cancelled;
 
+  /// Still open: nobody has taken it yet, or someone has and a manager hasn't decided.
+  bool get isOpen =>
+      this == ShiftSwapStatus.pending || this == ShiftSwapStatus.claimed;
+
   static ShiftSwapStatus fromDb(String value) => switch (value) {
         'pending' => ShiftSwapStatus.pending,
+        'claimed' => ShiftSwapStatus.claimed,
         'accepted' => ShiftSwapStatus.accepted,
         'declined' => ShiftSwapStatus.declined,
         'cancelled' => ShiftSwapStatus.cancelled,
@@ -96,9 +104,10 @@ enum ShiftSwapStatus {
 }
 
 /// A request from `shift_id`'s current assignee to give it up — to anyone (`offeredTo` is
-/// null) or to one named person. See
-/// supabase/migrations/20261002160000_shift_swaps_schema.sql for who may create/accept/cancel
-/// one; this app never applies the reassignment itself, the database trigger does it the
+/// null) or to one named person. A teammate offers to take it (status claimed, `acceptedBy`
+/// set) and a manager approves it (accepted). See
+/// supabase/migrations/20261209150000_shift_swap_approval_and_notifications.sql for who may
+/// do what; this app never applies the reassignment itself, the database trigger does it the
 /// moment a swap's status becomes accepted.
 class ShiftSwap {
   const ShiftSwap({

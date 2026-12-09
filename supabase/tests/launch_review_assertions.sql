@@ -69,7 +69,8 @@ select pg_temp.expect_state($q$insert into public.shifts(venue_id,staff_id,start
 set local "request.jwt.claim.sub" = 'e1000000-0000-0000-0000-000000000002';
 insert into public.shift_swaps(id,shift_id) values('e5000000-0000-0000-0000-000000000001','e4000000-0000-0000-0000-000000000001');
 set local "request.jwt.claim.sub" = 'e1000000-0000-0000-0000-000000000003';
-select pg_temp.expect_state($q$update public.shift_swaps set status='accepted',accepted_by='e1000000-0000-0000-0000-000000000003' where id='e5000000-0000-0000-0000-000000000001'$q$, '23P01');
+-- Offering to take an overlapping shift is refused before a manager is ever asked.
+select pg_temp.expect_state($q$update public.shift_swaps set status='claimed',accepted_by='e1000000-0000-0000-0000-000000000003' where id='e5000000-0000-0000-0000-000000000001'$q$, '23P01');
 reset role;
 do $$ begin
   assert (select status = 'pending' from public.shift_swaps where id='e5000000-0000-0000-0000-000000000001'), 'Rejected swap must remain pending';
