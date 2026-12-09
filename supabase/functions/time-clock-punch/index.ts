@@ -35,6 +35,7 @@ import {
   classifyPunchRpcError,
   evaluatePlayIntegrityForPunch,
   type PlayIntegrityDecoded,
+  type PunchPayload,
   parsePunchPayload,
   PunchPayloadError,
   payloadHashHex,
@@ -138,16 +139,54 @@ async function handle(req: Request): Promise<Response> {
   });
   if (limited) return limited;
 
-  let payload;
+  let payload: PunchPayload;
+  let timestampOutOfRange = false;
   try {
     payload = parsePunchPayload(body.payload_json);
   } catch (error) {
-    if (error instanceof PunchPayloadError) return json({ error: error.message }, 400);
-    throw error;
+    if (
+      error instanceof PunchPayloadError &&
+      error.message === "payload_timestamp_out_of_range"
+    ) {
+      // A retried punch whose reply was lost >2 minutes ago can still fetch its 1-day receipt
+      // (bound to SHA-256(payload_json)), though it can never record a new punch.
+      try {
+        payload = parsePunchPayload(body.payload_json, Date.now(), { checkTimestamp: false });
+      } catch (inner) {
+        if (inner instanceof PunchPayloadError) return json({ error: inner.message }, 400);
+        throw inner;
+      }
+      timestampOutOfRange = true;
+    } else if (error instanceof PunchPayloadError) {
+      return json({ error: error.message }, 400);
+    } else {
+      throw error;
+    }
   }
   const payloadJson = body.payload_json as string;
   const nonceHash = await sha256Hex(utf8(payload.nonce));
   const requestHash = await sha256Hex(utf8(payloadJson));
+
+  async function lookupReceipt(): Promise<Response | null> {
+    const { data: entry, error } = await serviceClient.rpc("read_attested_punch_receipt", {
+      p_user_id: userId,
+      p_nonce_hash: nonceHash,
+      p_request_hash: requestHash,
+    });
+    if (error) {
+      console.error("read_attested_punch_receipt failed", error);
+      return json({ error: "receipt_unavailable" }, 503);
+    }
+    if (!entry) return null;
+    const verified = payload.kind === "in" ? entry.clock_in_attested : entry.clock_out_attested;
+    return json({ status: verified ? "verified" : "unverified", reason: "already_recorded", entry });
+  }
+
+  if (timestampOutOfRange) {
+    const receipt = await lookupReceipt();
+    if (receipt) return receipt;
+    return json({ error: "payload_timestamp_out_of_range" }, 400);
+  }
 
   // Single-use nonce: spent before any other work so a failed verification cannot be retried
   // with the same proof.
@@ -160,18 +199,16 @@ async function handle(req: Request): Promise<Response> {
     return json({ error: "challenge_unavailable" }, 503);
   }
   if (nonceOk !== true) {
-    const { data: entry, error } = await serviceClient.rpc("read_attested_punch_receipt", {
-      p_user_id: userId,
-      p_nonce_hash: nonceHash,
-      p_request_hash: requestHash,
-    });
-    if (error) {
-      console.error("read_attested_punch_receipt failed", error);
-      return json({ error: "receipt_unavailable" }, 503);
+    const receipt = await lookupReceipt();
+    if (receipt) return receipt;
+    const { data: inFlight, error: inFlightError } = await serviceClient.rpc(
+      "punch_nonce_is_in_flight",
+      { p_user_id: userId, p_nonce_hash: nonceHash },
+    );
+    if (!inFlightError && inFlight === true) {
+      return json({ error: "punch_in_progress" }, 503);
     }
-    if (!entry) return json({ error: "nonce_invalid_or_expired" }, 409);
-    const verified = payload.kind === "in" ? entry.clock_in_attested : entry.clock_out_attested;
-    return json({ status: verified ? "verified" : "unverified", reason: "already_recorded", entry });
+    return json({ error: "nonce_invalid_or_expired" }, 409);
   }
 
   const mode = attestationMode();

@@ -222,9 +222,22 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
                     'Sign out',
                     style: TextStyle(color: context.ops.danger.fg),
                   ),
-                  onTap: () => signOutAndClearScopedData(
-                    ProviderScope.containerOf(context, listen: false),
-                  ),
+                  onTap: () async {
+                    final container =
+                        ProviderScope.containerOf(context, listen: false);
+                    try {
+                      await signOutAndClearScopedData(container);
+                    } catch (_) {
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text(
+                            'Could not sign out right now. Check your connection and try again.',
+                          ),
+                        ),
+                      );
+                    }
+                  },
                 ),
               ],
             ),

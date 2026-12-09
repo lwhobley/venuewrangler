@@ -34,6 +34,7 @@ class _VenueReviewState extends ConsumerState<_VenueReview> {
   final _review = TextEditingController();
   final _confirmed = <String, String>{};
   String? _scannedText;
+  int _scanGeneration = 0;
 
   @override
   void dispose() {
@@ -95,6 +96,7 @@ class _VenueReviewState extends ConsumerState<_VenueReview> {
               : () => setState(() {
                     _scannedText = _review.text;
                     _confirmed.clear();
+                    _scanGeneration++;
                   }),
           child: const Text('Find staff mentions'),
         ),
@@ -117,7 +119,15 @@ class _VenueReviewState extends ConsumerState<_VenueReview> {
               Padding(
                 padding: const EdgeInsets.only(top: 12),
                 child: DropdownButtonFormField<String>(
-                  key: ValueKey(match.mention),
+                  key: ValueKey(
+                    (
+                      _scanGeneration,
+                      match.mention,
+                      Object.hashAll(
+                        match.candidates.map((member) => member.userId),
+                      ),
+                    ),
+                  ),
                   initialValue: match.candidates.any(
                     (member) => member.userId == _confirmed[match.mention],
                   )
@@ -138,7 +148,9 @@ class _VenueReviewState extends ConsumerState<_VenueReview> {
                       ),
                   ],
                   onChanged: (id) {
-                    if (id != null) _confirmed[match.mention] = id;
+                    if (id != null) {
+                      setState(() => _confirmed[match.mention] = id);
+                    }
                   },
                 ),
               ),

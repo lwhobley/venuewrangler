@@ -1,6 +1,21 @@
 name: Site CI
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'package.json'
+      - 'package-lock.json'
+      - 'packages/marketing/**'
+      - 'site/**'
+      - 'scripts/**'
+      - 'tests/**'
+      # tests/checkout-concurrency.spec.ts runs this function (and its _shared imports) in a sandbox.
+      - 'supabase/functions/stripe-create-checkout/**'
+      - 'supabase/functions/_shared/**'
+      - 'tsconfig.json'
+      - 'vitest.config.mts'
+      - '.github/**'
   pull_request:
     paths:
       - 'package.json'

@@ -93,40 +93,6 @@ async function listMappings(admin: SupabaseClient, connectionId: string): Promis
   );
 }
 
-async function deleteStaleUnlinkedEmployees(
-  admin: SupabaseClient,
-  connectionId: string,
-  syncedAt: string,
-  linkedIds: Set<string>,
-): Promise<void> {
-  const stale: string[] = [];
-  let cursor: string | undefined;
-  for (;;) {
-    let query = admin.from("brighthr_employees")
-      .select("external_employee_id")
-      .eq("connection_id", connectionId)
-      .lt("synced_at", syncedAt)
-      .order("external_employee_id")
-      .limit(MAPPING_PAGE_SIZE);
-    if (cursor !== undefined) query = query.gt("external_employee_id", cursor);
-    const { data, error } = await query;
-    if (error) throw error;
-    if (!data?.length) break;
-    for (const row of data) {
-      if (!linkedIds.has(row.external_employee_id)) stale.push(row.external_employee_id);
-    }
-    cursor = data[data.length - 1].external_employee_id;
-  }
-  for (let i = 0; i < stale.length; i += MAPPING_PAGE_SIZE) {
-    const { error } = await admin.from("brighthr_employees")
-      .delete()
-      .eq("connection_id", connectionId)
-      .lt("synced_at", syncedAt)
-      .in("external_employee_id", stale.slice(i, i + MAPPING_PAGE_SIZE));
-    if (error) throw error;
-  }
-}
-
 export async function syncConnection(
   admin: SupabaseClient,
   connectionId: string,
@@ -202,15 +168,18 @@ export async function syncConnection(
     );
     result.employees = employees.length;
 
-    // 2 + 3. Linked employees. Read the links before reconciling the directory: deleting an
-    // employee cascades to its manager-reviewed link, so linked employees are never pruned here.
-    // A linked employee BrightHR stopped returning stays cached until a manager unlinks it.
-    const allMappings = await listMappings(admin, connectionId);
-    const linkedIds = new Set(allMappings.map((m) => m.external_employee_id));
-
+    // 2 + 3. Linked employees. Prune stale unlinked directory entries atomically in SQL
+    // under the sync lease so a concurrent /link call cannot be cascade-deleted.
     if (employees.length > 0) {
-      await deleteStaleUnlinkedEmployees(admin, connectionId, syncedAt, linkedIds);
+      const { error: pruneEmpError } = await admin.rpc("prune_brighthr_stale_employees", {
+        p_connection_id: connectionId,
+        p_lease_until: opts.leaseUntil,
+        p_synced_at: syncedAt,
+      });
+      if (pruneEmpError) throw pruneEmpError;
     }
+
+    const allMappings = await listMappings(admin, connectionId);
 
     const referenceById = new Map(employees.map((e) => [e.externalEmployeeId, e.externalReference]));
     // Only employees in this snapshot are written back to or fetched from BrightHR.

@@ -78,8 +78,13 @@ class BrightHrEmployee {
     return name.isNotEmpty ? name : (email ?? externalEmployeeId);
   }
 
-  bool get hasLeft =>
-      employmentEnd != null && employmentEnd!.isBefore(DateTime.now());
+  bool get hasLeft {
+    final end = employmentEnd;
+    if (end == null) return false;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    return end.isBefore(today);
+  }
 
   factory BrightHrEmployee.fromJson(
     Map<String, dynamic> json, {

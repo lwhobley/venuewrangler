@@ -38,14 +38,14 @@ Future<bool> confirmPasswordReauth(
   final String? totpFactorId;
   try {
     totpFactorId = await _resolveVerifiedTotpFactorId(user, mfa);
-  } catch (error) {
+  } catch (_) {
     // Fail closed: without proof of the MFA status, a password-only step-up could end at AAL1.
     if (context.mounted) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(
+        const SnackBar(
           content: Text(
             'Could not verify your two-step sign-in status. Check your '
-            'connection and try again. ($error)',
+            'connection and try again.',
           ),
         ),
       );

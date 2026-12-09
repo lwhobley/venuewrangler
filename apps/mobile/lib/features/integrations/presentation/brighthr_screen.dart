@@ -86,25 +86,26 @@ class _BrightHrConnectFormState extends ConsumerState<BrightHrConnectForm> {
       return;
     }
     setState(() => _submitting = true);
+    final container = ProviderScope.containerOf(context, listen: false);
     try {
       // Connecting needs an authenticator-verified session (403 mfa_required).
       await runWithMfaStepUp(
         context,
         ref,
-        () => ref.read(brightHrRepositoryProvider).connect(
+        () => container.read(brightHrRepositoryProvider).connect(
               venueId: widget.venueId,
               clientId: clientId,
               clientSecret: clientSecret,
             ),
       );
-      _clientSecret.clear();
       if (!mounted) return;
+      _clientSecret.clear();
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('BrightHR connected. Importing employees…'),
         ),
       );
-      ref.invalidate(brightHrConnectionProvider(widget.venueId));
+      container.invalidate(brightHrConnectionProvider(widget.venueId));
     } catch (error) {
       if (mounted) _showError(context, error);
     } finally {

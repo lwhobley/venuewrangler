@@ -190,6 +190,8 @@ class SettingsScreen extends ConsumerWidget {
     String? currentName,
   ) async {
     final container = ProviderScope.containerOf(context, listen: false);
+    final userId = container.read(currentUserIdProvider);
+    if (userId == null) return;
     final controller = TextEditingController(text: currentName);
 
     final confirmed = await showDialogDisposing<bool>(
@@ -213,13 +215,12 @@ class SettingsScreen extends ConsumerWidget {
 
     if (confirmed != true ||
         controller.text.trim().isEmpty ||
-        !context.mounted) {
+        !context.mounted ||
+        container.read(currentUserIdProvider) != userId) {
       return;
     }
 
     try {
-      final userId =
-          container.read(supabaseClientProvider).auth.currentUser!.id;
       await container
           .read(settingsRepositoryProvider)
           .updateDisplayName(userId, controller.text.trim());

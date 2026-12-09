@@ -186,6 +186,9 @@ class AttestedPunchClient {
     // the first submission committed before the response was interrupted.
     try {
       return _readPunch(await _invoke(body));
+    } on FunctionException catch (error) {
+      if (error.status != 408 && error.status < 500) rethrow;
+      throw const UnknownError(_punchUnreadableMessage);
     } catch (_) {
       throw const UnknownError(_punchUnreadableMessage);
     }

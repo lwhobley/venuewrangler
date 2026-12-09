@@ -22,6 +22,7 @@ Future<T> runWithMfaStepUp<T>(
   WidgetRef ref,
   Future<T> Function() action,
 ) async {
+  if (!context.mounted) throw const MfaRequiredError();
   try {
     return await action();
   } catch (error) {
@@ -36,6 +37,7 @@ Future<T> runWithMfaStepUp<T>(
         throw const MfaRequiredError(mfaEnrolmentRequiredMessage);
     }
   }
+  if (!context.mounted) throw const MfaRequiredError();
   try {
     return await action();
   } catch (error) {

@@ -329,6 +329,7 @@ class _HrEditorState extends ConsumerState<_HrEditor> {
       _saving = true;
       _error = null;
     });
+    final container = ProviderScope.containerOf(context, listen: false);
     try {
       final payload = hrUpdatePayload(
         {for (final e in _fields.entries) e.key: e.value.text},
@@ -338,12 +339,12 @@ class _HrEditorState extends ConsumerState<_HrEditor> {
       await runWithMfaStepUp(
         context,
         ref,
-        () => ref
+        () => container
             .read(employeeProfilesRepositoryProvider)
             .saveHr(widget.profileKey, payload),
       );
       if (!mounted) return;
-      ref.invalidate(employeeHrProvider(widget.profileKey));
+      container.invalidate(employeeHrProvider(widget.profileKey));
       Navigator.pop(context);
     } on MfaRequiredError catch (error) {
       if (mounted) setState(() => _error = error.message);

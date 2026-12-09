@@ -331,7 +331,7 @@ AppError mapTimeClockPostgrestException(PostgrestException e) {
     if (e.message.contains('no open break')) {
       return const UnknownError('You are not on a break.');
     }
-    return UnknownError(e.message);
+    return const UnknownError('No active time entry was found.');
   }
   if (e.code == '22023' && e.message.contains('break type')) {
     return const UnknownError('Choose a paid or unpaid break.');
@@ -364,7 +364,9 @@ AppError mapTimeClockPostgrestException(PostgrestException e) {
         'This device could not be verified. Update the app and try again, or ask a manager to record your punch.',
       );
     }
-    return PermissionDeniedError(e.message);
+    return const PermissionDeniedError(
+      'You do not have permission to update this time entry.',
+    );
   }
-  return UnknownError(e.message);
+  return const UnknownError('Could not update time entry. Please try again.');
 }

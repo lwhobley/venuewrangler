@@ -19,7 +19,12 @@ List<({String mention, List<RosterMember> candidates})> matchReviewMentions(
     final words = _words(member.displayName ?? '');
     if (words.isEmpty) continue;
     if (words.length > maxWords) maxWords = words.length;
-    for (final name in {words.first, words.join(' ')}) {
+    final fullName = words.join(' ');
+    final candidates = <String>{
+      if (words.first.length >= 2) words.first,
+      if (fullName.length >= 2) fullName,
+    };
+    for (final name in candidates) {
       names.putIfAbsent(name, () => {})[member.userId] = member;
     }
   }

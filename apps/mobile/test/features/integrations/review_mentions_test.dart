@@ -25,4 +25,19 @@ void main() {
   test('does not match a name inside another word', () {
     expect(matchReviewMentions('Enjoyed the banana dessert.', roster), isEmpty);
   });
+
+  test('does not index single-character first tokens as standalone names', () {
+    const initialRoster = [
+      RosterMember(userId: '3', role: 'staff', displayName: 'A. Smith'),
+    ];
+    expect(
+      matchReviewMentions('We had a great dinner tonight.', initialRoster),
+      isEmpty,
+    );
+    final fullMatches = matchReviewMentions(
+      'A Smith took great care of us.',
+      initialRoster,
+    );
+    expect(fullMatches.single.candidates.single.userId, '3');
+  });
 }

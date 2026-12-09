@@ -317,9 +317,13 @@ class AppLockController extends Notifier<AppLockState> {
       return true;
     }
     final failures = state.failures + 1;
-    state = state.copyWith(failures: failures);
+    final exhausted = failures >= kAppLockMaxFailures;
+    state = state.copyWith(
+      failures: failures,
+      locked: exhausted ? true : state.locked,
+    );
     await _store.saveFailures(failures);
-    if (failures >= kAppLockMaxFailures) await signOut();
+    if (exhausted) await signOut();
     return false;
   }
 

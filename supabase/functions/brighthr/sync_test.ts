@@ -211,6 +211,17 @@ Deno.test("syncConnection prunes via lease-fenced SQL RPC and fences final conne
   equal(result.status, "succeeded", "status");
   equal(result.errorCode, null, "errorCode");
 
+  const pruneEmpRpc = calls.find((c) => c.op === "rpc" && c.fn === "prune_brighthr_stale_employees");
+  equal(
+    pruneEmpRpc?.params,
+    {
+      p_connection_id: CONNECTION_ID,
+      p_lease_until: LEASE_UNTIL,
+      p_synced_at: "2026-12-03T12:00:00.000Z",
+    },
+    "prune_brighthr_stale_employees args",
+  );
+
   const pruneRpc = calls.find((c) => c.op === "rpc" && c.fn === "prune_brighthr_sync_cache");
   equal(
     pruneRpc?.params,

@@ -38,8 +38,12 @@ EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 def read_rows(path: str) -> list[dict]:
     import openpyxl
 
-    ws = openpyxl.load_workbook(path, read_only=True, data_only=True).worksheets[0]
-    rows = list(ws.iter_rows(values_only=True))
+    wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    try:
+        ws = wb.worksheets[0]
+        rows = list(ws.iter_rows(values_only=True))
+    finally:
+        wb.close()
     if not rows:
         sys.exit("The workbook has no employee rows or headers.")
     header = [str(h or "").strip() for h in rows[0]]
@@ -49,16 +53,22 @@ def read_rows(path: str) -> list[dict]:
     except ValueError:
         sys.exit(f"Expected 'Name' and 'Email (account)' columns, found: {header}")
     title_i = header.index("Job title") if "Job title" in header else None
+
+    def cell(row: tuple, idx: int | None) -> str:
+        if idx is None or idx >= len(row):
+            return ""
+        return str(row[idx] or "").strip()
+
     out = []
     for r in rows[1:]:
-        email = str(r[email_i] or "").strip().lower()
+        email = cell(r, email_i).lower()
         if not email:
             continue
         out.append(
             {
-                "name": str(r[name_i] or "").strip(),
+                "name": cell(r, name_i),
                 "email": email,
-                "title": str(r[title_i] or "").strip() if title_i is not None else "",
+                "title": cell(r, title_i),
             }
         )
     return out
@@ -121,6 +131,12 @@ def parse_pairs(values: list[str]) -> dict[str, str]:
     return out
 
 
+def _csv_safe(value: str) -> str:
+    if value and value[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + value
+    return value
+
+
 def save_checkpoint(path, plan):
     fields = ["name", "email", "title", "role", "result", "organization_id", "venue_id"]
     # Keep the previous complete report readable if the next write is interrupted.
@@ -131,7 +147,11 @@ def save_checkpoint(path, plan):
             temporary = report.name
             writer = csv.DictWriter(report, fieldnames=fields)
             writer.writeheader()
-            writer.writerows(plan)
+            for row in plan:
+                safe_row = dict(row)
+                safe_row["name"] = _csv_safe(str(safe_row.get("name", "")))
+                safe_row["title"] = _csv_safe(str(safe_row.get("title", "")))
+                writer.writerow(safe_row)
             report.flush()
             os.fsync(report.fileno())
         os.replace(temporary, path)
@@ -200,16 +220,20 @@ def main() -> int:
         return int(any(row["result"].startswith("failed") for row in plan))
 
     if pending:
-        url = os.environ.get("SUPABASE_URL", "")
-        key = os.environ.get("SUPABASE_ANON_KEY", "")
+        url = os.environ.get("SUPABASE_URL", "").strip()
+        key = os.environ.get("SUPABASE_ANON_KEY", "").strip()
         origin = urllib.parse.urlsplit(url)
         if (origin.scheme != "https" or not origin.hostname or origin.username is not None
                 or origin.path not in ("", "/") or origin.query or origin.fragment or not key):
             sys.exit("Set SUPABASE_URL (https://...) and SUPABASE_ANON_KEY first.")
-        token = os.environ.get("SUPABASE_ACCESS_TOKEN", "") or getpass.getpass(
-            "Signed-in manager's access token: ").strip()
+        if "\r" in key or "\n" in key:
+            sys.exit("SUPABASE_ANON_KEY contains invalid newline characters.")
+        token = (os.environ.get("SUPABASE_ACCESS_TOKEN", "") or getpass.getpass(
+            "Signed-in manager's access token: ")).strip()
         if not token:
             sys.exit("No manager access token given.")
+        if "\r" in token or "\n" in token:
+            sys.exit("SUPABASE_ACCESS_TOKEN contains invalid newline characters.")
         api = Api(url, key, token)
         if api.venue_org(args.venue_id) != args.org_id:
             sys.exit("That venue does not belong to that organization or is inaccessible.")

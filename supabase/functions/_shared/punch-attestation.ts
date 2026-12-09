@@ -35,7 +35,11 @@ export interface PunchPayload {
 export class PunchPayloadError extends Error {}
 
 /** Parses and validates the client-built payload string. Throws PunchPayloadError. */
-export function parsePunchPayload(payloadJson: unknown, now = Date.now()): PunchPayload {
+export function parsePunchPayload(
+  payloadJson: unknown,
+  now = Date.now(),
+  opts?: { checkTimestamp?: boolean },
+): PunchPayload {
   if (typeof payloadJson !== "string" || payloadJson.length === 0 || payloadJson.length > 2048) {
     throw new PunchPayloadError("payload_json_invalid");
   }
@@ -65,7 +69,11 @@ export function parsePunchPayload(payloadJson: unknown, now = Date.now()): Punch
   if (typeof nonce !== "string" || !NONCE_PATTERN.test(nonce)) {
     throw new PunchPayloadError("payload_nonce_invalid");
   }
-  if (typeof ts !== "number" || !Number.isFinite(ts) || Math.abs(now - ts) > MAX_CLOCK_SKEW_MS) {
+  if (
+    typeof ts !== "number" ||
+    !Number.isFinite(ts) ||
+    (opts?.checkTimestamp !== false && Math.abs(now - ts) > MAX_CLOCK_SKEW_MS)
+  ) {
     throw new PunchPayloadError("payload_timestamp_out_of_range");
   }
   if (shift_id !== undefined && shift_id !== null) {

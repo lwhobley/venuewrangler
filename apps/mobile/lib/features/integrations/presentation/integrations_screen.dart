@@ -117,12 +117,13 @@ class _ProviderTile extends ConsumerWidget {
   }
 
   Future<void> _connect(BuildContext context, WidgetRef ref) async {
+    final container = ProviderScope.containerOf(context, listen: false);
     try {
       // Connecting payroll needs an authenticator-verified session (403 mfa_required).
       final url = await runWithMfaStepUp(
         context,
         ref,
-        () => ref
+        () => container
             .read(integrationsRepositoryProvider)
             .createConnectUrl(provider, venueId),
       );

@@ -11,7 +11,9 @@ plugins {
 }
 
 val signingPropertiesPath = providers.environmentVariable("VENUEWRANGLER_SIGNING_PROPERTIES").orNull
+    ?.takeIf { it.isNotBlank() }
 val windowsSigningFile = providers.environmentVariable("LOCALAPPDATA").orNull
+    ?.takeIf { it.isNotBlank() }
     ?.let { File(it, "VenueWrangler/signing/key.properties") }
 val signingPropertiesFile = signingPropertiesPath?.let { rootProject.file(it) }
     ?: windowsSigningFile?.takeIf { it.isFile }
@@ -23,12 +25,16 @@ val keyProperties = Properties().apply {
 }
 // Passwords come from the environment (e.g. pasted from the password manager for one build) so
 // they need not sit in a file beside the keystore; key.properties values are only a fallback.
+val releaseStoreFile = keyProperties.getProperty("storeFile")?.takeIf { it.isNotBlank() }
+val releaseKeyAlias = keyProperties.getProperty("keyAlias")?.takeIf { it.isNotBlank() }
 val releaseStorePassword = providers.environmentVariable("VENUEWRANGLER_STORE_PASSWORD").orNull
-    ?: keyProperties.getProperty("storePassword")
+    ?.takeIf { it.isNotBlank() }
+    ?: keyProperties.getProperty("storePassword")?.takeIf { it.isNotBlank() }
 val releaseKeyPassword = providers.environmentVariable("VENUEWRANGLER_KEY_PASSWORD").orNull
-    ?: keyProperties.getProperty("keyPassword")
+    ?.takeIf { it.isNotBlank() }
+    ?: keyProperties.getProperty("keyPassword")?.takeIf { it.isNotBlank() }
     ?: releaseStorePassword
-val hasReleaseKey = keyProperties.getProperty("storeFile") != null && releaseStorePassword != null
+val hasReleaseKey = releaseStoreFile != null && releaseKeyAlias != null && releaseStorePassword != null
 
 android {
     namespace = "com.venuewrangler.app"
@@ -58,9 +64,9 @@ android {
     signingConfigs {
         if (hasReleaseKey) {
             create("release") {
-                storeFile = signingPropertiesFile.parentFile.resolve(keyProperties.getProperty("storeFile"))
+                storeFile = signingPropertiesFile.parentFile.resolve(releaseStoreFile!!)
                 storePassword = releaseStorePassword
-                keyAlias = keyProperties.getProperty("keyAlias")
+                keyAlias = releaseKeyAlias
                 keyPassword = releaseKeyPassword
             }
         }

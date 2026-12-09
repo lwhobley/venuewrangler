@@ -13,6 +13,7 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - 'scripts/build-site.mjs'
+      - 'scripts/csp-hashes.mjs'
       - 'scripts/site-build-files.mjs'
       - 'apps/mobile/**'
       - 'flutter-version.txt'
@@ -51,6 +52,9 @@ jobs:
       # High/critical advisories in production dependencies block the deploy (audit O-05).
       - name: Audit production npm dependencies
         run: npm audit --omit=dev --audit-level=high
+
+      - name: Typecheck
+        run: npm run typecheck
 
       - name: Verify site and workflow security
         run: npm test

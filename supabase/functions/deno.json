@@ -1,10 +1,8 @@
 {
   "nodeModulesDir": "auto",
   "imports": {
-    "@anthropic-ai/sdk": "npm:@anthropic-ai/sdk@0.135.0",
     "@sentry/deno": "npm:@sentry/deno@^8",
     "@supabase/supabase-js": "npm:@supabase/supabase-js@2",
-    "stripe": "npm:stripe@23.0.0",
-    "zod": "npm:zod@4.6.7"
+    "stripe": "npm:stripe@23.0.0"
   }
 }
