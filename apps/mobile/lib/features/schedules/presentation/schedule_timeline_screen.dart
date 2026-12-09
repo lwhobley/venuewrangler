@@ -10,6 +10,8 @@ import '../../../core/auth/auth_providers.dart';
 import '../../../core/theme/ops_colors.dart';
 import '../../../core/widgets/state_views.dart';
 import '../../../core/widgets/tab_shortcuts.dart';
+import '../../availability/application/availability_check.dart';
+import '../../availability/application/availability_providers.dart';
 import '../../venues/application/venue_clock.dart';
 import '../../venues/application/venues_providers.dart';
 import '../../venues/presentation/venue_time_widgets.dart';
@@ -207,7 +209,37 @@ class _ScheduleTimelineScreenState
 
   // ---- commands ------------------------------------------------------------
 
-  Future<void> _commit(_Drag d, List<Shift> allEffectiveBefore) async {
+  /// Checks [staffId]'s availability for a shift from [start] to [end] (venue wall times) and,
+  /// on a clash, asks whether to schedule anyway. True means go ahead. Open shifts, and changes
+  /// that keep the same person and times, are never checked.
+  Future<bool> _availabilityAllows({
+    required String venueId,
+    required String? staffId,
+    required DateTime start,
+    required DateTime end,
+    required List<_Row> rows,
+  }) async {
+    if (staffId == null) return true;
+    final warning = await availabilityWarning(
+      () => ref.read(availabilityRepositoryProvider),
+      venueId: venueId,
+      staffId: staffId,
+      start: start,
+      end: end,
+      name: rows
+          .where((r) => r.staffId == staffId)
+          .map((r) => r.name)
+          .firstOrNull,
+    );
+    if (warning == null || !mounted) return mounted;
+    return confirmDespiteAvailability(context, warning);
+  }
+
+  Future<void> _commit(
+    _Drag d,
+    List<Shift> allEffectiveBefore,
+    List<_Row> rows,
+  ) async {
     final updated = _previewFor(d);
     final orig = d.shift;
     final unchanged = updated.startTime == orig.startTime &&
@@ -218,6 +250,16 @@ class _ScheduleTimelineScreenState
 
     if (!ensureSupported(context, _clock)) return;
     final venueId = orig.venueId;
+    if (!await _availabilityAllows(
+      venueId: venueId,
+      staffId: updated.staffId,
+      start: updated.startTime,
+      end: updated.endTime,
+      rows: rows,
+    )) {
+      return;
+    }
+    if (!mounted) return;
     setState(() => _pending[orig.id] = updated);
     try {
       await ref.read(schedulesRepositoryProvider).updateShift(
@@ -269,6 +311,16 @@ class _ScheduleTimelineScreenState
       ),
     );
     if (result == null || !mounted) return;
+    if (!await _availabilityAllows(
+      venueId: venueId,
+      staffId: result.staffId,
+      start: result.start,
+      end: result.end,
+      rows: rows,
+    )) {
+      return;
+    }
+    if (!mounted) return;
     try {
       await ref.read(schedulesRepositoryProvider).createShift(
             venueId: venueId,
@@ -301,6 +353,21 @@ class _ScheduleTimelineScreenState
       ),
     );
     if (result == null || !mounted) return;
+    final assignmentChanged = result.staffId != shift.staffId ||
+        result.start != shift.startTime ||
+        result.end != shift.endTime;
+    if (!result.delete &&
+        assignmentChanged &&
+        !await _availabilityAllows(
+          venueId: shift.venueId,
+          staffId: result.staffId,
+          start: result.start,
+          end: result.end,
+          rows: rows,
+        )) {
+      return;
+    }
+    if (!mounted) return;
     final repo = ref.read(schedulesRepositoryProvider);
     try {
       if (result.delete) {
@@ -801,7 +868,7 @@ class _ScheduleTimelineScreenState
     final before = [
       for (final s in effectiveNow) s.id == d.shift.id ? d.shift : s,
     ];
-    _commit(d, before);
+    _commit(d, before, _rows);
   }
 }
 
