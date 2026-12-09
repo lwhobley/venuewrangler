@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:venuewrangler_mobile/features/checklists/application/checklists_providers.dart';
 import 'package:venuewrangler_mobile/features/checklists/data/checklists_repository.dart';
+import 'package:venuewrangler_mobile/features/checklists/domain/checklist_item_check.dart';
 import 'package:venuewrangler_mobile/features/checklists/domain/checklist_template.dart';
 import 'package:venuewrangler_mobile/features/checklists/domain/item_result.dart';
 import 'package:venuewrangler_mobile/features/checklists/presentation/checklist_list_screen.dart';
@@ -33,6 +34,23 @@ class _FakeChecklistsRepository implements ChecklistsRepository {
     required List<ItemResult> itemResults,
     String? notes,
   }) async {}
+
+  @override
+  Future<String> fetchBusinessDate(String templateId) async => '2026-12-09';
+
+  @override
+  Stream<List<ChecklistItemCheck>> streamChecks(String businessDate) =>
+      Stream.value(const []);
+
+  @override
+  Future<void> setItemChecked({
+    required String itemId,
+    required bool checked,
+  }) async {}
+
+  @override
+  Future<Map<String, String>> fetchDisplayNames(Set<String> userIds) async =>
+      const {};
 }
 
 void main() {

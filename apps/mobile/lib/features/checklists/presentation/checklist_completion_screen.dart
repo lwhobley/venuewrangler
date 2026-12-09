@@ -4,26 +4,37 @@ import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../../core/auth/auth_providers.dart';
 import '../../../core/errors/transport_failure.dart';
 import '../../../core/offline/offline_queue_providers.dart';
 import '../application/checklists_providers.dart';
+import '../domain/checklist_item_check.dart';
 import '../domain/item_result.dart';
 
 const _uuid = Uuid();
 
-/// Submitting a completed checklist is offline-writable: a failed online submission is queued
-/// (core/offline) and retried on reconnect, using a client-generated completion id so the
-/// retry is idempotent (see ChecklistsRepository.submitCompletion) rather than risking a
-/// duplicate submission.
+/// Today's checklist, live: ticking an item saves it straight away and it appears on every
+/// device at the venue (or, on a per-person checklist, only for the person who ticked it).
+/// Each ticked item shows who ticked it and when.
+///
+/// Submit still records a sign-off snapshot of the checklist. That submission is
+/// offline-writable: a failed online submission is queued (core/offline) and retried on
+/// reconnect, using a client-generated completion id so the retry is idempotent (see
+/// ChecklistsRepository.submitCompletion). Ticking items needs a connection, since other
+/// people rely on seeing them.
 class ChecklistCompletionScreen extends ConsumerStatefulWidget {
   const ChecklistCompletionScreen({
     super.key,
     required this.templateId,
     this.title,
+    this.perPerson = false,
   });
 
   final String templateId;
   final String? title;
+
+  /// Only changes the explanatory banner; the server decides whose checks are whose.
+  final bool perPerson;
 
   @override
   ConsumerState<ChecklistCompletionScreen> createState() =>
@@ -32,13 +43,79 @@ class ChecklistCompletionScreen extends ConsumerStatefulWidget {
 
 class _ChecklistCompletionScreenState
     extends ConsumerState<ChecklistCompletionScreen> {
-  final Map<String, bool> _checkedByItemId = {};
+  /// Ticks sent to the server but not yet seen on the live stream, so the box responds at
+  /// once. An entry is dropped when the stream agrees, or reverted if the save fails.
+  final Map<String, bool> _pending = {};
   bool _submitting = false;
+
+  Map<String, ChecklistItemCheck> get _live =>
+      ref.read(checklistLiveChecksProvider(widget.templateId)).valueOrNull ??
+      const {};
+
+  bool _isChecked(String itemId, Map<String, ChecklistItemCheck> live) =>
+      _pending[itemId] ?? live.containsKey(itemId);
+
+  Future<void> _toggle(String itemId, bool checked) async {
+    setState(() => _pending[itemId] = checked);
+    try {
+      await ref
+          .read(checklistsRepositoryProvider)
+          .setItemChecked(itemId: itemId, checked: checked);
+      if (!mounted) return;
+      // The stream normally confirms within moments; if it already has, stop overriding.
+      if (_live.containsKey(itemId) == checked) {
+        setState(() => _pending.remove(itemId));
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _pending.remove(itemId));
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            "Couldn't save that checkmark. Check your connection and try again.",
+          ),
+        ),
+      );
+    }
+  }
+
+  String _checkedByLine(
+    ChecklistItemCheck check,
+    Map<String, String> names,
+  ) {
+    final who = check.checkedBy == null
+        ? null
+        : check.checkedBy == ref.read(currentUserIdProvider)
+            ? 'you'
+            : names[check.checkedBy];
+    final time = TimeOfDay.fromDateTime(check.checkedAt).format(context);
+    return who == null ? 'Checked at $time' : 'Checked by $who at $time';
+  }
 
   @override
   Widget build(BuildContext context) {
     final itemsAsync =
         ref.watch(checklistItemsForTemplateProvider(widget.templateId));
+    final liveAsync = ref.watch(checklistLiveChecksProvider(widget.templateId));
+    final live = liveAsync.valueOrNull ?? const <String, ChecklistItemCheck>{};
+    ref.listen(checklistLiveChecksProvider(widget.templateId), (_, next) {
+      final checks = next.valueOrNull;
+      if (checks == null || _pending.isEmpty) return;
+      setState(
+        () =>
+            _pending.removeWhere((id, want) => checks.containsKey(id) == want),
+      );
+    });
+    final checkerIds = (live.values
+            .map((c) => c.checkedBy)
+            .whereType<String>()
+            .toSet()
+            .toList()
+          ..sort())
+        .join(',');
+    final names =
+        ref.watch(checklistCheckerNamesProvider(checkerIds)).valueOrNull ??
+            const <String, String>{};
 
     return Scaffold(
       appBar: AppBar(
@@ -67,17 +144,36 @@ class _ChecklistCompletionScreenState
               child: Text('This checklist has no items yet.'),
             );
           }
+          final done = items.where((i) => _isChecked(i.id, live)).length;
           return ListView(
             children: [
+              ListTile(
+                leading: Icon(
+                  widget.perPerson
+                      ? Icons.person_outline
+                      : Icons.groups_outlined,
+                ),
+                title: Text('$done of ${items.length} done today'),
+                subtitle: Text(
+                  liveAsync.hasError
+                      ? 'Live updates are unavailable right now.'
+                      : widget.perPerson
+                          ? 'Everyone ticks this checklist for themselves.'
+                          : 'Shared with everyone at the venue: checkmarks update live on every device.',
+                ),
+              ),
+              const Divider(height: 1),
               for (final item in items)
                 CheckboxListTile(
                   title: Text(item.label),
-                  value: _checkedByItemId[item.id] ?? false,
-                  onChanged: (checked) {
-                    setState(
-                      () => _checkedByItemId[item.id] = checked ?? false,
-                    );
-                  },
+                  subtitle: _pending.containsKey(item.id)
+                      ? null
+                      : switch (live[item.id]) {
+                          final check? => Text(_checkedByLine(check, names)),
+                          null => null,
+                        },
+                  value: _isChecked(item.id, live),
+                  onChanged: (checked) => _toggle(item.id, checked ?? false),
                 ),
               Padding(
                 padding: const EdgeInsets.all(16),
@@ -105,9 +201,10 @@ class _ChecklistCompletionScreenState
     setState(() => _submitting = true);
 
     final completionId = _uuid.v4();
+    final live = _live;
     final itemResults = [
       for (final itemId in itemIds)
-        ItemResult(itemId: itemId, checked: _checkedByItemId[itemId] ?? false),
+        ItemResult(itemId: itemId, checked: _isChecked(itemId, live)),
     ];
 
     try {

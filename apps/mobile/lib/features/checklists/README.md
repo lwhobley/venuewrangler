@@ -15,8 +15,17 @@ duplicate-key insert on retry is instead treated as "already submitted, done").
 `features/tasks`).
 
 `presentation/checklist_list_screen.dart` lists a venue's templates; tapping one opens
-`checklist_completion_screen.dart`, which renders the template's items as checkboxes and
-submits a completion. A failed online submission is queued and retried on reconnect, using a
+`checklist_completion_screen.dart`, which renders the template's items as checkboxes.
+
+Checkmarks are live and per business day (`checklist_item_checks`, migration
+`20261209012943_shared_live_checklists.sql`). Ticking an item calls
+`set_checklist_item_check` and every device at the venue sees it through Realtime, with who
+ticked it and when. A template with `per_person = true` (e.g. "Server Silverware Rolls") is
+ticked by each person for themselves; managers can read everyone's per-person checks. The
+business day is the venue's local date minus 5 hours, so closing work after midnight counts
+toward the night before. Ticking needs a connection.
+
+Submit still records a completion snapshot (sign-off). A failed online submission is queued and retried on reconnect, using a
 client-generated completion id so the retry is idempotent — unlike `features/tasks`' status
 update, there is no conflict-detection concern here, since completing a checklist creates a
 new row rather than modifying an existing one.

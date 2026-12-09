@@ -1,9 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/auth/auth_providers.dart';
 import '../../../core/network/supabase_providers.dart';
 import '../../../core/offline/pending_mutation.dart';
 import '../data/checklists_repository.dart';
+import '../domain/checklist_item_check.dart';
 import '../domain/checklist_template.dart';
 import '../domain/item_result.dart';
 
@@ -24,6 +26,31 @@ final checklistItemsForTemplateProvider = FutureProvider.autoDispose
   return ref
       .watch(checklistsRepositoryProvider)
       .fetchItemsForTemplate(templateId);
+});
+
+/// Today's live checks on one checklist that apply to the signed-in user, keyed by item id:
+/// shared checks everyone at the venue sees, plus the user's own per-person checks. Updates in
+/// real time as anyone ticks or unticks an item on any device.
+final checklistLiveChecksProvider = StreamProvider.autoDispose
+    .family<Map<String, ChecklistItemCheck>, String>((ref, templateId) async* {
+  final repo = ref.watch(checklistsRepositoryProvider);
+  final userId = ref.watch(currentUserIdProvider);
+  final businessDate = await repo.fetchBusinessDate(templateId);
+  yield* repo.streamChecks(businessDate).map(
+        (checks) => checksForUser(
+          checks,
+          templateId: templateId,
+          userId: userId,
+        ),
+      );
+});
+
+/// Display names of the people who ticked items, for "checked by" labels. Keyed by a sorted,
+/// comma-joined id list so the same set of people is fetched once.
+final checklistCheckerNamesProvider = FutureProvider.autoDispose
+    .family<Map<String, String>, String>((ref, sortedIds) {
+  final ids = sortedIds.isEmpty ? <String>{} : sortedIds.split(',').toSet();
+  return ref.watch(checklistsRepositoryProvider).fetchDisplayNames(ids);
 });
 
 /// Mutation kind for a checklist completion submitted while offline. Payload: `completionId`

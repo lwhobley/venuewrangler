@@ -22,6 +22,10 @@ String? authCallbackProblem(Uri uri) {
 }
 
 const passwordRecoveryStorageKey = 'password_recovery_pending';
+
+/// The [passwordRecoveryMarker] of the recovery whose new password was saved, so the recovery
+/// AMR that stays on refreshed tokens does not send the person back to /reset-password.
+const passwordRecoveryCompletedStorageKey = 'password_recovery_completed';
 final passwordRecoveryStorageProvider = Provider<SecureSessionStorage>(
   (ref) => const SecureSessionStorage(),
 );
@@ -166,7 +170,8 @@ Future<void> probeRecoveryMfaHold(
 }
 
 /// Resolves whether bootstrap should force `/reset-password`: durable latch, or a
-/// recovery-looking session (AMR) even when the latch key is missing.
+/// recovery-looking session (AMR) even when the latch key is missing, unless that same
+/// recovery already completed (see [passwordRecoveryCompletedStorageKey]).
 Future<bool> resolvePasswordRecoveryPending({
   required Session? session,
   required SecureSessionStorage storage,
@@ -175,6 +180,11 @@ Future<bool> resolvePasswordRecoveryPending({
   final latched = await storage.read(passwordRecoveryStorageKey) == 'true';
   if (latched) return true;
   if (!sessionLooksLikePasswordRecovery(session)) return false;
+  final marker = passwordRecoveryMarker(session);
+  if (marker != null &&
+      await storage.read(passwordRecoveryCompletedStorageKey) == marker) {
+    return false; // This recovery already set a new password.
+  }
   // Fail closed: persist so subsequent launches keep the hold without re-parsing AMR.
   await storage.write(passwordRecoveryStorageKey, 'true');
   return true;

@@ -10,6 +10,7 @@ import '../../../core/storage/app_secure_storage.dart';
 import '../../../core/storage/secure_session_storage.dart';
 import '../data/floor_repository.dart';
 import '../domain/editor_table.dart';
+import '../domain/floor_plan.dart';
 import '../domain/floor_table.dart';
 
 /// Layout snap step, in plan units. The blueprint grid is drawn at the same pitch.
@@ -26,6 +27,7 @@ class FloorEditorState {
     this.planWidth = 1000,
     this.planHeight = 800,
     this.saving = false,
+    this.labels = const [],
   });
 
   final List<EditorTable> tables;
@@ -36,6 +38,10 @@ class FloorEditorState {
   final double planWidth;
   final double planHeight;
   final bool saving;
+
+  /// The plan's non-seatable labelled areas (stage, bars, ...). Read-only here; used to warn
+  /// about tables placed on top of them.
+  final List<FloorPlanLabel> labels;
 
   EditorTable? get selected {
     for (final t in tables) {
@@ -70,6 +76,24 @@ class FloorEditorState {
     return ids;
   }
 
+  /// Tables whose footprint overlaps a labelled area such as the stage or a bar.
+  Set<String> get onLabelIds {
+    final ids = <String>{};
+    for (final t in tables) {
+      final b = t.bounds;
+      for (final l in labels) {
+        if (b.left < l.x + l.width &&
+            b.right > l.x &&
+            b.top < l.y + l.height &&
+            b.bottom > l.y) {
+          ids.add(t.id);
+          break;
+        }
+      }
+    }
+    return ids;
+  }
+
   FloorEditorState copyWith({
     List<EditorTable>? tables,
     String? selectedId,
@@ -90,6 +114,7 @@ class FloorEditorState {
         planWidth: planWidth ?? this.planWidth,
         planHeight: planHeight ?? this.planHeight,
         saving: saving ?? this.saving,
+        labels: labels,
       );
 }
 
@@ -116,6 +141,7 @@ class FloorEditorController extends StateNotifier<FloorEditorState> {
     required List<FloorTable> live,
     required double planWidth,
     required double planHeight,
+    List<FloorPlanLabel> labels = const [],
   }) {
     final tables = live.map(EditorTable.fromFloorTable).toList();
     state = FloorEditorState(
@@ -123,6 +149,7 @@ class FloorEditorController extends StateNotifier<FloorEditorState> {
       published: {for (final t in tables) t.id: t},
       planWidth: planWidth,
       planHeight: planHeight,
+      labels: labels,
     );
   }
 

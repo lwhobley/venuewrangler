@@ -5,17 +5,23 @@ class ChecklistTemplate {
     required this.id,
     required this.venueId,
     required this.title,
+    this.perPerson = false,
   });
 
   final String id;
   final String venueId;
   final String title;
 
+  /// Each person ticks this checklist for themselves (e.g. silverware), rather than the
+  /// whole venue sharing one set of checkmarks.
+  final bool perPerson;
+
   factory ChecklistTemplate.fromJson(Map<String, dynamic> json) =>
       ChecklistTemplate(
         id: json['id'] as String,
         venueId: json['venue_id'] as String,
         title: json['title'] as String,
+        perPerson: json['per_person'] as bool? ?? false,
       );
 
   @override

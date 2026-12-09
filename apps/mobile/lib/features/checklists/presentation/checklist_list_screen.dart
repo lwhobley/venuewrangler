@@ -51,10 +51,13 @@ class ChecklistListScreen extends ConsumerWidget {
               return ListTile(
                 leading: const Icon(Icons.checklist_outlined),
                 title: Text(template.title),
+                subtitle: template.perPerson
+                    ? const Text('Everyone ticks this for themselves')
+                    : null,
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => context.push(
                   '/checklists/${template.id}',
-                  extra: template.title,
+                  extra: template,
                 ),
               );
             },

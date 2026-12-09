@@ -80,6 +80,7 @@ class _FloorPlanEditorScreenState extends ConsumerState<FloorPlanEditorScreen> {
         live: tables,
         planWidth: plan.width,
         planHeight: plan.height,
+        labels: plan.labels,
       );
       setState(() {
         _plan = plan;
@@ -299,6 +300,7 @@ class _FloorPlanEditorScreenState extends ConsumerState<FloorPlanEditorScreen> {
     }
     final state = ref.read(floorEditorProvider);
     final overlaps = state.overlappingIds.length;
+    final onLabels = state.onLabelIds.length;
     final removed = state.published.keys
         .where((id) => !state.tables.any((t) => t.id == id))
         .length;
@@ -309,7 +311,8 @@ class _FloorPlanEditorScreenState extends ConsumerState<FloorPlanEditorScreen> {
         content: Text(
           'This updates the live floor plan for everyone on this venue.'
           '${removed > 0 ? '\n\n$removed table${removed == 1 ? '' : 's'} will be removed.' : ''}'
-          '${overlaps > 0 ? '\n\n$overlaps tables overlap each other.' : ''}',
+          '${overlaps > 0 ? '\n\n$overlaps tables overlap each other.' : ''}'
+          '${onLabels > 0 ? '\n\n$onLabels table${onLabels == 1 ? ' sits' : 's sit'} on a labelled area such as the stage or a bar.' : ''}',
         ),
         actions: [
           TextButton(
@@ -487,7 +490,8 @@ class _FloorPlanEditorScreenState extends ConsumerState<FloorPlanEditorScreen> {
       );
     }
 
-    final overlapping = state.overlappingIds;
+    // Tables on a labelled area (stage, bar) are flagged the same way as overlapping tables.
+    final overlapping = {...state.overlappingIds, ...state.onLabelIds};
     return Column(
       children: [
         Expanded(
@@ -510,7 +514,7 @@ class _FloorPlanEditorScreenState extends ConsumerState<FloorPlanEditorScreen> {
                       final scale = _tc.value.getMaxScaleOnAxis();
                       return _Canvas(
                         state: state,
-                        labels: _plan?.labels ?? const [],
+                        labels: state.labels,
                         overlapping: overlapping,
                         handleScale: scale,
                         onBackgroundTap: () => editor.select(null),
@@ -907,10 +911,12 @@ class _Inspector extends StatelessWidget {
                             color: ops.danger.fg,
                           ),
                           const SizedBox(width: 4),
-                          Text(
-                            'Overlaps another table',
-                            style: theme.textTheme.bodySmall
-                                ?.copyWith(color: ops.danger.fg),
+                          Flexible(
+                            child: Text(
+                              'Overlaps another table or a labelled area',
+                              style: theme.textTheme.bodySmall
+                                  ?.copyWith(color: ops.danger.fg),
+                            ),
                           ),
                         ],
                       ),

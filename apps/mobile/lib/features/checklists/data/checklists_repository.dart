@@ -1,5 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../domain/checklist_item_check.dart';
 import '../domain/checklist_template.dart';
 import '../domain/item_result.dart';
 
@@ -25,6 +26,25 @@ abstract interface class ChecklistsRepository {
     required List<ItemResult> itemResults,
     String? notes,
   });
+
+  /// The business day (venue-local, `yyyy-MM-dd`) that [templateId]'s live checks are
+  /// currently recorded under. Closing work after midnight counts toward the night before.
+  Future<String> fetchBusinessDate(String templateId);
+
+  /// Live checks for [businessDate] across every venue the user belongs to (RLS scopes
+  /// them); filter by template on the client. Updates as anyone at the venue ticks or
+  /// unticks an item.
+  Stream<List<ChecklistItemCheck>> streamChecks(String businessDate);
+
+  /// Ticks or unticks one item for today, for everyone (shared checklist) or for the caller
+  /// only (per-person checklist). Idempotent.
+  Future<void> setItemChecked({
+    required String itemId,
+    required bool checked,
+  });
+
+  /// Display names for the given user ids, for "checked by" labels. Missing ids are left out.
+  Future<Map<String, String>> fetchDisplayNames(Set<String> userIds);
 }
 
 class SupabaseChecklistsRepository implements ChecklistsRepository {
@@ -76,5 +96,48 @@ class SupabaseChecklistsRepository implements ChecklistsRepository {
       }
       rethrow;
     }
+  }
+
+  @override
+  Future<String> fetchBusinessDate(String templateId) async {
+    final date = await _client.rpc(
+      'checklist_business_date',
+      params: {'p_template_id': templateId},
+    );
+    return date as String;
+  }
+
+  @override
+  Stream<List<ChecklistItemCheck>> streamChecks(String businessDate) {
+    return _client
+        .from('checklist_item_checks')
+        .stream(primaryKey: ['id'])
+        .eq('business_date', businessDate)
+        .map((rows) => rows.map(ChecklistItemCheck.fromJson).toList());
+  }
+
+  @override
+  Future<void> setItemChecked({
+    required String itemId,
+    required bool checked,
+  }) async {
+    await _client.rpc(
+      'set_checklist_item_check',
+      params: {'p_item_id': itemId, 'p_checked': checked},
+    );
+  }
+
+  @override
+  Future<Map<String, String>> fetchDisplayNames(Set<String> userIds) async {
+    if (userIds.isEmpty) return const {};
+    final rows = await _client
+        .from('profiles')
+        .select('id, display_name')
+        .inFilter('id', userIds.toList());
+    return {
+      for (final row in rows)
+        if ((row['display_name'] as String?)?.trim().isNotEmpty ?? false)
+          row['id'] as String: (row['display_name'] as String).trim(),
+    };
   }
 }

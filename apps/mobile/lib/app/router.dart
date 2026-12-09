@@ -8,6 +8,7 @@ import '../features/auth/reset_password_screen.dart';
 import '../features/auth/sign_in_screen.dart';
 import '../features/auth/sign_up_screen.dart';
 import '../features/billing/presentation/billing_screen.dart';
+import '../features/checklists/domain/checklist_template.dart';
 import '../features/checklists/presentation/checklist_completion_screen.dart';
 import '../features/checklists/presentation/checklist_list_screen.dart';
 import '../features/chat/presentation/chat_screen.dart';
@@ -488,7 +489,15 @@ StatefulShellRoute _fullShell(GlobalKey<NavigatorState> rootKey) {
                 parentNavigatorKey: rootKey,
                 builder: (context, state) => ChecklistCompletionScreen(
                   templateId: state.pathParameters['templateId']!,
-                  title: state.extra as String?,
+                  title: switch (state.extra) {
+                    final ChecklistTemplate template => template.title,
+                    final String title => title,
+                    _ => null,
+                  },
+                  perPerson: switch (state.extra) {
+                    final ChecklistTemplate template => template.perPerson,
+                    _ => false,
+                  },
                 ),
               ),
             ],

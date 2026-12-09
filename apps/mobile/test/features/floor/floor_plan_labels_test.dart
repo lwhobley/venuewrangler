@@ -35,4 +35,9 @@ void main() {
   test('a plan without labels has none', () {
     expect(FloorPlan.fromJson(_row(null)).labels, isEmpty);
   });
+
+  test('a labels value that is not a list does not stop the plan loading', () {
+    expect(FloorPlan.fromJson(_row({'text': 'Stage'})).labels, isEmpty);
+    expect(FloorPlan.fromJson(_row('Stage')).labels, isEmpty);
+  });
 }
