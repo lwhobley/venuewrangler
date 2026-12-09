@@ -30,7 +30,8 @@ begin
 end;
 $$;
 
-revoke all on function app_hidden.valid_floor_plan_labels(jsonb) from public;
+-- No revoke: a CHECK constraint's function runs as the inserting role, so managers writing
+-- floor_plans must be able to execute it. It only inspects the value it is given.
 
 alter table public.floor_plans drop constraint if exists floor_plans_labels_is_array;
 alter table public.floor_plans drop constraint if exists floor_plans_labels_valid;
