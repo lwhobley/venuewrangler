@@ -30,8 +30,10 @@ begin
 end;
 $$;
 
--- No revoke: a CHECK constraint's function runs as the inserting role, so managers writing
--- floor_plans must be able to execute it. It only inspects the value it is given.
+-- A CHECK constraint's function runs as the inserting role, and new functions get no execute
+-- grant by default (20261017100000), so floor_plans writers need it explicitly. It only
+-- inspects the value it is given.
+grant execute on function app_hidden.valid_floor_plan_labels(jsonb) to authenticated, service_role;
 
 alter table public.floor_plans drop constraint if exists floor_plans_labels_is_array;
 alter table public.floor_plans drop constraint if exists floor_plans_labels_valid;
