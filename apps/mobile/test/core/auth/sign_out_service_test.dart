@@ -28,6 +28,9 @@ class _Store implements OfflineQueueStore {
   }
 }
 
+/// Order of server calls across the fakes, to check revocation happens while signed in.
+final _calls = <String>[];
+
 class _Notifications implements NotificationsRepository {
   _Notifications({this.failRevocation = false});
 
@@ -41,6 +44,7 @@ class _Notifications implements NotificationsRepository {
   }) async {
     if (failRevocation) throw StateError('offline');
     revoked.add((token, revocationSecret));
+    _calls.add('revoke');
   }
 
   @override
@@ -60,6 +64,7 @@ class _Auth implements AuthRepository {
   @override
   Future<void> signOut() async {
     signOutCalls++;
+    _calls.add('signOut');
     if (failSignOut) throw StateError('network');
   }
 
@@ -99,6 +104,7 @@ void main() {
     bool failRevocation = false,
     bool failSignOut = false,
   }) async {
+    _calls.clear();
     notifications = _Notifications(failRevocation: failRevocation);
     auth = _Auth(failSignOut: failSignOut);
     final container = ProviderContainer(
@@ -167,6 +173,16 @@ void main() {
       expect(values['theme_mode'], 'dark');
       expect(values[pushInstallationSecretStorageKey], 'install-secret');
       expect(auth.signOutCalls, 1);
+    });
+
+    test('revokes the push token before ending the session', () async {
+      final container = await makeContainer();
+
+      await signOutAndClearScopedData(container);
+
+      // The revoke RPCs are granted only to authenticated callers, so revoking after
+      // signOut() would fail and leave the device receiving this account's notifications.
+      expect(_calls, ['revoke', 'signOut']);
     });
 
     test('a failed revocation is queued for the next sign-in, not lost',

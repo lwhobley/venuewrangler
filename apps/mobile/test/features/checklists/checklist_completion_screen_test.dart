@@ -5,11 +5,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:venuewrangler_mobile/core/auth/auth_providers.dart';
 import 'package:venuewrangler_mobile/core/offline/offline_queue_providers.dart';
 import 'package:venuewrangler_mobile/core/offline/offline_queue_store.dart';
 import 'package:venuewrangler_mobile/core/offline/pending_mutation.dart';
 import 'package:venuewrangler_mobile/features/checklists/application/checklists_providers.dart';
 import 'package:venuewrangler_mobile/features/checklists/data/checklists_repository.dart';
+import 'package:venuewrangler_mobile/features/checklists/domain/checklist_item_check.dart';
 import 'package:venuewrangler_mobile/features/checklists/domain/checklist_template.dart';
 import 'package:venuewrangler_mobile/features/checklists/domain/item_result.dart';
 import 'package:venuewrangler_mobile/features/checklists/presentation/checklist_completion_screen.dart';
@@ -57,6 +59,65 @@ class _FakeChecklistsRepository implements ChecklistsRepository {
     }
     lastSubmittedResults = itemResults;
   }
+
+  /// Today's checks, as the server holds them; every change is pushed to [streamChecks].
+  final checks = <ChecklistItemCheck>[];
+  final _changes = StreamController<List<ChecklistItemCheck>>.broadcast();
+  final setCalls = <(String, bool)>[];
+
+  void _push() => _changes.add(List.of(checks));
+
+  /// Simulates another device ticking an item.
+  void checkFromAnotherDevice(String itemId, {required String by}) {
+    checks.add(
+      ChecklistItemCheck(
+        id: 'check-$itemId',
+        templateId: 'template-1',
+        itemId: itemId,
+        businessDate: '2026-12-09',
+        checkedBy: by,
+        checkedAt: DateTime(2026, 12, 9, 21, 30),
+      ),
+    );
+    _push();
+  }
+
+  @override
+  Future<String> fetchBusinessDate(String templateId) async => '2026-12-09';
+
+  @override
+  Stream<List<ChecklistItemCheck>> streamChecks(String businessDate) async* {
+    yield List.of(checks);
+    yield* _changes.stream;
+  }
+
+  @override
+  Future<void> setItemChecked({
+    required String itemId,
+    required bool checked,
+  }) async {
+    setCalls.add((itemId, checked));
+    checks.removeWhere((c) => c.itemId == itemId);
+    if (checked) {
+      checks.add(
+        ChecklistItemCheck(
+          id: 'check-$itemId',
+          templateId: 'template-1',
+          itemId: itemId,
+          businessDate: '2026-12-09',
+          checkedBy: 'user-1',
+          checkedAt: DateTime(2026, 12, 9, 21),
+        ),
+      );
+    }
+    _push();
+  }
+
+  @override
+  Future<Map<String, String>> fetchDisplayNames(Set<String> userIds) async => {
+        for (final id in userIds)
+          if (id == 'user-2') id: 'Alex',
+      };
 }
 
 void main() {
@@ -95,6 +156,7 @@ void main() {
     return ProviderScope(
       overrides: [
         checklistsRepositoryProvider.overrideWithValue(fakeRepo),
+        currentUserIdProvider.overrideWithValue('user-1'),
         offlineQueueStoreProvider
             .overrideWithValue(_InMemoryOfflineQueueStore()),
       ],
@@ -135,7 +197,72 @@ void main() {
           .checked,
       isFalse,
     );
+    expect(fakeRepo.setCalls, [('item-1', true)]);
     expect(find.text('Back on list'), findsOneWidget);
+  });
+
+  testWidgets(
+      'a checkmark made on another device appears live with who made it',
+      (tester) async {
+    final fakeRepo = _FakeChecklistsRepository(items);
+
+    await tester.pumpWidget(buildHarness(fakeRepo));
+    await tester.pumpAndSettle();
+    final router = GoRouter.of(tester.element(find.byType(Scaffold)));
+    unawaited(router.push<void>('/detail'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('0 of 2 done today'), findsOneWidget);
+
+    fakeRepo.checkFromAnotherDevice('item-2', by: 'user-2');
+    await tester.pumpAndSettle();
+
+    final tile = tester.widget<CheckboxListTile>(
+      find.widgetWithText(CheckboxListTile, 'Turn on lights'),
+    );
+    expect(tile.value, isTrue);
+    expect(find.textContaining('Checked by Alex'), findsOneWidget);
+    expect(find.text('1 of 2 done today'), findsOneWidget);
+  });
+
+  test('per-person checks only count for their owner', () {
+    final checks = [
+      ChecklistItemCheck(
+        id: 'a',
+        templateId: 't',
+        itemId: 'shared',
+        businessDate: '2026-12-09',
+        checkedAt: DateTime(2026),
+      ),
+      ChecklistItemCheck(
+        id: 'b',
+        templateId: 't',
+        itemId: 'mine',
+        businessDate: '2026-12-09',
+        ownerId: 'me',
+        checkedAt: DateTime(2026),
+      ),
+      ChecklistItemCheck(
+        id: 'c',
+        templateId: 't',
+        itemId: 'theirs',
+        businessDate: '2026-12-09',
+        ownerId: 'someone-else',
+        checkedAt: DateTime(2026),
+      ),
+      ChecklistItemCheck(
+        id: 'd',
+        templateId: 'other-template',
+        itemId: 'elsewhere',
+        businessDate: '2026-12-09',
+        checkedAt: DateTime(2026),
+      ),
+    ];
+
+    expect(
+      checksForUser(checks, templateId: 't', userId: 'me').keys.toSet(),
+      {'shared', 'mine'},
+    );
   });
 
   testWidgets('submitting while offline queues the mutation and pops back',

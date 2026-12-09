@@ -308,6 +308,18 @@ Deno.test("classifyPunchRpcError maps a foreign key violation to 400, not 500", 
   );
 });
 
+Deno.test("classifyPunchRpcError maps shift ownership and legacy shift errors to unknown_shift", () => {
+  assertEquals(
+    classifyPunchRpcError({ code: "23503", message: "shift must be your own shift at this venue" }),
+    { status: 400, error: "unknown_shift" },
+  );
+  assertEquals(
+    classifyPunchRpcError({ code: "P0001", message: "shift 123 does not belong to venue 456" }),
+    { status: 400, error: "unknown_shift" },
+  );
+  assertEquals(classifyPunchRpcError({ code: "P0001", message: "something else" }), null);
+});
+
 Deno.test("classifyPunchRpcError maps invalid text representation (22P02) to 400", () => {
   assertEquals(
     classifyPunchRpcError({ code: "22P02", message: 'invalid input syntax for type uuid: "x"' }),

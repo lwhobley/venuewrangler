@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/auth/auth_providers.dart';
 import '../../core/auth/auth_repository.dart';
+import '../../core/auth/recovery_session.dart';
 import '../../core/auth/sign_out_service.dart';
 
 /// Shown after the user opens a password-reset link: they're signed in with a recovery
@@ -45,9 +46,16 @@ class _ResetPasswordScreenState extends ConsumerState<ResetPasswordScreen> {
         const SnackBar(content: Text('Password updated.')),
       );
       // Releases the router's hold; the user continues into the app already signed in.
-      await ref
-          .read(passwordRecoveryStorageProvider)
-          .delete(passwordRecoveryStorageKey);
+      final storage = ref.read(passwordRecoveryStorageProvider);
+      // Refreshed tokens keep the recovery AMR, so remember this recovery as done or
+      // bootstrap would send the person back here on every launch.
+      final marker = passwordRecoveryMarker(
+        ref.read(authRepositoryProvider).currentSession,
+      );
+      if (marker != null) {
+        await storage.write(passwordRecoveryCompletedStorageKey, marker);
+      }
+      await storage.delete(passwordRecoveryStorageKey);
       if (!mounted) return;
       ref.read(passwordRecoveryPendingProvider.notifier).state = false;
     } on AuthException catch (e) {

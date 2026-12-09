@@ -13,8 +13,10 @@ class FloorPlanLabelsLayer extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return IgnorePointer(
+      // Clipped to the plan so a label stored partly outside it looks the same in the editor
+      // and on the live map.
       child: Stack(
-        clipBehavior: Clip.none,
+        clipBehavior: Clip.hardEdge,
         children: [
           for (final label in labels)
             Positioned(
@@ -32,17 +34,27 @@ class FloorPlanLabelsLayer extends StatelessWidget {
                   ),
                 ),
                 alignment: Alignment.center,
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Padding(
-                    padding: const EdgeInsets.all(6),
-                    child: Text(
-                      label.text,
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                            color: scheme.onSurfaceVariant,
-                            fontWeight: FontWeight.w600,
-                          ),
+                padding: const EdgeInsets.all(6),
+                // Wraps to the area's width first, then scales down only if the wrapped text
+                // is still too tall, so long names stay readable.
+                child: LayoutBuilder(
+                  builder: (context, constraints) => FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: constraints.maxWidth.isFinite
+                            ? constraints.maxWidth
+                            : label.width,
+                      ),
+                      child: Text(
+                        label.text,
+                        textAlign: TextAlign.center,
+                        style:
+                            Theme.of(context).textTheme.titleMedium?.copyWith(
+                                  color: scheme.onSurfaceVariant,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                      ),
                     ),
                   ),
                 ),

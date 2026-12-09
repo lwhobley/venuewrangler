@@ -114,6 +114,11 @@ export function classifyPunchRpcError(
       // Foreign key violation: the client named a shift (or other row) that does not exist.
       if (/shift/i.test(`${message} ${error.details ?? ""}`)) return { status: 400, error: "unknown_shift" };
       return { status: 400, error: "invalid_punch_reference" };
+    case "P0001":
+      // Older time_entries trigger definitions raised "shift % does not belong to venue %"
+      // without an errcode; anything else under P0001 stays unrecognised (500).
+      if (/shift/i.test(message)) return { status: 400, error: "unknown_shift" };
+      return null;
     case "22P02":
       // Malformed input value (e.g. a non-UUID id); parsePunchPayload should already catch this.
       return { status: 400, error: "invalid_punch" };
