@@ -75,9 +75,8 @@ class ScheduleListScreen extends ConsumerWidget {
                 ),
                 data: (shifts) {
                   final pendingSwaps = swapsAsync.maybeWhen(
-                    data: (swaps) => swaps
-                        .where((s) => s.status == ShiftSwapStatus.pending)
-                        .toList(),
+                    data: (swaps) =>
+                        swaps.where((s) => s.status.isOpen).toList(),
                     orElse: () => const <ShiftSwap>[],
                   );
                   if (shifts.isEmpty && pendingSwaps.isEmpty) {
@@ -99,12 +98,16 @@ class ScheduleListScreen extends ConsumerWidget {
                         Padding(
                           padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
                           child: Text(
-                            'Open swap requests',
+                            'Swap requests',
                             style: Theme.of(context).textTheme.titleMedium,
                           ),
                         ),
                         for (final swap in pendingSwaps)
-                          _SwapTile(swap: swap, currentUserId: currentUserId),
+                          _SwapTile(
+                            swap: swap,
+                            currentUserId: currentUserId,
+                            canManage: canManage,
+                          ),
                         const Divider(),
                       ],
                       for (final shift in shifts)
@@ -519,7 +522,9 @@ class _ShiftTile extends ConsumerWidget {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Swap requested — any teammate can now accept it.'),
+          content: Text(
+            'Swap requested. Teammates have been notified; a manager approves before it moves.',
+          ),
         ),
       );
     } on PostgrestException catch (error) {
@@ -556,44 +561,207 @@ class _ShiftTile extends ConsumerWidget {
   }
 }
 
+/// Whether [userId] has worked a shift with [roleLabel] at this venue (other than [exceptShiftId]),
+/// so a manager can see when someone offers to cover a role they haven't done before.
+bool hasWorkedRole(
+  Iterable<Shift> shifts, {
+  required String userId,
+  required String? roleLabel,
+  required String exceptShiftId,
+}) {
+  final role = roleLabel?.trim().toLowerCase();
+  if (role == null || role.isEmpty) return true;
+  return shifts.any(
+    (s) =>
+        s.id != exceptShiftId &&
+        s.staffId == userId &&
+        s.roleLabel?.trim().toLowerCase() == role,
+  );
+}
+
 class _SwapTile extends ConsumerWidget {
-  const _SwapTile({required this.swap, required this.currentUserId});
+  const _SwapTile({
+    required this.swap,
+    required this.currentUserId,
+    required this.canManage,
+  });
 
   final ShiftSwap swap;
   final String? currentUserId;
+  final bool canManage;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final isRequester =
         currentUserId != null && swap.requestedBy == currentUserId;
+    final claimed = swap.status == ShiftSwapStatus.claimed;
+    final isTaker = claimed && swap.acceptedBy == currentUserId;
     final shifts = ref.watch(shiftsForVenueProvider(swap.venueId)).valueOrNull;
     final shift = shifts?.where((s) => s.id == swap.shiftId).firstOrNull;
     final clock = ref.watch(venueClockProvider);
-    final canAccept = shift != null &&
+    final names = _rosterNames(ref, swap.venueId);
+    final requester = names[swap.requestedBy] ?? 'a teammate';
+    final taker = names[swap.acceptedBy] ?? 'A teammate';
+    final canTake = !claimed &&
+        shift != null &&
         !isRequester &&
         currentUserId != null &&
         (swap.offeredTo == null || swap.offeredTo == currentUserId);
+    final canDecide = claimed && canManage && !isRequester;
+    final newToRole = claimed &&
+        shifts != null &&
+        shift != null &&
+        swap.acceptedBy != null &&
+        !hasWorkedRole(
+          shifts,
+          userId: swap.acceptedBy!,
+          roleLabel: shift.roleLabel,
+          exceptShiftId: shift.id,
+        );
 
-    return ListTile(
-      leading: const Icon(Icons.swap_horiz_outlined),
-      title: Text(
-        swap.offeredTo != null ? 'Offered to one teammate' : 'Open to anyone',
-      ),
-      subtitle: Text(
-        'Requested by ${_rosterNames(ref, swap.venueId)[swap.requestedBy] ?? 'a teammate'}\n${shift == null ? 'Loading shift details…' : '${clock.formatDateTime(shift.startTime)} – ${clock.formatDateTime(shift.endTime)} · ${shift.roleLabel ?? 'Shift'}'}',
-      ),
-      trailing: isRequester
-          ? TextButton(
-              onPressed: () => _cancel(context, ref),
-              child: const Text('Cancel'),
-            )
-          : canAccept
-              ? FilledButton(
-                  onPressed: () => _accept(context, ref),
-                  child: const Text('Accept'),
-                )
-              : null,
+    final lines = <String>[
+      'Requested by $requester',
+      shift == null
+          ? 'Loading shift details…'
+          : '${clock.formatDateTime(shift.startTime)} – ${clock.formatDateTime(shift.endTime)} · ${shift.roleLabel ?? 'Shift'}',
+      if (claimed)
+        isTaker
+            ? 'You offered to take it. Waiting for a manager to approve.'
+            : '$taker wants to take it. Waiting for a manager to approve.',
+    ];
+
+    final actions = <Widget>[
+      if (isRequester)
+        TextButton(
+          onPressed: () => _cancel(context, ref),
+          child: const Text('Cancel swap'),
+        ),
+      if (isTaker)
+        TextButton(
+          onPressed: () => _reopen(context, ref, withdraw: true),
+          child: const Text('Withdraw'),
+        ),
+      if (canDecide) ...[
+        TextButton(
+          onPressed: () => _reopen(context, ref, withdraw: false),
+          child: const Text('Reject'),
+        ),
+        FilledButton(
+          onPressed: () => _approve(context, ref, taker),
+          child: const Text('Approve'),
+        ),
+      ],
+      if (canTake)
+        FilledButton(
+          onPressed: () => _accept(context, ref),
+          child: const Text('Take shift'),
+        ),
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ListTile(
+          leading: const Icon(Icons.swap_horiz_outlined),
+          title: Text(
+            claimed
+                ? 'Needs manager approval'
+                : swap.offeredTo != null
+                    ? 'Offered to one teammate'
+                    : 'Open to anyone',
+          ),
+          subtitle: Text(lines.join('\n')),
+        ),
+        if (newToRole && canManage)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(72, 0, 16, 4),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.warning_amber_rounded,
+                  size: 16,
+                  color: Theme.of(context).colorScheme.error,
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    "$taker hasn't worked a ${shift.roleLabel} shift here before.",
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        if (actions.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: OverflowBar(
+              alignment: MainAxisAlignment.end,
+              spacing: 8,
+              children: actions,
+            ),
+          ),
+      ],
     );
+  }
+
+  Future<void> _approve(
+    BuildContext context,
+    WidgetRef ref,
+    String taker,
+  ) async {
+    final container = ProviderScope.containerOf(context, listen: false);
+    try {
+      await container.read(schedulesRepositoryProvider).approveSwap(swap.id);
+      container.invalidate(shiftSwapsForVenueProvider(swap.venueId));
+      container.invalidate(shiftsForVenueProvider(swap.venueId));
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Approved. The shift is now $taker\'s.')),
+      );
+    } on PostgrestException catch (error) {
+      if (!context.mounted) return;
+      final message = error.code == '23P01'
+          ? "They already have a shift at this time, so the swap can't be approved."
+          : error.code == '40001'
+              ? 'The shift changed since this swap was requested. Ask for a new swap.'
+              : error.code == '42501'
+                  ? 'This swap can no longer be approved.'
+                  : 'Something went wrong. Please try again.';
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  Future<void> _reopen(
+    BuildContext context,
+    WidgetRef ref, {
+    required bool withdraw,
+  }) async {
+    final container = ProviderScope.containerOf(context, listen: false);
+    try {
+      await container.read(schedulesRepositoryProvider).reopenSwap(swap.id);
+      container.invalidate(shiftSwapsForVenueProvider(swap.venueId));
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            withdraw
+                ? 'Withdrawn. The swap is open to others again.'
+                : 'Rejected. The swap is open to others again.',
+          ),
+        ),
+      );
+    } on PostgrestException catch (_) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Something went wrong. Please try again.'),
+        ),
+      );
+    }
   }
 
   Future<void> _accept(BuildContext context, WidgetRef ref) async {
@@ -603,9 +771,9 @@ class _SwapTile extends ConsumerWidget {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
-        title: const Text('Take this shift yourself?'),
+        title: const Text('Take this shift?'),
         content: const Text(
-          'Accepting assigns this shift to you, including when you are a manager. Overlapping shifts are refused.',
+          'A manager has to approve before the shift is yours. Until then it stays with the person who asked for the swap. Overlapping shifts are refused.',
         ),
         actions: [
           TextButton(
@@ -625,7 +793,12 @@ class _SwapTile extends ConsumerWidget {
           .read(schedulesRepositoryProvider)
           .acceptSwap(swapId: swap.id, accepterUserId: userId);
       container.invalidate(shiftSwapsForVenueProvider(swap.venueId));
-      container.invalidate(shiftsForVenueProvider(swap.venueId));
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Sent to your manager for approval.'),
+        ),
+      );
     } on PostgrestException catch (error) {
       if (!context.mounted) return;
       final message = error.code == '23P01'

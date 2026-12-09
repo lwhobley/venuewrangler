@@ -12,16 +12,33 @@ import 'package:venuewrangler_mobile/features/venues/domain/venue.dart';
 import 'package:venuewrangler_mobile/features/workforce/domain/workforce_models.dart';
 
 class _Repo implements SchedulesRepository {
-  _Repo(this.shifts);
+  _Repo(this.shifts, {this.swaps = const []});
 
   final List<Shift> shifts;
+  final List<ShiftSwap> swaps;
   final created = <({String? staffId, DateTime start, DateTime end})>[];
+  final swapCalls = <String>[];
 
   @override
   Future<List<Shift>> fetchShiftsForVenue(String venueId) async => shifts;
 
   @override
-  Future<List<ShiftSwap>> fetchSwapsForVenue(String venueId) async => const [];
+  Future<List<ShiftSwap>> fetchSwapsForVenue(String venueId) async => swaps;
+
+  @override
+  Future<void> acceptSwap({
+    required String swapId,
+    required String accepterUserId,
+  }) async =>
+      swapCalls.add('claim $swapId by $accepterUserId');
+
+  @override
+  Future<void> approveSwap(String swapId) async =>
+      swapCalls.add('approve $swapId');
+
+  @override
+  Future<void> reopenSwap(String swapId) async =>
+      swapCalls.add('reopen $swapId');
 
   @override
   Future<void> createShift({
@@ -45,15 +62,24 @@ const _alice = RosterMember(
   displayName: 'Alice Adams',
 );
 
+const _bob = RosterMember(
+  userId: 'bob-id',
+  role: 'staff',
+  displayName: 'Bob Busser',
+);
+
 Future<_Repo> _pump(
   WidgetTester tester, {
   String timezone = 'America/Chicago',
   List<Shift> shifts = const [],
+  List<ShiftSwap> swaps = const [],
+  String userId = 'boss',
+  bool canManage = true,
 }) async {
   tester.view.physicalSize = const Size(900, 1600);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  final repo = _Repo(shifts);
+  final repo = _Repo(shifts, swaps: swaps);
   final venue = Venue(
     id: 'venue-1',
     organizationId: 'org',
@@ -66,10 +92,10 @@ Future<_Repo> _pump(
       overrides: [
         activeVenueProvider.overrideWith((ref) => venue),
         schedulesRepositoryProvider.overrideWithValue(repo),
-        canManageActiveVenueProvider.overrideWith((ref) async => true),
-        currentUserIdProvider.overrideWithValue('boss'),
+        canManageActiveVenueProvider.overrideWith((ref) async => canManage),
+        currentUserIdProvider.overrideWithValue(userId),
         scheduleRosterForVenueProvider
-            .overrideWith((ref, venueId) async => const [_alice]),
+            .overrideWith((ref, venueId) async => const [_alice, _bob]),
       ],
       child: const MaterialApp(home: ScheduleListScreen()),
     ),
@@ -145,6 +171,159 @@ void main() {
 
     expect(find.textContaining('Oct 20, 2026 9:00 AM'), findsOneWidget);
     expect(find.textContaining('Staff: Alice Adams'), findsOneWidget);
+  });
+
+  group('shift swaps', () {
+    final start = DateTime.utc(2030, 1, 5, 22);
+    final barShift = Shift(
+      id: 'bar-1',
+      venueId: 'venue-1',
+      staffId: 'alice-id',
+      roleLabel: 'Bartender',
+      startTime: start,
+      endTime: start.add(const Duration(hours: 6)),
+      status: ShiftStatus.scheduled,
+    );
+    final bobBusserShift = Shift(
+      id: 'bus-1',
+      venueId: 'venue-1',
+      staffId: 'bob-id',
+      roleLabel: 'Busser',
+      startTime: start.add(const Duration(days: 1)),
+      endTime: start.add(const Duration(days: 1, hours: 4)),
+      status: ShiftStatus.scheduled,
+    );
+
+    testWidgets(
+        'a teammate offers to take an open swap; a manager must approve',
+        (tester) async {
+      final repo = await _pump(
+        tester,
+        userId: 'bob-id',
+        canManage: false,
+        shifts: [barShift, bobBusserShift],
+        swaps: const [
+          ShiftSwap(
+            id: 'swap-1',
+            venueId: 'venue-1',
+            shiftId: 'bar-1',
+            requestedBy: 'alice-id',
+            status: ShiftSwapStatus.pending,
+          ),
+        ],
+      );
+
+      expect(find.text('Open to anyone'), findsOneWidget);
+      expect(find.text('Approve'), findsNothing);
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Take shift'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('A manager has to approve'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, 'Take shift').last);
+      await tester.pumpAndSettle();
+
+      expect(repo.swapCalls, ['claim swap-1 by bob-id']);
+      expect(find.text('Sent to your manager for approval.'), findsOneWidget);
+    });
+
+    testWidgets(
+        'a manager sees a claimed swap with a new-to-role warning and approves it',
+        (tester) async {
+      final repo = await _pump(
+        tester,
+        shifts: [barShift, bobBusserShift],
+        swaps: const [
+          ShiftSwap(
+            id: 'swap-1',
+            venueId: 'venue-1',
+            shiftId: 'bar-1',
+            requestedBy: 'alice-id',
+            status: ShiftSwapStatus.claimed,
+            acceptedBy: 'bob-id',
+          ),
+        ],
+      );
+
+      expect(find.text('Needs manager approval'), findsOneWidget);
+      expect(
+        find.textContaining('Bob Busser wants to take it'),
+        findsOneWidget,
+      );
+      expect(
+        find.text("Bob Busser hasn't worked a Bartender shift here before."),
+        findsOneWidget,
+      );
+      expect(find.text('Take shift'), findsNothing);
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Approve'));
+      await tester.pumpAndSettle();
+      expect(repo.swapCalls, ['approve swap-1']);
+
+      await tester.tap(find.widgetWithText(TextButton, 'Reject'));
+      await tester.pumpAndSettle();
+      expect(repo.swapCalls, ['approve swap-1', 'reopen swap-1']);
+    });
+
+    testWidgets('the person who claimed a swap can withdraw but not approve',
+        (tester) async {
+      final repo = await _pump(
+        tester,
+        userId: 'bob-id',
+        canManage: false,
+        shifts: [barShift],
+        swaps: const [
+          ShiftSwap(
+            id: 'swap-1',
+            venueId: 'venue-1',
+            shiftId: 'bar-1',
+            requestedBy: 'alice-id',
+            status: ShiftSwapStatus.claimed,
+            acceptedBy: 'bob-id',
+          ),
+        ],
+      );
+
+      expect(find.textContaining('You offered to take it'), findsOneWidget);
+      expect(find.text('Approve'), findsNothing);
+      // Only managers are warned about someone new to the role.
+      expect(find.textContaining("hasn't worked"), findsNothing);
+
+      await tester.tap(find.widgetWithText(TextButton, 'Withdraw'));
+      await tester.pumpAndSettle();
+      expect(repo.swapCalls, ['reopen swap-1']);
+    });
+
+    test('hasWorkedRole ignores case, the swapped shift itself and blank roles',
+        () {
+      final shifts = [barShift, bobBusserShift];
+      expect(
+        hasWorkedRole(
+          shifts,
+          userId: 'bob-id',
+          roleLabel: 'busser',
+          exceptShiftId: 'x',
+        ),
+        isTrue,
+      );
+      expect(
+        hasWorkedRole(
+          shifts,
+          userId: 'alice-id',
+          roleLabel: 'Bartender',
+          exceptShiftId: 'bar-1',
+        ),
+        isFalse,
+      );
+      expect(
+        hasWorkedRole(
+          shifts,
+          userId: 'bob-id',
+          roleLabel: null,
+          exceptShiftId: 'x',
+        ),
+        isTrue,
+      );
+    });
   });
 
   testWidgets('an unsupported zone shows the banner and blocks Add shift',
