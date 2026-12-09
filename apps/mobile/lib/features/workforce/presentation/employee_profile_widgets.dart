@@ -393,7 +393,9 @@ class _HrEditorState extends ConsumerState<_HrEditor> {
               ? 'YYYY-MM-DD'
               : key == 'certifications'
                   ? 'Separate with commas'
-                  : null,
+                  : key == 'job_roles'
+                      ? 'e.g. Server, Bartender'
+                      : null,
         ),
         keyboardType: key.contains('phone')
             ? TextInputType.phone

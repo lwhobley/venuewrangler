@@ -13,6 +13,7 @@ const personalHrFields = <String, String>{
 const employmentHrFields = <String, String>{
   'employee_number': 'Employee number',
   'job_title': 'Job title',
+  'job_roles': 'Job roles',
   'department': 'Department',
   'hire_date': 'Hire date',
   'employment_type': 'Employment type',
@@ -34,9 +35,27 @@ class EmployeeHrProfile {
     if (key == 'hourly_rate_cents') {
       return ((value as num) / 100).toStringAsFixed(2);
     }
-    if (key == 'certifications') return (value as List).join(', ');
+    if (key == 'certifications' || key == 'job_roles') {
+      return (value as List).join(', ');
+    }
     return value.toString();
   }
+
+  /// The roles this person works (e.g. Server, Bartender). Empty when none are set.
+  List<String> get jobRoles =>
+      [for (final r in (values['job_roles'] as List?) ?? const []) '$r'];
+}
+
+/// Splits a comma-separated list, trimming entries and dropping blanks and repeats
+/// (case-insensitively for job roles, so "Server, server" is one role).
+List<String> splitHrList(String text, {bool caseInsensitive = false}) {
+  final seen = <String>{};
+  return [
+    for (final part in text.split(',').map((v) => v.trim()))
+      if (part.isNotEmpty &&
+          seen.add(caseInsensitive ? part.toLowerCase() : part))
+        part,
+  ];
 }
 
 bool canManageEmployeeDetails(String? actorRole, String targetRole) =>
@@ -84,6 +103,12 @@ String? hrFieldProblem(String key, String text) {
       return 'Use up to 50 certifications, each under 100 characters';
     }
   }
+  if (key == 'job_roles') {
+    final parts = splitHrList(value, caseInsensitive: true);
+    if (parts.length > 10 || parts.any((v) => v.length > 60)) {
+      return 'Use up to 10 roles, each at most 60 characters';
+    }
+  }
   final max = key == 'address'
       ? 500
       : key == 'contact_email'
@@ -97,7 +122,7 @@ String? hrFieldProblem(String key, String text) {
                       : key == 'job_title' || key == 'department'
                           ? 100
                           : 120;
-  if (key != 'certifications' && value.length > max) {
+  if (key != 'certifications' && key != 'job_roles' && value.length > max) {
     return 'Use at most $max characters';
   }
   return null;
@@ -126,6 +151,7 @@ Map<String, dynamic> hrUpdatePayload(
           .where((v) => v.isNotEmpty)
           .toSet()
           .toList(),
+      'job_roles' => splitHrList(text, caseInsensitive: true),
       _ => text.isEmpty ? null : text,
     };
   }
