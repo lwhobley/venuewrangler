@@ -10,6 +10,7 @@ import '../core/offline/offline_queue_connectivity.dart';
 import '../core/privacy/privacy_overlay.dart';
 import '../core/security/app_attest_providers.dart';
 import '../core/theme/app_theme.dart';
+import '../core/theme/spatial_backdrop.dart';
 import '../features/auth/app_lock_screen.dart';
 import '../features/notifications/application/notifications_providers.dart';
 import '../features/organizations/application/workspace_provisioning.dart';
@@ -69,7 +70,11 @@ class _VenueWranglerAppState extends ConsumerState<VenueWranglerApp> {
       // Hides the app in the OS app switcher; see core/privacy/privacy_overlay.dart. The app
       // PIN cover sits inside it, above the router, so locking keeps the current screen.
       builder: (context, child) => PrivacyOverlay(
-        child: AppLockGate(child: child ?? const SizedBox.shrink()),
+        child: AppLockGate(
+          child: EnishSpatialBackdrop(
+            child: child ?? const SizedBox.shrink(),
+          ),
+        ),
       ),
     );
   }

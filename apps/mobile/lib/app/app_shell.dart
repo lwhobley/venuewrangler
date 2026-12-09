@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -102,27 +104,38 @@ class AppShell extends ConsumerWidget {
     ];
     return Scaffold(
       body: navigationShell,
-      // Floating dark pill dock: the theme colours the bar, this gives it the capsule shape.
+      // Floating frosted spatial-glass dock over the tinted Enish backdrop.
       // The outer SafeArea handles the home-indicator inset, so the bar itself drops its own.
       bottomNavigationBar: SafeArea(
         top: false,
         minimum: const EdgeInsets.fromLTRB(16, 0, 16, 12),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(AppRadii.pill),
-          child: MediaQuery.removePadding(
-            context: context,
-            removeBottom: true,
-            child: NavigationBar(
-              selectedIndex: navigationShell.currentIndex,
-              destinations: shown,
-              onDestinationSelected: (index) {
-                HapticFeedback.selectionClick();
-                // Re-tapping the current tab pops it back to its first screen.
-                navigationShell.goBranch(
-                  index,
-                  initialLocation: index == navigationShell.currentIndex,
-                );
-              },
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(AppRadii.pill),
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.16),
+                ),
+              ),
+              child: MediaQuery.removePadding(
+                context: context,
+                removeBottom: true,
+                child: NavigationBar(
+                  selectedIndex: navigationShell.currentIndex,
+                  destinations: shown,
+                  onDestinationSelected: (index) {
+                    HapticFeedback.selectionClick();
+                    // Re-tapping the current tab pops it back to its first screen.
+                    navigationShell.goBranch(
+                      index,
+                      initialLocation: index == navigationShell.currentIndex,
+                    );
+                  },
+                ),
+              ),
             ),
           ),
         ),

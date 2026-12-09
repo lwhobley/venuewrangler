@@ -52,13 +52,13 @@ class OpsColors extends ThemeExtension<OpsColors> {
   final ToneColors info;
   final ToneColors neutral;
 
-  /// Terracotta that meets text contrast on the current surface (accent700 on cream).
+  /// High-contrast accent colour on the workspace surface.
   final Color primaryStrong;
 
   /// Blueprint-grid line colour.
   final Color gridLine;
 
-  /// Thin border for panels and cards.
+  /// Specular hairline border for panels and frosted cards.
   final Color panelBorder;
 
   ToneColors of(Tone tone) => switch (tone) {
@@ -71,27 +71,27 @@ class OpsColors extends ThemeExtension<OpsColors> {
       };
 
   static const OpsColors dark = OpsColors(
-    success: ToneColors(fg: AppColors.greenOnDark, bg: Color(0x2E8FA073)),
-    warning: ToneColors(fg: AppColors.amberOnDark, bg: Color(0x2EF6A06B)),
-    vip: ToneColors(fg: AppColors.purpleOnDark, bg: Color(0x4756633F)),
-    danger: ToneColors(fg: AppColors.redOnDark, bg: Color(0x0DF08A6B)),
-    info: ToneColors(fg: AppColors.neutral200, bg: Color(0x2EC0B6A5)),
-    neutral: ToneColors(fg: AppColors.mutedOnDark, bg: Color(0x1FC0B6A5)),
-    primaryStrong: AppColors.accent300,
-    gridLine: Color(0x14F9F4ED),
-    panelBorder: AppColors.charcoalLine,
+    success: ToneColors(fg: AppColors.greenOnDark, bg: Color(0x2614B8A6)),
+    warning: ToneColors(fg: AppColors.amberOnDark, bg: Color(0x26F59E0B)),
+    vip: ToneColors(fg: AppColors.purpleOnDark, bg: Color(0x2E8B5CF6)),
+    danger: ToneColors(fg: AppColors.redOnDark, bg: Color(0x24F43F5E)),
+    info: ToneColors(fg: AppColors.accent300, bg: Color(0x260EA5E9)),
+    neutral: ToneColors(fg: AppColors.mutedOnDark, bg: Color(0x1F94A3B8)),
+    primaryStrong: AppColors.accent400,
+    gridLine: Color(0x18F2F7FF),
+    panelBorder: Color(0x26FFFFFF),
   );
 
   static const OpsColors light = OpsColors(
-    success: ToneColors(fg: AppColors.greenOnLight, bg: Color(0x33728157)),
-    warning: ToneColors(fg: AppColors.amberOnLight, bg: Color(0x14C67139)),
-    vip: ToneColors(fg: AppColors.purpleOnLight, bg: Color(0x3356633F)),
-    danger: ToneColors(fg: AppColors.redOnLight, bg: Color(0x149A3A22)),
-    info: ToneColors(fg: AppColors.neutral800, bg: Color(0x33645C50)),
-    neutral: ToneColors(fg: AppColors.mutedOnLight, bg: Color(0x0D645C50)),
-    primaryStrong: AppColors.accent700,
-    gridLine: Color(0x14201E1D),
-    panelBorder: AppColors.ivoryLine,
+    success: ToneColors(fg: AppColors.greenOnLight, bg: Color(0x1F0F6B4E)),
+    warning: ToneColors(fg: AppColors.amberOnLight, bg: Color(0x1FD97706)),
+    vip: ToneColors(fg: AppColors.purpleOnLight, bg: Color(0x1C7C3AED)),
+    danger: ToneColors(fg: AppColors.redOnLight, bg: Color(0x1AE11D48)),
+    info: ToneColors(fg: AppColors.accent, bg: Color(0x1C0284C7)),
+    neutral: ToneColors(fg: AppColors.mutedOnLight, bg: Color(0x14475569)),
+    primaryStrong: AppColors.accent,
+    gridLine: Color(0x140B101B),
+    panelBorder: Color(0x220B101B),
   );
 
   @override
