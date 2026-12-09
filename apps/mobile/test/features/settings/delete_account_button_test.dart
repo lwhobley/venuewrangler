@@ -33,6 +33,12 @@ class _FakeAuthRepository implements AuthRepository {
   }
 
   @override
+  Future<void> signInWithPin({
+    required String email,
+    required String pin,
+  }) async {}
+
+  @override
   Future<bool> signUpWithPassword({
     required String email,
     required String password,

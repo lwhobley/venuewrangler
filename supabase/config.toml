@@ -152,5 +152,8 @@ verify_jwt = false
 [functions.brighthr]
 verify_jwt = false
 
+[functions.pin-sign-in]
+verify_jwt = false
+
 [analytics]
 enabled = false

@@ -76,6 +76,13 @@ abstract interface class AuthRepository {
     required String password,
   });
 
+  /// Signs in an eligible non-owner staff member with their email and 4-digit
+  /// login PIN via the `pin-sign-in` Edge Function + one-time magic-link OTP.
+  Future<void> signInWithPin({
+    required String email,
+    required String pin,
+  });
+
   /// Returns `true` if signing up also returned a usable session (email confirmation is off
   /// for this project), `false` if the account needs email confirmation before it can sign in.
   /// [data] is stashed as Supabase Auth user metadata and comes back on `User.userMetadata` —
@@ -111,6 +118,62 @@ class SupabaseAuthRepository implements AuthRepository {
     required String password,
   }) async {
     await _client.auth.signInWithPassword(email: email, password: password);
+  }
+
+  @override
+  Future<void> signInWithPin({
+    required String email,
+    required String pin,
+  }) async {
+    final FunctionResponse response;
+    try {
+      response = await _client.functions.invoke(
+        'pin-sign-in',
+        body: {'email': email.trim(), 'pin': pin.trim()},
+      );
+    } on FunctionException catch (error) {
+      throw _mapPinSignInException(error);
+    }
+
+    final data = response.data;
+    final tokenHash = data is Map ? data['token_hash'] as String? : null;
+    if (tokenHash == null || tokenHash.isEmpty) {
+      throw const AuthException(
+        'Could not sign in with PIN. Please try again.',
+      );
+    }
+
+    await _client.auth.verifyOTP(
+      type: OtpType.magiclink,
+      tokenHash: tokenHash,
+    );
+  }
+
+  AuthException _mapPinSignInException(FunctionException error) {
+    final details = error.details;
+    final code = details is Map ? details['error'] as String? : null;
+    final retrySeconds =
+        details is Map ? details['retry_after_seconds'] as num? : null;
+
+    if (code == 'pin_locked' || error.status == 429) {
+      final mins = retrySeconds != null
+          ? (retrySeconds.ceil() / 60).ceil().clamp(1, 60)
+          : 15;
+      return AuthException(
+        'Too many incorrect PIN attempts. Try again in $mins minute${mins == 1 ? '' : 's'} or ask your manager to reset your PIN.',
+      );
+    }
+    if (code == 'invalid_credentials' || error.status == 401) {
+      return const AuthException(
+        'Invalid email or PIN. Organization owners must sign in with password.',
+      );
+    }
+    if (code == 'invalid_request' || error.status == 400) {
+      return const AuthException('Enter your email and 4-digit PIN.');
+    }
+    return const AuthException(
+      'PIN sign-in is temporarily unavailable. Try password sign-in or try again shortly.',
+    );
   }
 
   @override

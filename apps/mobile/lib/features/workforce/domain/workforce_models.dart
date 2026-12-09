@@ -57,6 +57,35 @@ class RosterMember {
   }
 }
 
+/// Server-reported status of a venue staff member's 4-digit login PIN.
+/// Never contains the PIN hash or plaintext PIN.
+class StaffPinStatus {
+  const StaffPinStatus({
+    required this.userId,
+    required this.hasPin,
+    required this.isLocked,
+    required this.isEligible,
+    this.updatedAt,
+  });
+
+  final String userId;
+  final bool hasPin;
+  final bool isLocked;
+  final bool isEligible;
+  final DateTime? updatedAt;
+
+  factory StaffPinStatus.fromJson(Map<String, dynamic> json) {
+    final updatedRaw = json['updated_at'] as String?;
+    return StaffPinStatus(
+      userId: json['user_id'] as String,
+      hasPin: json['has_pin'] as bool? ?? false,
+      isLocked: json['is_locked'] as bool? ?? false,
+      isEligible: json['is_eligible'] as bool? ?? false,
+      updatedAt: updatedRaw == null ? null : DateTime.tryParse(updatedRaw),
+    );
+  }
+}
+
 enum InviteStatus {
   pending,
   accepted,

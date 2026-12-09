@@ -1,5 +1,6 @@
 import '../../../core/widgets/dialog_save_button.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -58,6 +59,7 @@ class WorkforceRosterScreen extends ConsumerWidget {
               return Future.wait([
                 ref.refresh(rosterForVenueProvider(venue.id).future),
                 ref.refresh(invitesForVenueProvider(venue.id).future),
+                ref.refresh(staffPinStatusForVenueProvider(venue.id).future),
               ]);
             }
             return ref.refresh(scheduleRosterForVenueProvider(venue.id).future);
@@ -162,6 +164,21 @@ class WorkforceRosterScreen extends ConsumerWidget {
                                                       member.role,
                                                     ),
                                                   ),
+                                                  if (canManageEmployeeDetails(
+                                                        actorRole,
+                                                        member.role,
+                                                      ) &&
+                                                      member.role !=
+                                                          'organization_owner') ...[
+                                                    const SizedBox(height: 16),
+                                                    _StaffLoginPinCard(
+                                                      venueId: venue.id,
+                                                      userId: member.userId,
+                                                      staffName:
+                                                          member.displayName ??
+                                                              'Team member',
+                                                    ),
+                                                  ],
                                                 ],
                                               ),
                                             ),
@@ -451,6 +468,172 @@ class _SectionHeader extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
       child: Text(title, style: Theme.of(context).textTheme.titleMedium),
+    );
+  }
+}
+
+class _StaffLoginPinCard extends ConsumerStatefulWidget {
+  const _StaffLoginPinCard({
+    required this.venueId,
+    required this.userId,
+    required this.staffName,
+  });
+
+  final String venueId;
+  final String userId;
+  final String staffName;
+
+  @override
+  ConsumerState<_StaffLoginPinCard> createState() => _StaffLoginPinCardState();
+}
+
+class _StaffLoginPinCardState extends ConsumerState<_StaffLoginPinCard> {
+  bool _isResetting = false;
+
+  Future<void> _issueOrResetPin() async {
+    setState(() => _isResetting = true);
+    try {
+      final pin = await ref
+          .read(workforceRepositoryProvider)
+          .resetStaffLoginPin(venueId: widget.venueId, userId: widget.userId);
+      ref.invalidate(staffPinStatusForVenueProvider(widget.venueId));
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Staff 4-digit login PIN'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Share this PIN privately with ${widget.staffName}. For security, it is shown only once.',
+              ),
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  vertical: 14,
+                  horizontal: 16,
+                ),
+                decoration: BoxDecoration(
+                  color: Theme.of(dialogContext)
+                      .colorScheme
+                      .surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: SelectableText(
+                  pin.split('').join('  '),
+                  textAlign: TextAlign.center,
+                  style: Theme.of(dialogContext)
+                      .textTheme
+                      .headlineMedium
+                      ?.copyWith(letterSpacing: 4),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton.icon(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: pin));
+                if (!dialogContext.mounted) return;
+                ScaffoldMessenger.of(dialogContext).showSnackBar(
+                  const SnackBar(content: Text('PIN copied to clipboard.')),
+                );
+              },
+              icon: const Icon(Icons.copy_outlined, size: 18),
+              label: const Text('Copy PIN'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Done'),
+            ),
+          ],
+        ),
+      );
+    } on PostgrestException catch (error) {
+      if (!mounted) return;
+      final message = error.message.contains('owner_pin_forbidden')
+          ? 'Organization owners do not use a login PIN.'
+          : 'Could not reset login PIN. Please check your permissions.';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(message)),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not reset login PIN. Please try again.'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isResetting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pinMapAsync = ref.watch(
+      staffPinStatusForVenueProvider(widget.venueId),
+    );
+    final status = pinMapAsync.valueOrNull?[widget.userId];
+    final isEligible = status?.isEligible ?? true;
+
+    final String subtitle;
+    if (pinMapAsync.isLoading && status == null) {
+      subtitle = 'Checking PIN status…';
+    } else if (!isEligible) {
+      subtitle = 'Excluded (organization owner — password sign-in only)';
+    } else if (status == null || !status.hasPin) {
+      subtitle = 'No PIN assigned yet';
+    } else if (status.isLocked) {
+      subtitle = 'Locked after 5 failed attempts — reset to unlock';
+    } else {
+      subtitle = 'Active 4-digit login PIN assigned';
+    }
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.pin_outlined),
+                const SizedBox(width: 8),
+                Text(
+                  'Staff Login PIN',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              subtitle,
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+            if (isEligible) ...[
+              const SizedBox(height: 12),
+              FilledButton.tonalIcon(
+                onPressed: _isResetting ? null : _issueOrResetPin,
+                icon: _isResetting
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.refresh_outlined),
+                label: Text(
+                  status?.hasPin == true
+                      ? 'Reset 4-digit PIN'
+                      : 'Issue 4-digit PIN',
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }

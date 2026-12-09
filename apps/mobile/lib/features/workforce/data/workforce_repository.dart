@@ -17,6 +17,17 @@ abstract interface class WorkforceRepository {
   });
 
   Future<void> revokeInvite(String inviteId);
+
+  /// Returns login PIN status for every roster member in [venueId].
+  Future<List<StaffPinStatus>> fetchStaffPinStatus(String venueId);
+
+  /// Generates and stores a new random 4-digit login PIN for [userId] in
+  /// [venueId], returning the plaintext PIN once for manager handoff.
+  /// Rejected server-side for `organization_owner` accounts.
+  Future<String> resetStaffLoginPin({
+    required String venueId,
+    required String userId,
+  });
 }
 
 class SupabaseWorkforceRepository implements WorkforceRepository {
@@ -75,5 +86,30 @@ class SupabaseWorkforceRepository implements WorkforceRepository {
     // invites accepted without creating a membership (see accept_invite).
     // The RPC raises on not-found / forbidden / not-pending (no silent RLS no-op).
     await _client.rpc('revoke_invite', params: {'p_invite_id': inviteId});
+  }
+
+  @override
+  Future<List<StaffPinStatus>> fetchStaffPinStatus(String venueId) async {
+    final rows = await _client.rpc(
+      'venue_staff_pin_status',
+      params: {'p_venue_id': venueId},
+    ) as List<dynamic>;
+
+    return rows
+        .cast<Map<String, dynamic>>()
+        .map(StaffPinStatus.fromJson)
+        .toList(growable: false);
+  }
+
+  @override
+  Future<String> resetStaffLoginPin({
+    required String venueId,
+    required String userId,
+  }) async {
+    final pin = await _client.rpc(
+      'reset_staff_login_pin',
+      params: {'p_venue_id': venueId, 'p_user_id': userId},
+    ) as String;
+    return pin;
   }
 }

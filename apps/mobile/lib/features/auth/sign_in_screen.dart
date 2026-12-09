@@ -1,6 +1,7 @@
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -21,7 +22,9 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
   final _formKey = GlobalKey<FormState>();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
+  final _pinController = TextEditingController();
 
+  bool _usePin = false;
   bool _isSubmitting = false;
   AppError? _error;
 
@@ -44,6 +47,7 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
   void dispose() {
     _emailController.dispose();
     _passwordController.dispose();
+    _pinController.dispose();
     super.dispose();
   }
 
@@ -56,10 +60,18 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
     });
 
     try {
-      await ref.read(authRepositoryProvider).signInWithPassword(
-            email: _emailController.text.trim(),
-            password: _passwordController.text,
-          );
+      final auth = ref.read(authRepositoryProvider);
+      if (_usePin) {
+        await auth.signInWithPin(
+          email: _emailController.text.trim(),
+          pin: _pinController.text.trim(),
+        );
+      } else {
+        await auth.signInWithPassword(
+          email: _emailController.text.trim(),
+          password: _passwordController.text,
+        );
+      }
       // On success, go_router's redirect (app/router.dart) takes over once
       // isSignedInProvider flips to true via the auth-state-change stream.
     } on AuthException catch (error) {
@@ -129,6 +141,31 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
                                 textAlign: TextAlign.center,
                                 style: theme.textTheme.headlineSmall,
                               ),
+                              const SizedBox(height: 16),
+                              SegmentedButton<bool>(
+                                showSelectedIcon: false,
+                                segments: const [
+                                  ButtonSegment<bool>(
+                                    value: false,
+                                    label: Text('Password'),
+                                    icon: Icon(Icons.lock_outline, size: 18),
+                                  ),
+                                  ButtonSegment<bool>(
+                                    value: true,
+                                    label: Text('Staff PIN'),
+                                    icon: Icon(Icons.pin_outlined, size: 18),
+                                  ),
+                                ],
+                                selected: {_usePin},
+                                onSelectionChanged: _isSubmitting
+                                    ? null
+                                    : (selection) {
+                                        setState(() {
+                                          _usePin = selection.first;
+                                          _error = null;
+                                        });
+                                      },
+                              ),
                               const SizedBox(height: 20),
                               TextFormField(
                                 controller: _emailController,
@@ -144,27 +181,55 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
                                         : null,
                               ),
                               const SizedBox(height: 12),
-                              TextFormField(
-                                controller: _passwordController,
-                                obscureText: true,
-                                autofillHints: const [AutofillHints.password],
-                                decoration: const InputDecoration(
-                                  labelText: 'Password',
-                                  prefixIcon: Icon(Icons.lock_outline),
+                              if (_usePin) ...[
+                                TextFormField(
+                                  key: const ValueKey('staff-pin-field'),
+                                  controller: _pinController,
+                                  obscureText: true,
+                                  keyboardType: TextInputType.number,
+                                  maxLength: 4,
+                                  inputFormatters: [
+                                    FilteringTextInputFormatter.digitsOnly,
+                                    LengthLimitingTextInputFormatter(4),
+                                  ],
+                                  decoration: const InputDecoration(
+                                    labelText: '4-digit PIN',
+                                    prefixIcon: Icon(Icons.pin_outlined),
+                                    counterText: '',
+                                    helperText:
+                                        'Ask your manager if you need your 4-digit PIN reset.',
+                                  ),
+                                  validator: (value) => (value == null ||
+                                          !RegExp(r'^[0-9]{4}$')
+                                              .hasMatch(value.trim()))
+                                      ? 'Enter your 4-digit PIN'
+                                      : null,
                                 ),
-                                validator: (value) =>
-                                    (value == null || value.isEmpty)
-                                        ? 'Enter your password'
-                                        : null,
-                              ),
-                              Align(
-                                alignment: Alignment.centerRight,
-                                child: TextButton(
-                                  onPressed:
-                                      _isSubmitting ? null : _forgotPassword,
-                                  child: const Text('Forgot password?'),
+                                const SizedBox(height: 12),
+                              ] else ...[
+                                TextFormField(
+                                  key: const ValueKey('password-field'),
+                                  controller: _passwordController,
+                                  obscureText: true,
+                                  autofillHints: const [AutofillHints.password],
+                                  decoration: const InputDecoration(
+                                    labelText: 'Password',
+                                    prefixIcon: Icon(Icons.lock_outline),
+                                  ),
+                                  validator: (value) =>
+                                      (value == null || value.isEmpty)
+                                          ? 'Enter your password'
+                                          : null,
                                 ),
-                              ),
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: TextButton(
+                                    onPressed:
+                                        _isSubmitting ? null : _forgotPassword,
+                                    child: const Text('Forgot password?'),
+                                  ),
+                                ),
+                              ],
                               if (_error != null ||
                                   callbackProblem != null) ...[
                                 Text(

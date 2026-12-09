@@ -1,0 +1,137 @@
+// Staff Email + 4-digit PIN sign-in.
+//
+// Deployed with verify_jwt = false because the caller is signing in and has no JWT yet.
+// Security controls:
+//   * Uses serveWithCors (strict origin allowlist, never '*').
+//   * Enforces per-IP (30/15m) and per-email (10/15m) rate limits via consume_rate_limit
+//     (fail-closed so a limiter outage cannot permit brute-force guessing).
+//   * Delegates PIN verification and 5-attempt account lockout to public.verify_staff_login_pin,
+//     which excludes organization_owner accounts and checks bcrypt hashes in Postgres.
+//   * Returns a one-time Supabase magiclink token_hash exchanged by the client via verifyOTP.
+import { corsHeaders, handleCorsPreflight, serveWithCors } from "../_shared/cors.ts";
+import { createServiceClient } from "../_shared/supabase-clients.ts";
+import { enforceRateLimit } from "../_shared/rate-limit.ts";
+import { sha256Hex } from "../_shared/crypto.ts";
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PIN_RE = /^[0-9]{4}$/;
+
+function json(body: Record<string, unknown>, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, "Content-Type": "application/json" },
+  });
+}
+
+function clientIp(req: Request): string | null {
+  const cf = req.headers.get("cf-connecting-ip")?.trim();
+  if (cf) return cf;
+  const real = req.headers.get("x-real-ip")?.trim();
+  if (real) return real;
+  const fwd = req.headers.get("x-forwarded-for")
+    ?.split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  return fwd && fwd.length > 0 ? fwd[fwd.length - 1] : null;
+}
+
+export interface PinSignInDeps {
+  serviceClient: typeof createServiceClient;
+  rateLimit: typeof enforceRateLimit;
+}
+
+const defaultDeps: PinSignInDeps = {
+  serviceClient: createServiceClient,
+  rateLimit: enforceRateLimit,
+};
+
+export async function handlePinSignIn(
+  req: Request,
+  deps: PinSignInDeps = defaultDeps,
+): Promise<Response> {
+  const preflight = handleCorsPreflight(req);
+  if (preflight) return preflight;
+  if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+
+  const raw = await req.json().catch(() => null);
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return json({ error: "invalid_request" }, 400);
+  }
+  const body = raw as Record<string, unknown>;
+  const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+  const pin = typeof body.pin === "string" ? body.pin.trim() : "";
+
+  if (!email || email.length > 254 || !EMAIL_RE.test(email) || !PIN_RE.test(pin)) {
+    return json({ error: "invalid_request" }, 400);
+  }
+
+  const service = deps.serviceClient();
+  const ip = clientIp(req);
+  if (ip) {
+    const ipHash = await sha256Hex(new TextEncoder().encode(`pin-ip:${ip}`));
+    const ipLimited = await deps.rateLimit(service, `pin-signin:ip:${ipHash}`, 30, 900, {
+      failOpen: false,
+    });
+    if (ipLimited) return ipLimited;
+  }
+
+  const emailHash = await sha256Hex(new TextEncoder().encode(`pin-email:${email}`));
+  const emailLimited = await deps.rateLimit(service, `pin-signin:email:${emailHash}`, 10, 900, {
+    failOpen: false,
+  });
+  if (emailLimited) return emailLimited;
+
+  const { data: verifyRows, error: verifyError } = await service.rpc("verify_staff_login_pin", {
+    p_email: email,
+    p_pin: pin,
+  });
+  if (verifyError) {
+    console.error("pin-sign-in: verify_staff_login_pin failed", verifyError);
+    return json({ error: "pin_signin_unavailable" }, 503);
+  }
+
+  const row = Array.isArray(verifyRows)
+    ? verifyRows[0] as
+      | { outcome?: string; user_id?: string | null; email?: string | null; retry_after_seconds?: number | null }
+      | undefined
+    : undefined;
+
+  if (!row || row.outcome === "invalid_credentials") {
+    return json({ error: "invalid_credentials" }, 401);
+  }
+  if (row.outcome === "locked") {
+    return json(
+      {
+        error: "pin_locked",
+        retry_after_seconds: row.retry_after_seconds ?? 900,
+      },
+      429,
+    );
+  }
+  if (row.outcome !== "ok" || !row.email) {
+    return json({ error: "invalid_credentials" }, 401);
+  }
+
+  const { data: link, error: linkError } = await service.auth.admin.generateLink({
+    type: "magiclink",
+    email: row.email,
+  });
+  const tokenHash = link?.properties?.hashed_token;
+  if (linkError || !tokenHash) {
+    console.error("pin-sign-in: generateLink failed", linkError);
+    return json({ error: "pin_signin_unavailable" }, 503);
+  }
+
+  return json({ token_hash: tokenHash, email: row.email }, 200);
+}
+
+if (import.meta.main) {
+  serveWithCors(async (req) => {
+    try {
+      return await handlePinSignIn(req);
+    } catch (error) {
+      console.error("pin-sign-in: unexpected error", error);
+      return json({ error: "pin_signin_unavailable" }, 503);
+    }
+  });
+}
