@@ -16,6 +16,7 @@ class TabShortcut {
 /// Must stay in the same router branch as the tab they're shown on (see app/router.dart).
 const scheduleTabShortcuts = [
   TabShortcut(Icons.timer_outlined, 'Time clock', '/time-clock'),
+  TabShortcut(Icons.event_available_outlined, 'Availability', '/availability'),
   TabShortcut(Icons.assignment_outlined, 'Staff requests', '/staff-requests'),
   TabShortcut(Icons.groups_outlined, 'Staff', '/workforce'),
   TabShortcut(Icons.lightbulb_outline, 'Shift insights', '/shift-insights'),

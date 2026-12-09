@@ -24,6 +24,7 @@ const _linked = [
   '/schedules',
   '/schedules/timeline',
   '/time-clock',
+  '/availability',
   '/staff-requests',
   '/shift-insights',
   '/workforce',

@@ -149,6 +149,12 @@ class ProfileScreen extends ConsumerWidget {
               const SizedBox(height: 20),
             ],
             ListTile(
+              leading: const Icon(Icons.event_available_outlined),
+              title: const Text('My availability'),
+              subtitle: const Text('Set your two-week date availability'),
+              onTap: () => context.push('/availability'),
+            ),
+            ListTile(
               leading: const Icon(Icons.event_note_outlined),
               title: const Text('Staff requests'),
               subtitle:

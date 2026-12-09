@@ -68,6 +68,12 @@ const _elsewhere = [
   ),
   _Item(Icons.timer_outlined, 'Time clock', '/time-clock', tab: 'Schedule'),
   _Item(
+    Icons.event_available_outlined,
+    'Availability',
+    '/availability',
+    tab: 'Schedule',
+  ),
+  _Item(
     Icons.assignment_outlined,
     'Staff requests',
     '/staff-requests',

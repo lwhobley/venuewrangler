@@ -42,6 +42,7 @@ import '../features/notifications/application/notifications_providers.dart';
 import '../features/notifications/presentation/notifications_screen.dart';
 import '../features/organizations/presentation/organization_venue_switcher_screen.dart';
 import '../features/pos/presentation/pos_management_screen.dart';
+import '../features/availability/presentation/availability_screen.dart';
 import '../features/schedules/presentation/schedule_list_screen.dart';
 import '../features/schedules/presentation/schedule_timeline_screen.dart';
 import '../features/settings/presentation/settings_screen.dart';
@@ -277,6 +278,7 @@ bool employeeCanOpen(String path) => const {
       '/floor',
       '/chat',
       '/staff-requests',
+      '/availability',
       '/sign-in',
       '/sign-up',
       '/select-venue',
@@ -320,6 +322,10 @@ StatefulShellRoute _employeeShell() {
           GoRoute(
             path: '/staff-requests',
             builder: (context, state) => const StaffRequestsScreen(),
+          ),
+          GoRoute(
+            path: '/availability',
+            builder: (context, state) => const AvailabilityScreen(),
           ),
         ],
       ),
@@ -440,6 +446,10 @@ StatefulShellRoute _fullShell(GlobalKey<NavigatorState> rootKey) {
           GoRoute(
             path: '/staff-requests',
             builder: (context, state) => const StaffRequestsScreen(),
+          ),
+          GoRoute(
+            path: '/availability',
+            builder: (context, state) => const AvailabilityScreen(),
           ),
           GoRoute(
             path: '/shift-insights',
