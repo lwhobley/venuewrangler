@@ -554,8 +554,10 @@ class _StaffLoginPinCardState extends ConsumerState<_StaffLoginPinCard> {
     } on PostgrestException catch (error) {
       if (!mounted) return;
       final message = error.message.contains('owner_pin_forbidden')
-          ? 'Organization owners do not use a login PIN.'
-          : 'Could not reset login PIN. Please check your permissions.';
+          ? 'Organization owners and admins do not use a login PIN.'
+          : error.message.contains('manager_pin_forbidden')
+              ? "Only an organization owner or admin can set a manager's PIN."
+              : 'Could not reset login PIN. Please check your permissions.';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(message)),
       );
