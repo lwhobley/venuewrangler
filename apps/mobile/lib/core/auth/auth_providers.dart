@@ -55,9 +55,10 @@ final currentUserIdProvider = Provider<String?>((ref) {
 });
 
 /// True while the signed-in account was created by an admin with a starting password
-/// (scripts/import-staff.py sets `user_metadata.must_change_password`). The router holds the
-/// person on /reset-password until they choose their own; [AuthRepository.updatePassword]
-/// clears the flag. Re-evaluated on every auth event, including `userUpdated`.
+/// (`app_metadata.must_change_password`, which only the server can write). The router holds
+/// the person on /reset-password until they choose their own; a database trigger clears the
+/// flag when the password changes. Re-evaluated on every auth event, including `userUpdated`.
+/// The old `user_metadata` copy is ignored: users can edit their own user_metadata.
 final mustChangePasswordProvider = Provider<bool>((ref) {
   final authState = ref.watch(authStateChangesProvider);
   Session? session;
@@ -70,7 +71,7 @@ final mustChangePasswordProvider = Provider<bool>((ref) {
     // No auth client (some tests): nothing to enforce.
     return false;
   }
-  return session?.user.userMetadata?['must_change_password'] == true;
+  return session?.user.appMetadata['must_change_password'] == true;
 });
 
 /// True from the moment a password-reset link signs the user in until they set a new

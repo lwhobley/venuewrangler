@@ -59,8 +59,8 @@
                     android:scheme="https"
                     android:host="venuewrangler.com"
                     android:pathPrefix="/billing"/>
-                <!-- Android still requests the custom-scheme password recovery redirect
-                     pending end-to-end testing of HTTPS recovery on a Play-installed build. -->
+                <!-- Password recovery links (passwordResetRedirectFor). If this link is not
+                     verified, site/reset-password/ hands the code to venuewrangler://. -->
                 <data
                     android:scheme="https"
                     android:host="venuewrangler.com"

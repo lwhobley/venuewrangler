@@ -63,7 +63,8 @@ export async function enforceRateLimit(
     console.error("rate-limit: consume_rate_limit failed; failing closed", error);
     return jsonError({ error: "rate_limit_unavailable" }, 503);
   }
-  if (data === false) {
+  // consume_rate_limit returns a boolean; anything other than true is treated as limited.
+  if (data !== true) {
     return jsonError({ error: "rate_limited" }, 429, {
       "Retry-After": String(Math.min(windowSeconds, 3600)),
     });

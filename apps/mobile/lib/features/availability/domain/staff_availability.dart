@@ -49,7 +49,8 @@ class StaffAvailability {
   final DateTime date;
   final AvailabilityStatus status;
 
-  /// Optional window in minutes since midnight (`0..1439` / `1..1440`).
+  /// Optional window in minutes since this day's midnight: start `0..1439`, end `1..2880`.
+  /// An end past 1440 runs into the next morning (e.g. 11 PM – 12:30 AM is 1380–1470).
   /// Both null means all day (always null for [AvailabilityStatus.unavailable]).
   final int? startMinute;
   final int? endMinute;
@@ -63,7 +64,8 @@ class StaffAvailability {
   String get windowLabel {
     if (status == AvailabilityStatus.unavailable) return 'Unavailable all day';
     if (isAllDay) return 'All day';
-    return '${formatMinuteOfDay(startMinute!)} – ${formatMinuteOfDay(endMinute!)}';
+    final nextDay = endMinute! > 1440 ? ' (next day)' : '';
+    return '${formatMinuteOfDay(startMinute!)} – ${formatMinuteOfDay(endMinute!)}$nextDay';
   }
 
   static StaffAvailability? tryFromJson(Map<String, dynamic> json) {
@@ -135,12 +137,12 @@ List<DateTime> twoWeekDates(DateTime periodStart) {
   );
 }
 
-/// Formats minutes since midnight (`0..1440`) as 12-hour clock text (e.g. `9:00 AM`).
+/// Formats minutes since midnight as 12-hour clock text (e.g. `9:00 AM`). Values past
+/// midnight (up to 2880, the next day) show their time of day: 1470 is `12:30 AM`.
 String formatMinuteOfDay(int minute) {
-  final clamped = minute.clamp(0, 1440);
-  if (clamped == 1440) return '12:00 AM';
-  final hour24 = clamped ~/ 60;
-  final min = clamped % 60;
+  final ofDay = minute.clamp(0, 2880) % 1440;
+  final hour24 = ofDay ~/ 60;
+  final min = ofDay % 60;
   final suffix = hour24 >= 12 ? 'PM' : 'AM';
   final hour12 = hour24 % 12 == 0 ? 12 : hour24 % 12;
   return '$hour12:${min.toString().padLeft(2, '0')} $suffix';

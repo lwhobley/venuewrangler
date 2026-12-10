@@ -105,6 +105,34 @@ void main() {
       );
     });
 
+    test('overnight hours that cover the whole shift are not a clash', () {
+      expect(
+        availabilityConflict(
+          // 6 PM – 2 AM (next day)
+          _entry(AvailabilityStatus.available, from: 18 * 60, to: 1440 + 120),
+          start: start,
+          end: end,
+        ),
+        isNull,
+      );
+    });
+
+    test('overnight hours ending before the shift does are a clash', () {
+      final warning = availabilityConflict(
+        // 6 PM – 1:30 AM (next day)
+        _entry(AvailabilityStatus.available, from: 18 * 60, to: 1440 + 90),
+        start: start,
+        end: end,
+      );
+      expect(
+        warning,
+        startsWith(
+          'This person is only available 6:00 PM – 1:30 AM (next day)',
+        ),
+      );
+      expect(warning, contains('this shift runs 6:00 PM – 2:00 AM'));
+    });
+
     test('a shift ending after earlier hours is a clash', () {
       expect(
         availabilityConflict(

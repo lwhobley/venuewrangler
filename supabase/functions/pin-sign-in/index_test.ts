@@ -79,15 +79,35 @@ Deno.test("pin-sign-in returns 401 on wrong PIN or excluded owner", async () => 
   assertEquals((await res.json()).error, "invalid_credentials");
 });
 
-Deno.test("pin-sign-in returns 429 pin_locked when account is locked", async () => {
+Deno.test("pin-sign-in answers an unexpected outcome like a wrong PIN (no enumeration)", async () => {
   const res = await handlePinSignIn(
     post({ email: "staff@example.com", pin: "4829" }),
     fakeDeps({ verifyRow: { outcome: "locked", retry_after_seconds: 600 } }),
   );
-  assertEquals(res.status, 429);
+  assertEquals(res.status, 401);
   const body = await res.json();
-  assertEquals(body.error, "pin_locked");
-  assertEquals(body.retry_after_seconds, 600);
+  assertEquals(body.error, "invalid_credentials");
+  assertEquals(body.retry_after_seconds, undefined);
+});
+
+Deno.test("pin-sign-in rate-limits requests with no client IP in a shared bucket", async () => {
+  const keys: string[] = [];
+  const deps = fakeDeps();
+  deps.rateLimit = (_client, key) => {
+    keys.push(key);
+    return Promise.resolve(null);
+  };
+  const res = await handlePinSignIn(
+    new Request("https://example.test/pin-sign-in", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "staff@example.com", pin: "4829" }),
+    }),
+    deps,
+  );
+  assertEquals(res.status, 200);
+  assertEquals(keys.filter((key) => key.startsWith("pin-signin:ip:")).length, 1);
+  assertEquals(keys.filter((key) => key.startsWith("pin-signin:email:")).length, 1);
 });
 
 Deno.test("pin-sign-in returns one-time token_hash on valid Email + PIN", async () => {
@@ -99,4 +119,5 @@ Deno.test("pin-sign-in returns one-time token_hash on valid Email + PIN", async 
   const body = await res.json();
   assertEquals(body.token_hash, "one-time-token");
   assertEquals(body.email, "staff@example.com");
+  assertEquals(res.headers.get("Cache-Control"), "no-store");
 });

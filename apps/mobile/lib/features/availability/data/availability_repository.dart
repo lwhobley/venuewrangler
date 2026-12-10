@@ -116,9 +116,15 @@ class SupabaseAvailabilityRepository implements AvailabilityRepository {
       throw const UnknownError('Notes must be 300 characters or fewer.');
     }
     if (!isUnavailable && (startMinute != null || endMinute != null)) {
+      // Mirrors the database checks: the end may run into the next morning (up to 2880),
+      // but a window is at most 24 hours.
       if (startMinute == null ||
           endMinute == null ||
-          endMinute <= startMinute) {
+          startMinute < 0 ||
+          startMinute >= 1440 ||
+          endMinute <= startMinute ||
+          endMinute > 2880 ||
+          endMinute - startMinute > 1440) {
         throw const UnknownError('End time must be after start time.');
       }
     }

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../errors/app_error.dart';
+
 /// Keep a form and its controllers alive until validation and persistence both succeed.
 class DialogSaveButton extends StatefulWidget {
   const DialogSaveButton({
@@ -46,11 +48,12 @@ class _DialogSaveButtonState extends State<DialogSaveButton> {
                     try {
                       await widget.save();
                       if (context.mounted) Navigator.of(context).pop(true);
-                    } catch (_) {
+                    } catch (error) {
                       if (mounted) {
                         setState(
-                          () => _error =
-                              'Could not save. Your details are still here. Please try again.',
+                          () => _error = error is AppError
+                              ? error.message
+                              : 'Could not save. Your details are still here. Please try again.',
                         );
                       }
                     } finally {

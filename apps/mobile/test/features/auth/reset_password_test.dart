@@ -60,9 +60,16 @@ void main() {
       expect(kPasswordResetUniversalLink, forPlatform(TargetPlatform.iOS));
     });
 
-    test('Android keeps the custom scheme until App Links verify', () {
+    test('Android uses the verified App Link', () {
       expect(
         forPlatform(TargetPlatform.android),
+        'https://venuewrangler.com/reset-password',
+      );
+    });
+
+    test('other native platforms keep the custom scheme', () {
+      expect(
+        forPlatform(TargetPlatform.windows),
         'venuewrangler://reset-password',
       );
     });
@@ -80,7 +87,7 @@ void main() {
 
     test('the running build uses the rule for its own platform', () {
       // flutter_test reports Android as the default target platform.
-      expect(passwordResetRedirect(), kPasswordResetRedirect);
+      expect(passwordResetRedirect(), kPasswordResetUniversalLink);
     });
   });
 

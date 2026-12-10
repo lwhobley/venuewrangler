@@ -4,7 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// The app's custom URL scheme reset link (registered in AndroidManifest.xml and Info.plist).
 /// Any app can claim a custom scheme, so it is only used where no verified https link exists
-/// yet: Android, until App Links are verified (see [passwordResetRedirectFor]).
+/// (see [passwordResetRedirectFor]); the reset web page also uses it to hand off to the app.
 const kPasswordResetRedirect = 'venuewrangler://reset-password';
 
 /// The verified https reset link: an iOS Universal Link (`applinks:venuewrangler.com` in
@@ -29,7 +29,8 @@ String? signUpEmailRedirect() => kIsWeb ? '${Uri.base.origin}/app/' : null;
 ///   verifier lives in this browser's storage, so the link has to open here, and the static
 ///   site serves nothing at `/reset-password` that could finish the exchange.
 /// - iOS: [kPasswordResetUniversalLink], a Universal Link only this app can claim.
-/// - Android (and any other native target): [kPasswordResetRedirect], the custom scheme.
+/// - Android: [kPasswordResetUniversalLink] as a verified App Link.
+/// - Any other native target: [kPasswordResetRedirect], the custom scheme.
 String passwordResetRedirectFor({
   required bool isWeb,
   required TargetPlatform platform,
@@ -37,9 +38,11 @@ String passwordResetRedirectFor({
 }) {
   if (isWeb) return '$webOrigin/app/';
   return switch (platform) {
-    TargetPlatform.iOS => kPasswordResetUniversalLink,
-    // Keep the existing Android recovery redirect until the HTTPS recovery flow
-    // has been tested end to end with a Play-installed build.
+    // Verified links only this app can open: an iOS Universal Link and an Android App Link
+    // (android:autoVerify on /reset-password, site/.well-known/assetlinks.json). If Android
+    // has not verified the link, it opens site/reset-password/, which hands the code to the
+    // app; the code is useless on any other device (PKCE).
+    TargetPlatform.iOS || TargetPlatform.android => kPasswordResetUniversalLink,
     _ => kPasswordResetRedirect,
   };
 }
@@ -152,15 +155,12 @@ class SupabaseAuthRepository implements AuthRepository {
   AuthException _mapPinSignInException(FunctionException error) {
     final details = error.details;
     final code = details is Map ? details['error'] as String? : null;
-    final retrySeconds =
-        details is Map ? details['retry_after_seconds'] as num? : null;
 
-    if (code == 'pin_locked' || error.status == 429) {
-      final mins = retrySeconds != null
-          ? (retrySeconds.ceil() / 60).ceil().clamp(1, 60)
-          : 15;
-      return AuthException(
-        'Too many incorrect PIN attempts. Try again in $mins minute${mins == 1 ? '' : 's'} or ask your manager to reset your PIN.',
+    // 429 only comes from the request rate limit (15-minute window); a locked PIN answers
+    // like a wrong one so the server never reveals which emails belong to staff.
+    if (code == 'rate_limited' || error.status == 429) {
+      return const AuthException(
+        'Too many sign-in attempts. Try again in 15 minutes, or ask your manager to reset your PIN.',
       );
     }
     if (code == 'invalid_credentials' || error.status == 401) {
@@ -202,13 +202,10 @@ class SupabaseAuthRepository implements AuthRepository {
 
   @override
   Future<void> updatePassword(String newPassword) async {
-    // Also clears the admin-set "change your starting password" flag (scripts/import-staff.py).
-    await _client.auth.updateUser(
-      UserAttributes(
-        password: newPassword,
-        data: {'must_change_password': false},
-      ),
-    );
+    // The admin-set "change your starting password" flag lives in app_metadata, which only
+    // the server can write: a database trigger on auth.users clears it when the password
+    // actually changes. updateUser returns the updated user, so the router sees it at once.
+    await _client.auth.updateUser(UserAttributes(password: newPassword));
   }
 
   @override

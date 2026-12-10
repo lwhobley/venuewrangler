@@ -40,76 +40,92 @@ class EnishSpatialBackdrop extends StatelessWidget {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          // 1. Softly blurred Enish venue photography
-          IgnorePointer(
-            child: ImageFiltered(
-              imageFilter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-              child: Image.asset(
-                asset,
-                fit: BoxFit.cover,
-                alignment: Alignment.center,
-                errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-              ),
-            ),
-          ),
-          // 2. Prism Titanium (Light) / Liquid Obsidian (Dark) chromatic tint scrim
-          IgnorePointer(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: isDark
-                      ? const [
-                          Color(0xCC060912),
-                          Color(0xBA090D18),
-                          Color(0xD405060A),
-                        ]
-                      : const [
-                          Color(0xC8F4F7FB),
-                          Color(0xBDF1F5FB),
-                          Color(0xD2EEF2F9),
-                        ],
-                ),
-              ),
-            ),
-          ),
-          // 3. Subtle cyan + violet prism refraction glow
-          IgnorePointer(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: RadialGradient(
-                  center: const Alignment(0.85, -0.85),
-                  radius: 1.1,
-                  colors: isDark
-                      ? [
-                          AppColors.accent400.withValues(alpha: 0.14),
-                          Colors.transparent,
-                        ]
-                      : [
-                          const Color(0x240284C7),
-                          Colors.transparent,
-                        ],
-                ),
-              ),
-            ),
-          ),
-          IgnorePointer(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: RadialGradient(
-                  center: const Alignment(-0.85, 0.9),
-                  radius: 1.0,
-                  colors: isDark
-                      ? [
-                          AppColors.sage500.withValues(alpha: 0.14),
-                          Colors.transparent,
-                        ]
-                      : [
-                          const Color(0x1C7C3AED),
-                          Colors.transparent,
-                        ],
-                ),
+          // Layers 1-3 are decorative and never change while a screen is open: one
+          // RepaintBoundary keeps content updates from re-running the blur, and
+          // ExcludeSemantics keeps them away from screen readers.
+          RepaintBoundary(
+            child: ExcludeSemantics(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  // 1. Softly blurred Enish venue photography
+                  IgnorePointer(
+                    child: ImageFiltered(
+                      imageFilter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                      child: Image.asset(
+                        asset,
+                        fit: BoxFit.cover,
+                        alignment: Alignment.center,
+                        // Blurred at sigma 10, so half resolution looks the same and
+                        // decodes in a quarter of the memory.
+                        cacheWidth: 512,
+                        excludeFromSemantics: true,
+                        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                      ),
+                    ),
+                  ),
+                  // 2. Prism Titanium (Light) / Liquid Obsidian (Dark) chromatic tint scrim
+                  IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: isDark
+                              ? const [
+                                  Color(0xCC060912),
+                                  Color(0xBA090D18),
+                                  Color(0xD405060A),
+                                ]
+                              : const [
+                                  Color(0xC8F4F7FB),
+                                  Color(0xBDF1F5FB),
+                                  Color(0xD2EEF2F9),
+                                ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  // 3. Subtle cyan + violet prism refraction glow
+                  IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: RadialGradient(
+                          center: const Alignment(0.85, -0.85),
+                          radius: 1.1,
+                          colors: isDark
+                              ? [
+                                  AppColors.accent400.withValues(alpha: 0.14),
+                                  Colors.transparent,
+                                ]
+                              : [
+                                  const Color(0x240284C7),
+                                  Colors.transparent,
+                                ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: RadialGradient(
+                          center: const Alignment(-0.85, 0.9),
+                          radius: 1.0,
+                          colors: isDark
+                              ? [
+                                  AppColors.sage500.withValues(alpha: 0.14),
+                                  Colors.transparent,
+                                ]
+                              : [
+                                  const Color(0x1C7C3AED),
+                                  Colors.transparent,
+                                ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
