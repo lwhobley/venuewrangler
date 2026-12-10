@@ -4,13 +4,16 @@
 // Security controls:
 //   * Uses serveWithCors (strict origin allowlist, never '*').
 //   * Enforces per-IP (30/15m) and per-email (10/15m) rate limits via consume_rate_limit
-//     (fail-closed so a limiter outage cannot permit brute-force guessing).
+//     (fail-closed so a limiter outage cannot permit brute-force guessing). The client IP comes
+//     from the edge (Cloudflare sets cf-connecting-ip and rejects requests that supply their
+//     own); a request with no IP shares one "unknown" bucket instead of skipping the limit.
 //   * Delegates PIN verification to public.verify_staff_login_pin, which checks bcrypt hashes
 //     in Postgres, excludes organization owners and admins, locks an account for 15 minutes
 //     after 5 wrong PINs and until a manager reset after the third lock, pauses PIN sign-in for
 //     an organization after 100 failures in 24 hours, and answers every failure (locked,
 //     unknown, wrong PIN) identically so responses do not reveal which emails are staff.
-//   * Returns a one-time Supabase magiclink token_hash exchanged by the client via verifyOTP.
+//   * Returns a one-time Supabase magiclink token_hash exchanged by the client via verifyOTP,
+//     marked Cache-Control: no-store.
 import { corsHeaders, handleCorsPreflight, serveWithCors } from "../_shared/cors.ts";
 import { createServiceClient } from "../_shared/supabase-clients.ts";
 import { enforceRateLimit } from "../_shared/rate-limit.ts";
@@ -22,7 +25,7 @@ const PIN_RE = /^[0-9]{4}$/;
 function json(body: Record<string, unknown>, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { ...corsHeaders, "Content-Type": "application/json" },
+    headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "no-store" },
   });
 }
 
@@ -69,14 +72,12 @@ export async function handlePinSignIn(
   }
 
   const service = deps.serviceClient();
-  const ip = clientIp(req);
-  if (ip) {
-    const ipHash = await sha256Hex(new TextEncoder().encode(`pin-ip:${ip}`));
-    const ipLimited = await deps.rateLimit(service, `pin-signin:ip:${ipHash}`, 30, 900, {
-      failOpen: false,
-    });
-    if (ipLimited) return ipLimited;
-  }
+  const ip = clientIp(req) ?? "unknown";
+  const ipHash = await sha256Hex(new TextEncoder().encode(`pin-ip:${ip}`));
+  const ipLimited = await deps.rateLimit(service, `pin-signin:ip:${ipHash}`, 30, 900, {
+    failOpen: false,
+  });
+  if (ipLimited) return ipLimited;
 
   const emailHash = await sha256Hex(new TextEncoder().encode(`pin-email:${email}`));
   const emailLimited = await deps.rateLimit(service, `pin-signin:email:${emailHash}`, 10, 900, {
@@ -94,24 +95,11 @@ export async function handlePinSignIn(
   }
 
   const row = Array.isArray(verifyRows)
-    ? verifyRows[0] as
-      | { outcome?: string; user_id?: string | null; email?: string | null; retry_after_seconds?: number | null }
-      | undefined
+    ? verifyRows[0] as { outcome?: string; email?: string | null } | undefined
     : undefined;
 
-  if (!row || row.outcome === "invalid_credentials") {
-    return json({ error: "invalid_credentials" }, 401);
-  }
-  if (row.outcome === "locked") {
-    return json(
-      {
-        error: "pin_locked",
-        retry_after_seconds: row.retry_after_seconds ?? 900,
-      },
-      429,
-    );
-  }
-  if (row.outcome !== "ok" || !row.email) {
+  // Every failure gets the same answer, so it never reveals which emails belong to staff.
+  if (!row || row.outcome !== "ok" || !row.email) {
     return json({ error: "invalid_credentials" }, 401);
   }
 

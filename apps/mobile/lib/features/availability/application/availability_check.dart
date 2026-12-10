@@ -18,8 +18,9 @@ String _dayLabel(DateTime date) =>
 /// - Marked Off (unavailable): always a clash.
 /// - Available/Preferred all day: never a clash.
 /// - Available/Preferred with hours: a clash when the shift starts before their hours or ends
-///   after them. Hours ending at midnight count as open-ended, so a closing shift that runs past
-///   midnight isn't flagged for someone available "4 PM – 12 AM".
+///   after them. Hours ending exactly at midnight count as open-ended, so a closing shift that
+///   runs past midnight isn't flagged for someone available "4 PM – 12 AM". Hours that run into
+///   the next morning (e.g. "11 PM – 1:30 AM (next day)") are a real end time.
 String? availabilityConflict(
   StaffAvailability? entry, {
   required DateTime start,
@@ -41,13 +42,13 @@ String? availabilityConflict(
   final endMinute = startMinute + end.difference(start).inMinutes;
   final windowStart = entry.startMinute!;
   final windowEnd = entry.endMinute!;
-  final openEnded = windowEnd >= 1440;
+  final openEnded = windowEnd == 1440;
   final outside =
       startMinute < windowStart || (!openEnded && endMinute > windowEnd);
   if (!outside) return null;
 
   return '$who is only available ${entry.windowLabel} on $day, and this shift runs '
-      '${formatMinuteOfDay(startMinute)} – ${formatMinuteOfDay(endMinute % 1440)}.$note';
+      '${formatMinuteOfDay(startMinute)} – ${formatMinuteOfDay(endMinute)}.$note';
 }
 
 /// Looks up [staffId]'s availability for the shift's start date and describes any clash. Never

@@ -11,6 +11,10 @@ import '../../workforce/domain/workforce_models.dart';
 import '../application/availability_providers.dart';
 import '../domain/staff_availability.dart';
 
+/// Days (`YYYY-MM-DD`) whose save is still in flight. Taps on them are ignored so two quick
+/// edits of the same day can't race each other.
+final _savingDaysProvider = StateProvider.autoDispose<Set<String>>((ref) => {});
+
 const _weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const _months = [
   'Jan',
@@ -240,10 +244,12 @@ class _MyAvailabilityTab extends ConsumerWidget {
         final byDate = <String, StaffAvailability>{
           for (final entry in entries) entry.dateKey: entry,
         };
+        final savingDays = ref.watch(_savingDaysProvider);
         return RefreshIndicator(
           onRefresh: () =>
               ref.refresh(myAvailabilityProvider(windowKey).future),
           child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
             children: [
               Text(
@@ -256,6 +262,7 @@ class _MyAvailabilityTab extends ConsumerWidget {
                 dates: dates.sublist(0, 7),
                 todayKey: todayKey,
                 byDate: byDate,
+                savingDays: savingDays,
                 onTapDay: (date, existing) => _editDay(
                   context,
                   ref,
@@ -269,6 +276,7 @@ class _MyAvailabilityTab extends ConsumerWidget {
                 dates: dates.sublist(7, 14),
                 todayKey: todayKey,
                 byDate: byDate,
+                savingDays: savingDays,
                 onTapDay: (date, existing) => _editDay(
                   context,
                   ref,
@@ -290,6 +298,8 @@ class _MyAvailabilityTab extends ConsumerWidget {
     required StaffAvailability? existing,
   }) async {
     final container = ProviderScope.containerOf(context, listen: false);
+    final dayKey = formatIsoDate(date);
+    if (container.read(_savingDaysProvider).contains(dayKey)) return;
     final notesController = TextEditingController(text: existing?.notes ?? '');
 
     final result = await showDialogDisposing<_DayEditResult>(
@@ -303,6 +313,8 @@ class _MyAvailabilityTab extends ConsumerWidget {
     );
     if (result == null) return;
 
+    final saving = container.read(_savingDaysProvider.notifier);
+    saving.state = {...saving.state, dayKey};
     try {
       final repo = container.read(availabilityRepositoryProvider);
       if (result.clear) {
@@ -331,6 +343,12 @@ class _MyAvailabilityTab extends ConsumerWidget {
           content: Text('Could not save availability. Please try again.'),
         ),
       );
+    } finally {
+      try {
+        saving.state = {...saving.state}..remove(dayKey);
+      } catch (_) {
+        // The screen (and its provider) is gone; nothing left to update.
+      }
     }
   }
 }
@@ -341,6 +359,7 @@ class _WeekSection extends StatelessWidget {
     required this.dates,
     required this.todayKey,
     required this.byDate,
+    required this.savingDays,
     required this.onTapDay,
   });
 
@@ -348,6 +367,7 @@ class _WeekSection extends StatelessWidget {
   final List<DateTime> dates;
   final String todayKey;
   final Map<String, StaffAvailability> byDate;
+  final Set<String> savingDays;
   final void Function(DateTime date, StaffAvailability? existing) onTapDay;
 
   @override
@@ -365,6 +385,7 @@ class _WeekSection extends StatelessWidget {
             date: date,
             isToday: formatIsoDate(date) == todayKey,
             entry: byDate[formatIsoDate(date)],
+            isSaving: savingDays.contains(formatIsoDate(date)),
             onTap: () => onTapDay(date, byDate[formatIsoDate(date)]),
           ),
           const SizedBox(height: 8),
@@ -379,12 +400,14 @@ class _DayCard extends StatelessWidget {
     required this.date,
     required this.isToday,
     required this.entry,
+    required this.isSaving,
     required this.onTap,
   });
 
   final DateTime date;
   final bool isToday;
   final StaffAvailability? entry;
+  final bool isSaving;
   final VoidCallback onTap;
 
   @override
@@ -400,7 +423,7 @@ class _DayCard extends StatelessWidget {
     return Card(
       margin: EdgeInsets.zero,
       child: ListTile(
-        onTap: onTap,
+        onTap: isSaving ? null : onTap,
         title: Row(
           children: [
             Text(label, style: theme.textTheme.titleSmall),
@@ -420,7 +443,16 @@ class _DayCard extends StatelessWidget {
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
         ),
-        trailing: _StatusBadge(status: entry?.status),
+        trailing: isSaving
+            ? const SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  semanticsLabel: 'Saving',
+                ),
+              )
+            : _StatusBadge(status: entry?.status),
       ),
     );
   }
@@ -522,8 +554,17 @@ class _EditAvailabilityDialogState extends State<_EditAvailabilityDialog> {
     _status = existing?.status ?? AvailabilityStatus.available;
     _allDay = existing == null || existing.isAllDay;
     _startMinute = existing?.startMinute ?? 9 * 60;
-    _endMinute = existing?.endMinute ?? 17 * 60;
+    // Kept as a time of day (0..1439, where 0 is midnight); [_storedEndMinute] works out
+    // whether it falls on the next day.
+    _endMinute = (existing?.endMinute ?? 17 * 60) % 1440;
   }
+
+  /// The end as stored: on the same day when it is after the start, otherwise the next morning
+  /// (minutes past the start day's midnight, up to 2880).
+  int get _storedEndMinute =>
+      _endMinute > _startMinute ? _endMinute : _endMinute + 1440;
+
+  bool get _endsNextDay => _storedEndMinute > 1440;
 
   Future<void> _pickTime({required bool isStart}) async {
     final initialMinute = isStart ? _startMinute : _endMinute;
@@ -540,7 +581,7 @@ class _EditAvailabilityDialogState extends State<_EditAvailabilityDialog> {
       if (isStart) {
         _startMinute = minutes;
       } else {
-        _endMinute = minutes == 0 ? 1440 : minutes;
+        _endMinute = minutes;
       }
       _error = null;
     });
@@ -549,8 +590,11 @@ class _EditAvailabilityDialogState extends State<_EditAvailabilityDialog> {
   void _save() {
     if (_status != AvailabilityStatus.unavailable &&
         !_allDay &&
-        _endMinute <= _startMinute) {
-      setState(() => _error = 'End time must be after start time.');
+        _endMinute == _startMinute) {
+      setState(
+        () => _error =
+            'Start and end can’t be the same. Turn on All day instead.',
+      );
       return;
     }
     Navigator.of(context).pop(
@@ -561,7 +605,7 @@ class _EditAvailabilityDialogState extends State<_EditAvailabilityDialog> {
             : _startMinute,
         endMinute: _status == AvailabilityStatus.unavailable || _allDay
             ? null
-            : _endMinute,
+            : _storedEndMinute,
         notes: widget.notesController.text.trim(),
       ),
     );
@@ -629,6 +673,15 @@ class _EditAvailabilityDialogState extends State<_EditAvailabilityDialog> {
                       ),
                     ),
                   ],
+                ),
+              if (!_allDay && _endsNextDay && _endMinute != _startMinute)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    'Ends the next morning',
+                    textAlign: TextAlign.end,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
                 ),
             ],
             const SizedBox(height: 12),
@@ -716,6 +769,7 @@ class _TeamAvailabilityTab extends ConsumerWidget {
             onRefresh: () =>
                 ref.refresh(venueAvailabilityProvider(windowKey).future),
             child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
               children: const [
                 SizedBox(height: 64),
                 Center(
@@ -740,6 +794,7 @@ class _TeamAvailabilityTab extends ConsumerWidget {
           onRefresh: () =>
               ref.refresh(venueAvailabilityProvider(windowKey).future),
           child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
             children: [
               for (final date in dates) ...[

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import '../../../core/widgets/dialog_save_button.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -316,12 +318,18 @@ class WorkforceRosterScreen extends ConsumerWidget {
                   ? 'Enter a valid email'
                   : null,
               save: () async {
-                await container.read(workforceRepositoryProvider).createInvite(
-                      venueId: venueId,
-                      email: emailController.text.trim(),
-                      role: role,
-                    );
-                container.invalidate(invitesForVenueProvider(venueId));
+                try {
+                  await container
+                      .read(workforceRepositoryProvider)
+                      .createInvite(
+                        venueId: venueId,
+                        email: emailController.text.trim(),
+                        role: role,
+                      );
+                } finally {
+                  // Some failures (email not sent) still save the invite.
+                  container.invalidate(invitesForVenueProvider(venueId));
+                }
               },
             ),
           ],
@@ -340,12 +348,13 @@ class WorkforceRosterScreen extends ConsumerWidget {
     try {
       await container.read(workforceRepositoryProvider).revokeInvite(inviteId);
       container.invalidate(invitesForVenueProvider(venueId));
-    } on PostgrestException catch (_) {
+    } on PostgrestException catch (error) {
       if (!context.mounted) return;
+      final message = revokeInviteErrorMessage(error.message);
+      // A stale row (already accepted/revoked elsewhere) should disappear on refresh.
+      container.invalidate(invitesForVenueProvider(venueId));
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text("You don't have permission to revoke this invite."),
-        ),
+        SnackBar(content: Text(message)),
       );
     }
   }
@@ -490,7 +499,51 @@ class _StaffLoginPinCard extends ConsumerStatefulWidget {
 class _StaffLoginPinCardState extends ConsumerState<_StaffLoginPinCard> {
   bool _isResetting = false;
 
-  Future<void> _issueOrResetPin() async {
+  /// How long a copied PIN may stay on the clipboard before it is cleared.
+  static const _clipboardLifetime = Duration(seconds: 60);
+
+  /// Resetting replaces a PIN the person may be using right now, so ask first.
+  Future<bool> _confirmReset() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Reset login PIN?'),
+        content: Text(
+          "${widget.staffName}'s current PIN stops working immediately. "
+          'You will need to give them the new one.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Reset PIN'),
+          ),
+        ],
+      ),
+    );
+    return confirmed ?? false;
+  }
+
+  /// Copies [pin] and clears it from the clipboard after [_clipboardLifetime], unless something
+  /// else has been copied since.
+  Future<void> _copyPinTemporarily(String pin) async {
+    await Clipboard.setData(ClipboardData(text: pin));
+    unawaited(
+      Future<void>.delayed(_clipboardLifetime, () async {
+        final current = await Clipboard.getData(Clipboard.kTextPlain);
+        if (current?.text == pin) {
+          await Clipboard.setData(const ClipboardData(text: ''));
+        }
+      }).catchError((Object _) {}),
+    );
+  }
+
+  Future<void> _issueOrResetPin({required bool hasPin}) async {
+    if (hasPin && !await _confirmReset()) return;
+    if (!mounted) return;
     setState(() => _isResetting = true);
     try {
       final pin = await ref
@@ -535,10 +588,14 @@ class _StaffLoginPinCardState extends ConsumerState<_StaffLoginPinCard> {
           actions: [
             TextButton.icon(
               onPressed: () async {
-                await Clipboard.setData(ClipboardData(text: pin));
+                await _copyPinTemporarily(pin);
                 if (!dialogContext.mounted) return;
                 ScaffoldMessenger.of(dialogContext).showSnackBar(
-                  const SnackBar(content: Text('PIN copied to clipboard.')),
+                  const SnackBar(
+                    content: Text(
+                      'PIN copied. It is cleared from the clipboard in 1 minute.',
+                    ),
+                  ),
                 );
               },
               icon: const Icon(Icons.copy_outlined, size: 18),
@@ -585,7 +642,8 @@ class _StaffLoginPinCardState extends ConsumerState<_StaffLoginPinCard> {
     if (pinMapAsync.isLoading && status == null) {
       subtitle = 'Checking PIN status…';
     } else if (!isEligible) {
-      subtitle = 'Excluded (organization owner — password sign-in only)';
+      subtitle =
+          'Excluded (organization owner or admin — password sign-in only)';
     } else if (status == null || !status.hasPin) {
       subtitle = 'No PIN assigned yet';
     } else if (status.isLocked) {
@@ -618,7 +676,11 @@ class _StaffLoginPinCardState extends ConsumerState<_StaffLoginPinCard> {
             if (isEligible) ...[
               const SizedBox(height: 12),
               FilledButton.tonalIcon(
-                onPressed: _isResetting ? null : _issueOrResetPin,
+                onPressed: _isResetting
+                    ? null
+                    : () => _issueOrResetPin(
+                          hasPin: status?.hasPin == true,
+                        ),
                 icon: _isResetting
                     ? const SizedBox(
                         width: 16,
@@ -638,4 +700,20 @@ class _StaffLoginPinCardState extends ConsumerState<_StaffLoginPinCard> {
       ),
     );
   }
+}
+
+/// User-facing text for a `revoke_invite` failure, by the error the RPC raised.
+@visibleForTesting
+String revokeInviteErrorMessage(String rawMessage) {
+  if (rawMessage.contains('invite_not_found')) {
+    return 'This invite no longer exists.';
+  }
+  if (rawMessage.contains('invite_not_pending')) {
+    return 'This invite was already accepted or revoked.';
+  }
+  if (rawMessage.contains('forbidden') ||
+      rawMessage.contains('Must be signed in')) {
+    return "You don't have permission to revoke this invite.";
+  }
+  return 'Could not revoke this invite. Please try again.';
 }

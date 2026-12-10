@@ -115,7 +115,10 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
       body: Stack(
         fit: StackFit.expand,
         children: [
-          _GlassBackdrop(isDark: isDark),
+          // Decorative and static: keep form rebuilds from re-rasterizing the blurred orbs.
+          RepaintBoundary(
+            child: ExcludeSemantics(child: _GlassBackdrop(isDark: isDark)),
+          ),
           SafeArea(
             child: Center(
               child: SingleChildScrollView(
@@ -232,10 +235,14 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
                               ],
                               if (_error != null ||
                                   callbackProblem != null) ...[
-                                Text(
-                                  _error?.message ?? callbackProblem!,
-                                  style: TextStyle(
-                                    color: theme.colorScheme.error,
+                                // Announced by screen readers as soon as it appears.
+                                Semantics(
+                                  liveRegion: true,
+                                  child: Text(
+                                    _error?.message ?? callbackProblem!,
+                                    style: TextStyle(
+                                      color: theme.colorScheme.error,
+                                    ),
                                   ),
                                 ),
                                 const SizedBox(height: 12),
@@ -248,6 +255,7 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
                                         width: 20,
                                         child: CircularProgressIndicator(
                                           strokeWidth: 2,
+                                          semanticsLabel: 'Signing in',
                                         ),
                                       )
                                     : const Text('Sign in'),

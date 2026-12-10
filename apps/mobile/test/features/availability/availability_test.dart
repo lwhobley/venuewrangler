@@ -132,6 +132,23 @@ void main() {
       expect(formatMinuteOfDay(720), '12:00 PM');
       expect(formatMinuteOfDay(1050), '5:30 PM');
       expect(formatMinuteOfDay(1440), '12:00 AM');
+      expect(formatMinuteOfDay(1470), '12:30 AM');
+      expect(formatMinuteOfDay(2880), '12:00 AM');
+    });
+
+    test('windowLabel marks hours that end the next morning', () {
+      final overnight = StaffAvailability(
+        id: 'a1',
+        organizationId: 'o1',
+        venueId: 'v1',
+        userId: 'u1',
+        date: DateTime(2026, 12, 18),
+        status: AvailabilityStatus.available,
+        startMinute: 23 * 60,
+        endMinute: 1440 + 30,
+        updatedAt: DateTime(2026),
+      );
+      expect(overnight.windowLabel, '11:00 PM – 12:30 AM (next day)');
     });
 
     test('tryFromJson parses valid row and formats windowLabel', () {

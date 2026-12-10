@@ -41,6 +41,14 @@ Deno.test("enforceRateLimit answers 429 rate_limited when the limiter says false
   if (!response!.headers.get("Retry-After")) throw new Error("missing Retry-After");
 });
 
+Deno.test("enforceRateLimit treats a non-boolean limiter answer as limited", async () => {
+  for (const data of [null, undefined, "true", 1]) {
+    const { client } = fakeClient(() => ({ data, error: null }));
+    const response = await enforceRateLimit(client, "k", 5, 60);
+    if (status(response) !== 429) throw new Error(`expected 429 for ${String(data)}`);
+  }
+});
+
 Deno.test("enforceRateLimit honours failOpen when the RPC errors", async () => {
   const { client } = fakeClient(() => ({
     data: null,

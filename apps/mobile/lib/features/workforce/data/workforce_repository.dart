@@ -1,5 +1,7 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/errors/app_error.dart';
+
 import '../domain/workforce_models.dart';
 
 /// As with the other Phase 2/3 repositories, RLS is the actual authority (see
@@ -71,12 +73,14 @@ class SupabaseWorkforceRepository implements WorkforceRepository {
     required String email,
     required WorkforceRole role,
   }) async {
-    final response = await _client.functions.invoke(
-      'invite-member',
-      body: {'venue_id': venueId, 'email': email, 'role': role.toDb()},
-    );
-    if (response.status != 200) {
-      throw StateError('Invitation email was not sent. Please retry.');
+    // functions.invoke throws FunctionException on any non-2xx answer.
+    try {
+      await _client.functions.invoke(
+        'invite-member',
+        body: {'venue_id': venueId, 'email': email, 'role': role.toDb()},
+      );
+    } on FunctionException catch (error) {
+      throw mapInviteFunctionException(error);
     }
   }
 
@@ -112,4 +116,28 @@ class SupabaseWorkforceRepository implements WorkforceRepository {
     ) as String;
     return pin;
   }
+}
+
+/// Maps an `invite-member` Edge Function error to a user-facing [AppError].
+AppError mapInviteFunctionException(FunctionException error) {
+  final details = error.details;
+  final code = details is Map ? details['error'] as String? : null;
+  return switch (code) {
+    'invalid_invite' => const UnknownError(
+        'Check the email address and role, then try again.',
+      ),
+    'invite_not_allowed' => const PermissionDeniedError(
+        'This invite is not allowed. They may already be on the team, or you '
+        "can't invite someone to that role.",
+      ),
+    'unauthorized' => const AuthError('Please sign in again, then retry.'),
+    'invite_saved_email_failed' => const UnknownError(
+        "The invite was saved but the email didn't send. Ask them to sign up "
+        'with this email address, or revoke the invite and send it again.',
+      ),
+    'invite_email_not_configured' => const UnknownError(
+        'Invitation email is not set up for this workspace yet.',
+      ),
+    _ => const NetworkError('Invitation email was not sent. Please retry.'),
+  };
 }
