@@ -165,7 +165,8 @@ class SupabaseAuthRepository implements AuthRepository {
     }
     if (code == 'invalid_credentials' || error.status == 401) {
       return const AuthException(
-        'Invalid email or PIN. Organization owners must sign in with password.',
+        'Incorrect email or PIN. Repeated wrong PINs lock your PIN; ask your manager to reset it. '
+        'Organization owners and admins sign in with password.',
       );
     }
     if (code == 'invalid_request' || error.status == 400) {

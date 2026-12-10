@@ -44,3 +44,9 @@ create or replace function auth.jwt() returns jsonb
 language sql stable
 as $$ select coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}')::jsonb $$;
 grant execute on function auth.jwt() to anon, authenticated, service_role;
+
+-- Supabase installs pgcrypto in the `extensions` schema, and migrations call it as
+-- extensions.crypt / extensions.gen_random_bytes. Mirror that before migrations run (the
+-- foundation migration's `create extension if not exists pgcrypto` is then a no-op).
+create schema if not exists extensions;
+create extension if not exists pgcrypto with schema extensions;

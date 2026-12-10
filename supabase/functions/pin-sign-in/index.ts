@@ -5,8 +5,11 @@
 //   * Uses serveWithCors (strict origin allowlist, never '*').
 //   * Enforces per-IP (30/15m) and per-email (10/15m) rate limits via consume_rate_limit
 //     (fail-closed so a limiter outage cannot permit brute-force guessing).
-//   * Delegates PIN verification and 5-attempt account lockout to public.verify_staff_login_pin,
-//     which excludes organization_owner accounts and checks bcrypt hashes in Postgres.
+//   * Delegates PIN verification to public.verify_staff_login_pin, which checks bcrypt hashes
+//     in Postgres, excludes organization owners and admins, locks an account for 15 minutes
+//     after 5 wrong PINs and until a manager reset after the third lock, pauses PIN sign-in for
+//     an organization after 100 failures in 24 hours, and answers every failure (locked,
+//     unknown, wrong PIN) identically so responses do not reveal which emails are staff.
 //   * Returns a one-time Supabase magiclink token_hash exchanged by the client via verifyOTP.
 import { corsHeaders, handleCorsPreflight, serveWithCors } from "../_shared/cors.ts";
 import { createServiceClient } from "../_shared/supabase-clients.ts";
