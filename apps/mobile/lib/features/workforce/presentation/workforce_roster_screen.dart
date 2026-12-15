@@ -608,15 +608,15 @@ class _StaffLoginPinCardState extends ConsumerState<_StaffLoginPinCard> {
           ],
         ),
       );
-    } on PostgrestException catch (error) {
+    } on PostgrestException catch (_) {
       if (!mounted) return;
-      final message = error.message.contains('owner_pin_forbidden')
-          ? 'Organization owners and admins do not use a login PIN.'
-          : error.message.contains('manager_pin_forbidden')
-              ? "Only an organization owner or admin can set a manager's PIN."
-              : 'Could not reset login PIN. Please check your permissions.';
+      // Server returns a uniform "forbidden" for all PIN-reset denials (no role oracle).
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(message)),
+        const SnackBar(
+          content: Text(
+            'Could not reset login PIN. Please check your permissions.',
+          ),
+        ),
       );
     } catch (_) {
       if (!mounted) return;

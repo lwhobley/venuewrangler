@@ -1,4 +1,4 @@
--- pgTAP tests for supabase/migrations/20261204000000_review_fixes_db_uniform_errors_and_search_path.sql
+-- pgTAP tests for supabase/migrations/20261215081233_review_fixes_db_uniform_errors_and_search_path.sql
 -- (code review 2: M2 render_email_template existence oracle, M5 app_hidden helper search_path).
 begin;
 select plan(13);
