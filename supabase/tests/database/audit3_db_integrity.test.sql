@@ -92,7 +92,7 @@ set local "request.jwt.claim.sub" to 'a1000000-0000-4000-8000-0000000000a3';
 
 select lives_ok(
   $$ select public.inventory_start_count_once(
-       'a8000000-0000-4000-8000-0000000000r1',
+       'a8000000-0000-4000-8000-0000000000a1',
        'a3000000-0000-4000-8000-0000000000a1',
        'partial'
      ) $$,
@@ -102,26 +102,26 @@ select lives_ok(
 select is(
   (select client_request_id from public.inventory_counts
     where venue_id = 'a3000000-0000-4000-8000-0000000000a1'
-      and client_request_id = 'a8000000-0000-4000-8000-0000000000r1'),
-  'a8000000-0000-4000-8000-0000000000r1'::uuid,
+      and client_request_id = 'a8000000-0000-4000-8000-0000000000a1'),
+  'a8000000-0000-4000-8000-0000000000a1'::uuid,
   'client request id is stored separately from the count primary key'
 );
 
 select is(
   (select id = client_request_id from public.inventory_counts
-    where client_request_id = 'a8000000-0000-4000-8000-0000000000r1'),
+    where client_request_id = 'a8000000-0000-4000-8000-0000000000a1'),
   false,
   'count id is server-generated and distinct from the client request id'
 );
 
 select is(
   public.inventory_start_count_once(
-    'a8000000-0000-4000-8000-0000000000r1',
+    'a8000000-0000-4000-8000-0000000000a1',
     'a3000000-0000-4000-8000-0000000000a1',
     'partial'
   ),
   (select id from public.inventory_counts
-    where client_request_id = 'a8000000-0000-4000-8000-0000000000r1'),
+    where client_request_id = 'a8000000-0000-4000-8000-0000000000a1'),
   'retry with the same venue-scoped request returns the same count'
 );
 
@@ -129,7 +129,7 @@ select is(
 set local "request.jwt.claim.sub" to 'a1000000-0000-4000-8000-0000000000b3';
 select lives_ok(
   $$ select public.inventory_start_count_once(
-       'a8000000-0000-4000-8000-0000000000r1',
+       'a8000000-0000-4000-8000-0000000000a1',
        'a3000000-0000-4000-8000-0000000000b1',
        'partial'
      ) $$,
@@ -137,7 +137,7 @@ select lives_ok(
 );
 select is(
   (select count(*)::int from public.inventory_counts
-    where client_request_id = 'a8000000-0000-4000-8000-0000000000r1'),
+    where client_request_id = 'a8000000-0000-4000-8000-0000000000a1'),
   2,
   'identical client request ids coexist across venues'
 );
@@ -152,7 +152,7 @@ select lives_ok(
        ) $$,
     (select id from public.inventory_counts
       where venue_id = 'a3000000-0000-4000-8000-0000000000a1'
-        and client_request_id = 'a8000000-0000-4000-8000-0000000000r1')
+        and client_request_id = 'a8000000-0000-4000-8000-0000000000a1')
   ),
   'reusing a foreign venue count id as request id does not hijack or oracle'
 );
@@ -193,15 +193,15 @@ insert into public.floor_plans (id, organization_id, venue_id, name)
 values ('a9000000-0000-4000-8000-0000000000a1', 'a2000000-0000-4000-8000-0000000000a1', 'a3000000-0000-4000-8000-0000000000a1', 'A3 Plan');
 insert into public.floor_tables (id, organization_id, venue_id, floor_plan_id, label, capacity, status, is_reservable, x, y, width, height)
 values
-  ('aa000000-0000-4000-8000-0000000000t1', 'a2000000-0000-4000-8000-0000000000a1', 'a3000000-0000-4000-8000-0000000000a1', 'a9000000-0000-4000-8000-0000000000a1', 'T1', 4, 'available', true, 0, 0, 1, 1),
-  ('aa000000-0000-4000-8000-0000000000t2', 'a2000000-0000-4000-8000-0000000000a1', 'a3000000-0000-4000-8000-0000000000a1', 'a9000000-0000-4000-8000-0000000000a1', 'T2', 4, 'available', true, 2, 0, 1, 1),
-  ('aa000000-0000-4000-8000-0000000000t3', 'a2000000-0000-4000-8000-0000000000a1', 'a3000000-0000-4000-8000-0000000000a1', 'a9000000-0000-4000-8000-0000000000a1', 'T3', 4, 'seated', true, 4, 0, 1, 1),
-  ('aa000000-0000-4000-8000-0000000000t4', 'a2000000-0000-4000-8000-0000000000a1', 'a3000000-0000-4000-8000-0000000000a1', 'a9000000-0000-4000-8000-0000000000a1', 'T4', 4, 'dirty', true, 6, 0, 1, 1);
+  ('aa000000-0000-4000-8000-000000000001', 'a2000000-0000-4000-8000-0000000000a1', 'a3000000-0000-4000-8000-0000000000a1', 'a9000000-0000-4000-8000-0000000000a1', 'T1', 4, 'available', true, 0, 0, 1, 1),
+  ('aa000000-0000-4000-8000-000000000002', 'a2000000-0000-4000-8000-0000000000a1', 'a3000000-0000-4000-8000-0000000000a1', 'a9000000-0000-4000-8000-0000000000a1', 'T2', 4, 'available', true, 2, 0, 1, 1),
+  ('aa000000-0000-4000-8000-000000000003', 'a2000000-0000-4000-8000-0000000000a1', 'a3000000-0000-4000-8000-0000000000a1', 'a9000000-0000-4000-8000-0000000000a1', 'T3', 4, 'seated', true, 4, 0, 1, 1),
+  ('aa000000-0000-4000-8000-000000000004', 'a2000000-0000-4000-8000-0000000000a1', 'a3000000-0000-4000-8000-0000000000a1', 'a9000000-0000-4000-8000-0000000000a1', 'T4', 4, 'dirty', true, 6, 0, 1, 1);
 
 insert into public.reservations (id, organization_id, venue_id, guest_name, party_size, status, reservation_time)
 values
-  ('ab000000-0000-4000-8000-0000000000r1', 'a2000000-0000-4000-8000-0000000000a1', 'a3000000-0000-4000-8000-0000000000a1', 'Live Guest', 2, 'confirmed', now() + interval '1 hour'),
-  ('ab000000-0000-4000-8000-0000000000r2', 'a2000000-0000-4000-8000-0000000000a1', 'a3000000-0000-4000-8000-0000000000a1', 'Walk-in', 2, 'confirmed', now());
+  ('ab000000-0000-4000-8000-000000000001', 'a2000000-0000-4000-8000-0000000000a1', 'a3000000-0000-4000-8000-0000000000a1', 'Live Guest', 2, 'confirmed', now() + interval '1 hour'),
+  ('ab000000-0000-4000-8000-000000000002', 'a2000000-0000-4000-8000-0000000000a1', 'a3000000-0000-4000-8000-0000000000a1', 'Walk-in', 2, 'confirmed', now());
 
 set local role authenticated;
 set local "request.jwt.claim.sub" to 'a1000000-0000-4000-8000-0000000000a3';
@@ -220,8 +220,8 @@ select throws_ok(
 select lives_ok(
   $$ select public.assign_tables_to_reservation(
        'a3000000-0000-4000-8000-0000000000a1',
-       array['aa000000-0000-4000-8000-0000000000t1']::uuid[],
-       'ab000000-0000-4000-8000-0000000000r1',
+       array['aa000000-0000-4000-8000-000000000001']::uuid[],
+       'ab000000-0000-4000-8000-000000000001',
        'reserved'
      ) $$,
   'assign succeeds on an available table'
@@ -230,8 +230,8 @@ select lives_ok(
 select throws_ok(
   $$ select public.assign_tables_to_reservation(
        'a3000000-0000-4000-8000-0000000000a1',
-       array['aa000000-0000-4000-8000-0000000000t3']::uuid[],
-       'ab000000-0000-4000-8000-0000000000r2',
+       array['aa000000-0000-4000-8000-000000000003']::uuid[],
+       'ab000000-0000-4000-8000-000000000002',
        'seated'
      ) $$,
   '22023',
@@ -243,7 +243,7 @@ select throws_ok(
 select lives_ok(
   $$ select public.update_floor_table_status(
        'a3000000-0000-4000-8000-0000000000a1',
-       'aa000000-0000-4000-8000-0000000000t1',
+       'aa000000-0000-4000-8000-000000000001',
        'available'
      ) $$,
   'clearing a table to available succeeds'
@@ -251,7 +251,7 @@ select lives_ok(
 select ok(
   exists (
     select 1 from public.floor_table_assignments
-    where reservation_id = 'ab000000-0000-4000-8000-0000000000r1'
+    where reservation_id = 'ab000000-0000-4000-8000-000000000001'
       and released_at is not null
   ),
   'available status releases live (non-terminal) reservation assignments'
@@ -260,7 +260,7 @@ select ok(
 select throws_ok(
   $$ select public.merge_floor_tables(
        'a3000000-0000-4000-8000-0000000000a1',
-       array['aa000000-0000-4000-8000-0000000000t2', 'aa000000-0000-4000-8000-0000000000t4']::uuid[]
+       array['aa000000-0000-4000-8000-000000000002', 'aa000000-0000-4000-8000-000000000004']::uuid[]
      ) $$,
   '22023',
   null,
@@ -270,7 +270,7 @@ select throws_ok(
 select throws_ok(
   $$ select public.merge_floor_tables(
        'a3000000-0000-4000-8000-0000000000a1',
-       array['aa000000-0000-4000-8000-0000000000t2', 'aa000000-0000-4000-8000-0000000000t3']::uuid[]
+       array['aa000000-0000-4000-8000-000000000002', 'aa000000-0000-4000-8000-000000000003']::uuid[]
      ) $$,
   '22023',
   null,
@@ -280,7 +280,7 @@ select throws_ok(
 select lives_ok(
   $$ select public.merge_floor_tables(
        'a3000000-0000-4000-8000-0000000000a1',
-       array['aa000000-0000-4000-8000-0000000000t1', 'aa000000-0000-4000-8000-0000000000t2']::uuid[]
+       array['aa000000-0000-4000-8000-000000000001', 'aa000000-0000-4000-8000-000000000002']::uuid[]
      ) $$,
   'merge succeeds for available tables'
 );
@@ -380,7 +380,7 @@ set local "request.jwt.claim.sub" to 'a1000000-0000-4000-8000-0000000000a3';
 select public.split_floor_tables(
   'a3000000-0000-4000-8000-0000000000a1',
   (select merge_group_id from public.floor_tables
-    where id = 'aa000000-0000-4000-8000-0000000000t1')
+    where id = 'aa000000-0000-4000-8000-000000000001')
 );
 
 select throws_ok(
@@ -389,13 +389,13 @@ select throws_ok(
        'a9000000-0000-4000-8000-0000000000a1',
        '[]'::jsonb,
        jsonb_build_array(jsonb_build_object(
-         'id', 'aa000000-0000-4000-8000-0000000000t1',
+         'id', 'aa000000-0000-4000-8000-000000000001',
          'label', 'T1x', 'shape', 'square', 'capacity', 4,
          'x', 0, 'y', 0, 'width', 1, 'height', 1, 'rotation', 0, 'section', 'main'
        )),
        '{}'::uuid[],
        jsonb_build_array(jsonb_build_object(
-         'id', 'aa000000-0000-4000-8000-0000000000t1',
+         'id', 'aa000000-0000-4000-8000-000000000001',
          'label', 'WRONG', 'shape', 'square', 'capacity', 4,
          'x', 0, 'y', 0, 'width', 1, 'height', 1, 'rotation', 0, 'section', 'main'
        ))
@@ -408,12 +408,12 @@ select throws_ok(
 insert into public.checklist_templates (id, organization_id, venue_id, title, per_person)
 values ('ac000000-0000-4000-8000-0000000000c1', 'a2000000-0000-4000-8000-0000000000a1', 'a3000000-0000-4000-8000-0000000000a1', 'A3 Close', false);
 insert into public.checklist_template_items (id, template_id, venue_id, label, position)
-values ('ac000000-0000-4000-8000-0000000000i1', 'ac000000-0000-4000-8000-0000000000c1', 'a3000000-0000-4000-8000-0000000000a1', 'Wipe', 1);
+values ('ac000000-0000-4000-8000-000000000001', 'ac000000-0000-4000-8000-0000000000c1', 'a3000000-0000-4000-8000-0000000000a1', 'Wipe', 1);
 
 select lives_ok(
   format(
     $$ select public.set_checklist_item_check_for_date(
-         'ac000000-0000-4000-8000-0000000000i1',
+         'ac000000-0000-4000-8000-000000000001',
          true,
          %L::date
        ) $$,
@@ -423,7 +423,7 @@ select lives_ok(
 );
 select throws_ok(
   $$ select public.set_checklist_item_check_for_date(
-       'ac000000-0000-4000-8000-0000000000i1',
+       'ac000000-0000-4000-8000-000000000001',
        true,
        current_date - 3
      ) $$,
@@ -435,7 +435,7 @@ reset role;
 
 insert into public.crm_leads (id, organization_id, venue_id, full_name, status, last_activity_at)
 values (
-  'ad000000-0000-4000-8000-0000000000l1',
+  'ad000000-0000-4000-8000-000000000001',
   'a2000000-0000-4000-8000-0000000000a1',
   'a3000000-0000-4000-8000-0000000000a1',
   'Stale Lead',
@@ -445,13 +445,13 @@ values (
 -- Trigger forces created_at=now() on insert; backdate as a privileged role for the fallback test.
 update public.crm_leads
    set created_at = now() - interval '10 days'
- where id = 'ad000000-0000-4000-8000-0000000000l1';
+ where id = 'ad000000-0000-4000-8000-000000000001';
 set local role authenticated;
 set local "request.jwt.claim.sub" to 'a1000000-0000-4000-8000-0000000000a3';
 select ok(
   exists (
     select 1 from public.crm_stale_leads('a3000000-0000-4000-8000-0000000000a1', 5)
-    where id = 'ad000000-0000-4000-8000-0000000000l1'
+    where id = 'ad000000-0000-4000-8000-000000000001'
   ),
   'crm_stale_leads falls back to created_at when last_activity_at is null'
 );
