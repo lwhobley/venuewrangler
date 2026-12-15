@@ -105,10 +105,23 @@ async function handleRequest(req: Request): Promise<Response> {
   }
   // The webhook only grants entitlement for STRIPE_ALLOWED_PRICE_IDS (shared Stripe account).
   // Selling a price outside that list would take payment and never unlock the subscription.
+  // Match stripe-webhook: in production (or with a live Stripe key), an empty allowlist is a
+  // misconfiguration — fail closed rather than take payment that the webhook will refuse.
   const allowedPriceIds = (Deno.env.get("STRIPE_ALLOWED_PRICE_IDS") ?? "")
     .split(",")
     .map((id) => id.trim())
     .filter((id) => id.length > 0);
+  const appEnv = (Deno.env.get("ENVIRONMENT") ?? Deno.env.get("APP_ENV") ?? "")
+    .toLowerCase();
+  const stripeKey = Deno.env.get("STRIPE_SECRET_KEY") ?? "";
+  const requirePriceAllowlist = appEnv === "production" || appEnv === "prod" ||
+    /^(?:sk|rk)_live_/.test(stripeKey);
+  if (requirePriceAllowlist && allowedPriceIds.length === 0) {
+    console.error(
+      "STRIPE_ALLOWED_PRICE_IDS is required in production; refusing checkout until configured",
+    );
+    return jsonResponse({ error: "billing_not_configured" }, 500);
+  }
   if (allowedPriceIds.length > 0 && !allowedPriceIds.includes(priceId)) {
     console.error("STRIPE_PRICE_ID is not in STRIPE_ALLOWED_PRICE_IDS; refusing checkout");
     return jsonResponse({ error: "billing_not_configured" }, 500);

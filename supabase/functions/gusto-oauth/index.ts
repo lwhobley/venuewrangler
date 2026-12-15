@@ -59,7 +59,9 @@ async function postGustoRevoke(
       signal: AbortSignal.timeout(OAUTH_FETCH_TIMEOUT_MS),
     });
     if (!response.ok) {
-      console.error("Gusto token revoke failed", response.status, await response.text());
+      // Status only — provider error bodies can include truncated tokens or client metadata.
+      console.error("Gusto token revoke failed", response.status);
+      await response.body?.cancel();
       return false;
     }
     return true;
@@ -259,7 +261,8 @@ export async function handleRequest(
     });
 
     if (!tokenResponse.ok) {
-      console.error("Gusto token exchange failed", await tokenResponse.text());
+      console.error("Gusto token exchange failed", tokenResponse.status);
+      await tokenResponse.body?.cancel();
       return redirectResponse(withQuery(errorUrl, { provider: "gusto", reason: "token_exchange_failed" }));
     }
 

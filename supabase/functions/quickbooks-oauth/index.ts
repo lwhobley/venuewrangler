@@ -67,7 +67,9 @@ async function postQuickBooksRevoke(
       signal: AbortSignal.timeout(OAUTH_FETCH_TIMEOUT_MS),
     });
     if (!response.ok) {
-      console.error("QuickBooks token revoke failed", response.status, await response.text());
+      // Status only — provider error bodies can include truncated tokens or client metadata.
+      console.error("QuickBooks token revoke failed", response.status);
+      await response.body?.cancel();
       return false;
     }
     return true;
@@ -269,7 +271,8 @@ export async function handleRequest(
     });
 
     if (!tokenResponse.ok) {
-      console.error("QuickBooks token exchange failed", await tokenResponse.text());
+      console.error("QuickBooks token exchange failed", tokenResponse.status);
+      await tokenResponse.body?.cancel();
       return redirectResponse(withQuery(errorUrl, { provider: "quickbooks", reason: "token_exchange_failed" }));
     }
 

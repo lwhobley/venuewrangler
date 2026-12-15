@@ -8,8 +8,9 @@
 //               BrightHR employee to a team member (public.link_brighthr_employee enforces the
 //               rules), then writes the member id to BrightHR as the employee's externalReference.
 //   /disconnect {venue_id}                             manager JWT. Deletes the connection and
-//               every imported row. BrightHR has no revoke endpoint for client credentials, so the
-//               app tells the manager to delete the API application in BrightHR as well.
+//               every imported row when no sync lease is active (409 sync_in_progress otherwise).
+//               BrightHR has no revoke endpoint for client credentials, so the app tells the
+//               manager to delete the API application in BrightHR as well.
 //   /dispatch   {}                                     x-dispatch-secret (pg_cron). Syncs due
 //               connections.
 //
@@ -370,8 +371,28 @@ async function handleLink(
 }
 
 async function handleDisconnect(venueId: string, admin: Admin): Promise<Response> {
-  const { error } = await admin.from("brighthr_connections").delete().eq("venue_id", venueId);
+  // Fence on an inactive lease so an in-flight sync keeps credentials and cannot race a
+  // reconnect. Callers already map sync_in_progress (same as /connect and /sync).
+  const nowIso = new Date().toISOString();
+  const { data: removed, error } = await admin
+    .from("brighthr_connections")
+    .delete()
+    .eq("venue_id", venueId)
+    .or(`sync_lease_until.is.null,sync_lease_until.lte.${nowIso}`)
+    .select("id");
   if (error) throw error;
+  if (removed && removed.length > 0) {
+    return jsonResponse({ disconnected: true });
+  }
+  const { data: remaining, error: remainingError } = await admin
+    .from("brighthr_connections")
+    .select("id")
+    .eq("venue_id", venueId)
+    .maybeSingle();
+  if (remainingError) throw remainingError;
+  if (remaining) {
+    return jsonResponse({ error: "sync_in_progress" }, 409);
+  }
   return jsonResponse({ disconnected: true });
 }
 

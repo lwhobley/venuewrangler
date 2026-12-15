@@ -7,9 +7,11 @@
 //  - Signed (preferred): headers X-Signature and X-Timestamp. X-Signature is the hex
 //    HMAC-SHA256 over `${X-Timestamp}.${raw request body}`, and |now - X-Timestamp| must be
 //    <= 300 seconds (unix seconds or milliseconds), which bounds replay. The plaintext gateway
-//    secret is deliberately never stored, so the HMAC key is the lowercase hex SHA-256 of the
-//    provisioned secret, i.e. the value kept in pos_connections.webhook_secret_hash. The
-//    gateway computes it as sha256Hex(secret) and keeps it private.
+//    secret is deliberately never stored. The HMAC key is the lowercase hex SHA-256 of that
+//    secret; gateways compute sha256Hex(secret) and keep it private. Prefer storing that hex
+//    digest AES-GCM-encrypted at rest (`encryptToken` with provider "toast", same
+//    PAYROLL_TOKEN_ENCRYPTION_KEY as payroll) so a DB dump cannot forge signatures. Legacy
+//    plaintext 64-char hex rows still verify (dual-read) until re-provisioned.
 //  - Legacy: the static X-Venue-Webhook-Secret header. Refused by default (audit F05): a
 //    static secret replayed from any log or proxy is a permanent credential. It is accepted
 //    only when the explicit opt-out POS_WEBHOOK_ALLOW_LEGACY_SECRET=true is set, and every
@@ -29,7 +31,7 @@ import {
   flushObservability,
   initObservability,
 } from "../_shared/observability.ts";
-import { sha256Hex } from "../_shared/crypto.ts";
+import { decryptToken, sha256Hex } from "../_shared/crypto.ts";
 import { enforceRateLimit } from "../_shared/rate-limit.ts";
 
 initObservability();
@@ -66,6 +68,34 @@ async function hmacSha256Hex(key: string, message: string): Promise<string> {
   return Array.from(new Uint8Array(signature))
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
+}
+
+/** Resolve the HMAC / legacy-compare key from a stored webhook_secret_hash value. */
+async function resolveWebhookSigningKey(
+  stored: string,
+  venueId: string,
+): Promise<string | null> {
+  const trimmed = stored.trim();
+  if (/^[0-9a-f]{64}$/i.test(trimmed)) {
+    return trimmed.toLowerCase();
+  }
+  // Encrypted-at-rest digest (v1.<iv>.<ct> or legacy <iv>.<ct>). Wire HMAC key is unchanged.
+  const encryptionKey = Deno.env.get("PAYROLL_TOKEN_ENCRYPTION_KEY");
+  if (!encryptionKey) {
+    console.error("toast-pos: encrypted webhook secret present but PAYROLL_TOKEN_ENCRYPTION_KEY missing");
+    return null;
+  }
+  try {
+    const plaintext = await decryptToken(trimmed, encryptionKey, {
+      venueId,
+      provider: "toast",
+    });
+    const digest = plaintext.trim().toLowerCase();
+    return /^[0-9a-f]{64}$/.test(digest) ? digest : null;
+  } catch (error) {
+    console.error("toast-pos: webhook secret decrypt failed", error);
+    return null;
+  }
 }
 
 // A free-text field must be absent, null, or a string of at most MAX_FREE_TEXT_CHARS after
@@ -190,8 +220,11 @@ async function handleRequest(req: Request): Promise<Response> {
     if (connectionError || !connection?.webhook_secret_hash) {
       return jsonResponse({ error: "unauthorized_webhook" }, 401);
     }
-    const expectedHash = connection.webhook_secret_hash.toLowerCase();
-    if (!/^[0-9a-f]{64}$/.test(expectedHash)) {
+    const expectedHash = await resolveWebhookSigningKey(
+      connection.webhook_secret_hash,
+      venueId,
+    );
+    if (!expectedHash) {
       return jsonResponse({ error: "unauthorized_webhook" }, 401);
     }
     if (signedMode) {

@@ -110,6 +110,49 @@ Deno.test("pin-sign-in rate-limits requests with no client IP in a shared bucket
   assertEquals(keys.filter((key) => key.startsWith("pin-signin:email:")).length, 1);
 });
 
+Deno.test("pin-sign-in ignores client-supplied X-Forwarded-For for the IP bucket", async () => {
+  const keys: string[] = [];
+  const deps = fakeDeps();
+  deps.rateLimit = (_client, key) => {
+    keys.push(key);
+    return Promise.resolve(null);
+  };
+  const withoutPlatformIp = await handlePinSignIn(
+    new Request("https://example.test/pin-sign-in", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-forwarded-for": "198.51.100.10, 203.0.113.1",
+      },
+      body: JSON.stringify({ email: "staff@example.com", pin: "4829" }),
+    }),
+    deps,
+  );
+  assertEquals(withoutPlatformIp.status, 200);
+  const unknownIpKey = keys.find((key) => key.startsWith("pin-signin:ip:"));
+  if (!unknownIpKey) throw new Error("missing ip rate-limit key");
+
+  keys.length = 0;
+  const withCfIp = await handlePinSignIn(
+    new Request("https://example.test/pin-sign-in", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "cf-connecting-ip": "203.0.113.9",
+        "x-forwarded-for": "198.51.100.10",
+      },
+      body: JSON.stringify({ email: "staff@example.com", pin: "4829" }),
+    }),
+    deps,
+  );
+  assertEquals(withCfIp.status, 200);
+  const cfIpKey = keys.find((key) => key.startsWith("pin-signin:ip:"));
+  if (!cfIpKey) throw new Error("missing cf ip rate-limit key");
+  if (cfIpKey === unknownIpKey) {
+    throw new Error("cf-connecting-ip should not share the unknown/XFF bucket");
+  }
+});
+
 Deno.test("pin-sign-in returns one-time token_hash on valid Email + PIN", async () => {
   const res = await handlePinSignIn(
     post({ email: "Staff@Example.com", pin: "4829" }),

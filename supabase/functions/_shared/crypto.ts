@@ -46,7 +46,7 @@ function importHmacKey(base64Key: string): Promise<CryptoKey> {
 export type OAuthProvider = "square" | "quickbooks" | "gusto";
 
 /** Providers whose credentials are stored with encryptToken (OAuth tokens or API secrets). */
-export type CredentialProvider = OAuthProvider | "brighthr";
+export type CredentialProvider = OAuthProvider | "brighthr" | "toast";
 
 /** What a stored token is bound to. Used as AES-GCM additional authenticated data. */
 export interface TokenContext {
