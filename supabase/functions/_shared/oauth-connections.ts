@@ -51,6 +51,7 @@ async function revokeAbandonedPending(
   provider: OAuthProvider,
   encryptionKey: string,
   revokeTokens: RevokeTokens,
+  incomingExternalAccountId: string | null,
 ): Promise<void> {
   try {
     const { data: rows } = await serviceClient
@@ -63,16 +64,22 @@ async function revokeAbandonedPending(
     for (const row of rows ?? []) {
       try {
         if (provider === "quickbooks" && row.external_account_id) {
-          const { data: active, error } = await serviceClient
-            .from("payroll_connections")
-            .select("venue_id")
-            .eq("provider", provider)
-            .eq("external_account_id", row.external_account_id)
-            .eq("status", "connected")
-            .limit(1);
-          if (error) continue;
+          // Intuit revocation drops the whole company connection, including the grant this very
+          // call is about to store when it is for the same company.
+          let shared = row.external_account_id === incomingExternalAccountId;
+          if (!shared) {
+            const { data: active, error } = await serviceClient
+              .from("payroll_connections")
+              .select("venue_id")
+              .eq("provider", provider)
+              .eq("external_account_id", row.external_account_id)
+              .eq("status", "connected")
+              .limit(1);
+            if (error) continue;
+            shared = Boolean(active?.length);
+          }
           // An abandoned consent for the same company may share the live grant.
-          if (active?.length) {
+          if (shared) {
             await serviceClient.from("oauth_pending_connections").delete()
               .eq("id", row.id).is("consumed_at", null);
             continue;
@@ -133,32 +140,59 @@ export async function storePendingConnection(
     state: OAuthStatePayload;
     tokens: ProviderTokens;
     encryptionKey: string;
-    /** Revokes grants parked by consent flows nobody completed (see revokeAbandonedPending). */
+    /**
+     * Revokes grants parked by consent flows nobody completed (see revokeAbandonedPending), and
+     * the incoming grant itself when it cannot be stored.
+     */
     revokeTokens?: RevokeTokens;
   },
 ): Promise<StorePendingResult> {
   const { provider, state, tokens, encryptionKey, revokeTokens } = args;
 
   if (revokeTokens) {
-    await revokeAbandonedPending(serviceClient, provider, encryptionKey, revokeTokens);
+    await revokeAbandonedPending(
+      serviceClient,
+      provider,
+      encryptionKey,
+      revokeTokens,
+      tokens.externalAccountId,
+    );
   }
 
-  // Opportunistic cleanup (a pg_cron job is the backstop). Never blocks the flow.
+  // Opportunistic cleanup (a pg_cron job is the backstop). Never blocks the flow. Scoped to this
+  // provider: only its rows have just been through the revoke pass above.
   try {
     await serviceClient
       .from("oauth_pending_connections")
       .delete()
+      .eq("provider", provider)
       .lt("created_at", new Date(Date.now() - STALE_PENDING_AFTER_MS).toISOString());
   } catch (error) {
     console.error("oauth pending cleanup failed", error);
   }
+
+  // The just-exchanged grant has no stored copy on a failure, so nothing would ever revoke it.
+  // Not for QuickBooks: Intuit revocation drops the whole company connection, which a live
+  // connection or another pending row for the same company may share.
+  const unstored = async (
+    reason: "state_reused" | "venue_not_found" | "storage_failed",
+  ): Promise<StorePendingResult> => {
+    if (revokeTokens && provider !== "quickbooks") {
+      try {
+        await revokeTokens({ accessToken: tokens.accessToken, refreshToken: tokens.refreshToken });
+      } catch (error) {
+        console.error("revoking an unstored grant failed", error);
+      }
+    }
+    return { ok: false, reason };
+  };
 
   const { data: venue, error: venueError } = await serviceClient
     .from("venues")
     .select("organization_id")
     .eq("id", state.venue_id)
     .maybeSingle();
-  if (venueError || !venue) return { ok: false, reason: "venue_not_found" };
+  if (venueError || !venue) return await unstored("venue_not_found");
 
   const context = { venueId: state.venue_id, provider };
   const nonce = crypto.randomUUID();
@@ -178,9 +212,9 @@ export async function storePendingConnection(
   });
   if (error) {
     // 23505 on state_nonce: this signed state was already redeemed once.
-    if (error.code === "23505") return { ok: false, reason: "state_reused" };
+    if (error.code === "23505") return await unstored("state_reused");
     console.error("failed to store pending OAuth connection", error);
-    return { ok: false, reason: "storage_failed" };
+    return await unstored("storage_failed");
   }
   return { ok: true, nonce };
 }

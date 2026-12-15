@@ -67,7 +67,11 @@ export async function handleStripeWebhook(
       webhookSecret,
     );
   } catch (err) {
-    console.error("Stripe webhook signature verification failed", err);
+    // Message only: the SDK's signature error carries the signature header and the raw body.
+    console.error(
+      "Stripe webhook signature verification failed",
+      err instanceof Error ? err.message : "unknown error",
+    );
     return new Response(JSON.stringify({ error: "invalid_signature" }), {
       status: 400,
     });

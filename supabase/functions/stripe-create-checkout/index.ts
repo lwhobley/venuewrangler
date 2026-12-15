@@ -202,7 +202,9 @@ async function handleRequest(req: Request): Promise<Response> {
     // the organization on a 500 forever: treat it like an expired session and open a new one.
     let previous: Awaited<ReturnType<typeof stripe.checkout.sessions.retrieve>> | null = null;
     try {
-      previous = await stripe.checkout.sessions.retrieve(attempt.stripe_session_id);
+      previous = await stripe.checkout.sessions.retrieve(attempt.stripe_session_id, {
+        expand: ["subscription"],
+      });
     } catch (error) {
       const code = (error as { code?: string; statusCode?: number })?.code;
       const statusCode = (error as { statusCode?: number })?.statusCode;
@@ -213,7 +215,17 @@ async function handleRequest(req: Request): Promise<Response> {
       return jsonResponse({ url: previous.url });
     }
     if (previous?.status === "complete") {
-      return jsonResponse({ error: "checkout_completed_processing" }, 409);
+      // The attempt row keeps a completed session forever, so "complete" alone does not mean
+      // its webhook is still in flight. Until the subscription that session created has ended,
+      // another Checkout would charge twice; once it has ended (a churned customer), rotate the
+      // attempt like an expired session.
+      const subscription = previous.subscription;
+      if (
+        !subscription || typeof subscription === "string" ||
+        !["canceled", "incomplete_expired"].includes(subscription.status)
+      ) {
+        return jsonResponse({ error: "checkout_completed_processing" }, 409);
+      }
     }
     attempt = await claimAttempt(attempt.idempotency_key);
   }

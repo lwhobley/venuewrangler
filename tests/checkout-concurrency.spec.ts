@@ -7,10 +7,15 @@ import { expect, it } from 'vitest';
 const ORG_ID = '10000000-0000-4000-8000-000000000001';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-it('overlapping expired checkout retries share the replacement session', async () => {
+// Runs two overlapping checkout requests for an organization whose stored attempt already
+// points at `session`, with `subscription` as its public.subscriptions row.
+async function overlappingCheckouts(
+  subscription: Record<string, unknown>,
+  session: { status: string; subscription?: { id: string; status: string } },
+) {
   let handler!: (req: Request) => Promise<Response>;
-  let key = 'expired-key';
-  let sessionId: string | null = 'cs_expired';
+  let key = 'stored-key';
+  let sessionId: string | null = 'cs_stored';
   let retrieves = 0;
   let release!: () => void;
   const bothRetrieved = new Promise<void>(resolve => { release = resolve; });
@@ -22,8 +27,7 @@ it('overlapping expired checkout retries share the replacement session', async (
   const client = {
     auth: { async getUser() { return { data: { user: { id: 'caller' } }, error: null }; } },
     from(table: string) {
-      return query(table === 'memberships' ? { role: 'organization_owner' } :
-        { stripe_customer_id: 'cus_mock', stripe_subscription_id: null, status: 'none' });
+      return query(table === 'memberships' ? { role: 'organization_owner' } : subscription);
     },
     async rpc(name: string, args: Record<string, unknown> = {}) {
       // MFA step-up gate (_shared/mfa.ts): the caller has satisfied it.
@@ -42,10 +46,13 @@ it('overlapping expired checkout retries share the replacement session', async (
     },
   };
   const stripe = { checkout: { sessions: {
-    async retrieve() {
+    async retrieve(_id: string, options?: { expand?: string[] }) {
       if (++retrieves === 2) release();
       await bothRetrieved;
-      return { status: 'expired' };
+      // Like Stripe, hand back the subscription object only when it was asked to be expanded.
+      return options?.expand?.includes('subscription')
+        ? session
+        : { ...session, subscription: session.subscription?.id };
     },
     async create(_body: unknown, options: { idempotencyKey: string }) {
       createdKeys.add(options.idempotencyKey);
@@ -88,7 +95,37 @@ it('overlapping expired checkout retries share the replacement session', async (
     method: 'POST', headers: { Authorization: 'Bearer mock', 'Content-Type': 'application/json' },
     body: JSON.stringify({ organization_id: ORG_ID }),
   }))));
+  return { responses, createdKeys };
+}
+
+it('overlapping expired checkout retries share the replacement session', async () => {
+  const { responses, createdKeys } = await overlappingCheckouts(
+    { stripe_customer_id: 'cus_mock', stripe_subscription_id: null, status: 'none' },
+    { status: 'expired' },
+  );
   expect(responses.map(response => response.status)).toEqual([200, 200]);
   expect(createdKeys.size).toBe(1);
   expect(await responses[0].json()).toEqual(await responses[1].json());
+});
+
+it('a completed checkout whose subscription is live blocks a second payment until the webhook lands', async () => {
+  const { responses, createdKeys } = await overlappingCheckouts(
+    { stripe_customer_id: 'cus_mock', stripe_subscription_id: null, status: 'none' },
+    { status: 'complete', subscription: { id: 'sub_new', status: 'active' } },
+  );
+  expect(responses.map(response => response.status)).toEqual([409, 409]);
+  expect(await responses[0].json()).toEqual({ error: 'checkout_completed_processing' });
+  expect(createdKeys.size).toBe(0);
+});
+
+it('a churned organization checks out again after its completed session, sharing one new session', async () => {
+  for (const status of ['canceled', 'incomplete_expired']) {
+    const { responses, createdKeys } = await overlappingCheckouts(
+      { stripe_customer_id: 'cus_mock', stripe_subscription_id: 'sub_old', status },
+      { status: 'complete', subscription: { id: 'sub_old', status } },
+    );
+    expect(responses.map(response => response.status)).toEqual([200, 200]);
+    expect(createdKeys.size).toBe(1);
+    expect(await responses[0].json()).toEqual(await responses[1].json());
+  }
 });

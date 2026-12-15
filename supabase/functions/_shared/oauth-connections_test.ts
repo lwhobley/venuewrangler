@@ -31,14 +31,17 @@ function fakeServiceClient(insertError: { code?: string } | null) {
     from(table: string) {
       return {
         delete() {
-          return { lt: () => Promise.resolve({ error: null }) };
+          return { eq: () => ({ lt: () => Promise.resolve({ error: null }) }) };
         },
         select() {
-          return {
-            eq: () => ({
-              maybeSingle: () => Promise.resolve({ data: { organization_id: ORG }, error: null }),
-            }),
+          const chain = {
+            eq: () => chain,
+            is: () => chain,
+            lt: () => chain,
+            limit: () => Promise.resolve({ data: [], error: null }),
+            maybeSingle: () => Promise.resolve({ data: { organization_id: ORG }, error: null }),
           };
+          return chain;
         },
         insert(row: Record<string, unknown>) {
           if (table === "oauth_pending_connections") inserted.push(row);
@@ -99,6 +102,59 @@ Deno.test("storePendingConnection reports a replayed state (unique violation)", 
   if (result.ok || result.reason !== "state_reused") throw new Error("replay not detected");
 });
 
+// The tokens were just issued by the provider; if they cannot be parked, nothing else would ever
+// revoke them.
+Deno.test("storePendingConnection revokes the just-exchanged grant when it cannot be stored", async () => {
+  const stateToken = await signOAuthState({ venue_id: VENUE, user_id: USER, aud: "square" }, signingKey);
+  const state = (await verifyOAuthState(stateToken, signingKey, "square"))!;
+  const tokens = { accessToken: "fresh-access", refreshToken: "fresh-refresh", tokenExpiresAt: null, externalAccountId: null };
+  const revoked: Array<{ accessToken: string; refreshToken: string | null }> = [];
+
+  const result = await storePendingConnection(fakeServiceClient({ code: "XX000" }).client, {
+    provider: "square",
+    state,
+    encryptionKey,
+    tokens,
+    revokeTokens: (grant) => {
+      revoked.push(grant);
+      return Promise.resolve(true);
+    },
+  });
+  if (result.ok || result.reason !== "storage_failed") throw new Error("storage failure not reported");
+  if (revoked.length !== 1 || revoked[0].accessToken !== "fresh-access" || revoked[0].refreshToken !== "fresh-refresh") {
+    throw new Error("the unstored grant was not revoked");
+  }
+
+  // A failing revoke must not replace the original failure.
+  const masked = await storePendingConnection(fakeServiceClient({ code: "23505" }).client, {
+    provider: "square",
+    state,
+    encryptionKey,
+    tokens,
+    revokeTokens: () => Promise.reject(new Error("provider down")),
+  });
+  if (masked.ok || masked.reason !== "state_reused") throw new Error("revoke failure masked the store failure");
+});
+
+// Intuit revocation drops the whole company connection, which other rows may share.
+Deno.test("storePendingConnection leaves an unstored QuickBooks grant alone", async () => {
+  const stateToken = await signOAuthState({ venue_id: VENUE, user_id: USER, aud: "quickbooks" }, signingKey);
+  const state = (await verifyOAuthState(stateToken, signingKey, "quickbooks"))!;
+  let revokes = 0;
+  const result = await storePendingConnection(fakeServiceClient({ code: "XX000" }).client, {
+    provider: "quickbooks",
+    state,
+    encryptionKey,
+    tokens: { accessToken: "a", refreshToken: "r", tokenExpiresAt: null, externalAccountId: "realm-1" },
+    revokeTokens: () => {
+      revokes++;
+      return Promise.resolve(true);
+    },
+  });
+  if (result.ok || result.reason !== "storage_failed") throw new Error("storage failure not reported");
+  if (revokes !== 0) throw new Error("a QuickBooks grant was revoked on a store failure");
+});
+
 // A consent flow nobody completed leaves a live grant at the provider: it is revoked, then deleted.
 Deno.test("storePendingConnection revokes abandoned pending grants before deleting them", async () => {
   const context = { venueId: VENUE, provider: "square" as const };
@@ -109,6 +165,7 @@ Deno.test("storePendingConnection revokes abandoned pending grants before deleti
     encrypted_refresh_token: await encryptToken("stale-refresh", encryptionKey, context),
   };
   const deletedIds: string[] = [];
+  const staleDeleteProviders: string[] = [];
   const inserted: Record<string, unknown>[] = [];
   const client = {
     from(table: string) {
@@ -132,10 +189,16 @@ Deno.test("storePendingConnection revokes abandoned pending grants before deleti
         },
         delete() {
           return {
-            lt: () => Promise.resolve({ error: null }),
-            eq: (_column: string, id: string) => {
-              deletedIds.push(id);
-              return Promise.resolve({ error: null });
+            // delete().eq("id", ...) removes one row; delete().eq("provider", ...).lt() is the
+            // stale-row cleanup.
+            eq: (column: string, value: string) => {
+              if (column === "id") deletedIds.push(value);
+              return Object.assign(Promise.resolve({ error: null }), {
+                lt: () => {
+                  staleDeleteProviders.push(value);
+                  return Promise.resolve({ error: null });
+                },
+              });
             },
           };
         },
@@ -167,7 +230,75 @@ Deno.test("storePendingConnection revokes abandoned pending grants before deleti
     throw new Error("the abandoned grant was not revoked with its decrypted tokens");
   }
   if (deletedIds.join() !== "stale-row-1") throw new Error("the abandoned row was not deleted");
+  // Other providers' stale rows must go through their own revoke pass, not this delete.
+  if (staleDeleteProviders.join() !== "square") {
+    throw new Error("the stale-row cleanup was not scoped to the current provider");
+  }
   if (inserted.length !== 1) throw new Error("the new pending row was not stored");
+});
+
+// A retried QuickBooks connect: the abandoned row and the grant being stored are for the same
+// company, and Intuit revocation would drop the new tokens along with the old ones.
+Deno.test("storePendingConnection does not revoke an abandoned QuickBooks grant for the company being connected", async () => {
+  const context = { venueId: VENUE, provider: "quickbooks" as const };
+  const abandoned = async (id: string, realm: string) => ({
+    id,
+    venue_id: VENUE,
+    external_account_id: realm,
+    encrypted_access_token: await encryptToken(`${id}-access`, encryptionKey, context),
+    encrypted_refresh_token: await encryptToken(`${id}-refresh`, encryptionKey, context),
+  });
+  const rows = [await abandoned("same-realm", "realm-1"), await abandoned("other-realm", "realm-2")];
+  const deletedIds: string[] = [];
+  const client = {
+    from(table: string) {
+      return {
+        select() {
+          const chain = {
+            eq: () => chain,
+            is: () => chain,
+            lt: () => chain,
+            // Pending rows to clean up; no live payroll connection for either company.
+            limit: () =>
+              Promise.resolve({ data: table === "oauth_pending_connections" ? rows : [], error: null }),
+            maybeSingle: () => Promise.resolve({ data: { organization_id: ORG }, error: null }),
+          };
+          return chain;
+        },
+        delete() {
+          return {
+            eq: (column: string, value: string) => {
+              if (column === "id") deletedIds.push(value);
+              const done = Promise.resolve({ error: null });
+              return Object.assign(done, { is: () => done, lt: () => done });
+            },
+          };
+        },
+        insert: () => Promise.resolve({ error: null }),
+      };
+    },
+  } as unknown as SupabaseClient;
+
+  const stateToken = await signOAuthState({ venue_id: VENUE, user_id: USER, aud: "quickbooks" }, signingKey);
+  const state = (await verifyOAuthState(stateToken, signingKey, "quickbooks"))!;
+  const revoked: string[] = [];
+
+  const result = await storePendingConnection(client, {
+    provider: "quickbooks",
+    state,
+    encryptionKey,
+    revokeTokens: ({ refreshToken }) => {
+      revoked.push(String(refreshToken));
+      return Promise.resolve(true);
+    },
+    tokens: { accessToken: "fresh", refreshToken: "fresh-refresh", tokenExpiresAt: null, externalAccountId: "realm-1" },
+  });
+
+  if (!result.ok) throw new Error("store failed");
+  if (revoked.join() !== "other-realm-refresh") {
+    throw new Error(`expected only the other company's grant to be revoked, got [${revoked.join()}]`);
+  }
+  if (deletedIds.join() !== "same-realm,other-realm") throw new Error("abandoned rows were not deleted");
 });
 
 // /complete: a service client whose only table read is the pending-connection lookup. Any update

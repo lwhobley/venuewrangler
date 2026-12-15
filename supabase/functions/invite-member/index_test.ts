@@ -9,6 +9,7 @@ function fixture(
   } = {},
 ) {
   const sent: Record<string, unknown>[] = [];
+  const keys: (string | null)[] = [];
   let prepared = 0;
   const deps: InviteDeps = {
     userClient: () =>
@@ -40,6 +41,7 @@ function fixture(
       } as Record<string, string>)[name],
     send: (_url, init) => {
       sent.push(JSON.parse(String(init?.body)));
+      keys.push(new Headers(init?.headers).get("Idempotency-Key"));
       return Promise.resolve(
         new Response(null, { status: options.emailFailure ? 502 : 200 }),
       );
@@ -59,7 +61,7 @@ function fixture(
         ...body,
       }),
     });
-  return { deps, sent, request, prepared: () => prepared };
+  return { deps, sent, keys, request, prepared: () => prepared };
 }
 function equal(actual: unknown, expected: unknown) {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
@@ -115,6 +117,22 @@ Deno.test("invite sends only to the stored authorized recipient", async () => {
   const f = fixture();
   equal((await handleInvite(f.request(), f.deps)).status, 200);
   equal(f.sent[0].to, ["stored@example.test"]);
+});
+// The RPC returns the same pending invite for a repeat invite, and the email provider replays
+// its stored response for a repeated idempotency key without sending anything.
+Deno.test("a repeated request shares an email idempotency key but a later re-invite does not", async () => {
+  const f = fixture();
+  const realNow = Date.now;
+  try {
+    for (const now of [6_000_000, 6_001_000, 6_060_000]) {
+      Date.now = () => now;
+      equal((await handleInvite(f.request(), f.deps)).status, 200);
+    }
+  } finally {
+    Date.now = realNow;
+  }
+  equal(f.keys[1], f.keys[0]);
+  equal(f.keys[2] === f.keys[0], false);
 });
 Deno.test("invite rejects null and non-object JSON bodies with 400", async () => {
   const f = fixture();

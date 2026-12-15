@@ -16,6 +16,7 @@ function makeFixture(opts: {
   lastEventId?: string;
   reconciliationConflict?: boolean;
   retrievedSubscription?: Partial<Stripe.Subscription>;
+  signatureError?: Error;
 }) {
   const processedEvents: Array<Record<string, unknown>> = [];
   const rpcCalls: Array<{ fn: string; params: Record<string, unknown> }> = [];
@@ -28,7 +29,10 @@ function makeFixture(opts: {
 
   const stripe = {
     webhooks: {
-      constructEventAsync: () => Promise.resolve(opts.event as Stripe.Event),
+      constructEventAsync: () =>
+        opts.signatureError
+          ? Promise.reject(opts.signatureError)
+          : Promise.resolve(opts.event as Stripe.Event),
     },
     subscriptions: {
       retrieve: () =>
@@ -109,6 +113,35 @@ function makeFixture(opts: {
 
   return { deps, req, processedEvents, rpcCalls };
 }
+
+// The SDK's signature error carries the signature header and the raw request body.
+Deno.test("stripe-webhook logs only the message of a signature verification failure", async () => {
+  const f = makeFixture({
+    event: {},
+    signatureError: Object.assign(new Error("No signatures found"), {
+      header: "t=1,v1=sig",
+      payload: '{"secret":"raw-webhook-body"}',
+    }),
+  });
+  const logged: unknown[] = [];
+  const realError = console.error;
+  console.error = (...args: unknown[]) => {
+    logged.push(...args);
+  };
+  let res: Response;
+  try {
+    res = await handleStripeWebhook(f.req, f.deps);
+  } finally {
+    console.error = realError;
+  }
+  equal(res.status, 400, "status");
+  equal(await res.json(), { error: "invalid_signature" }, "body");
+  equal(
+    logged,
+    ["Stripe webhook signature verification failed", "No signatures found"],
+    "logged",
+  );
+});
 
 Deno.test("stripe-webhook ignores non-subscription checkout.session.completed (mode=payment, customer=null) with 200", async () => {
   const f = makeFixture({

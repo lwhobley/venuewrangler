@@ -85,7 +85,10 @@ export async function handleInvite(
     headers: {
       Authorization: `Bearer ${key}`,
       "Content-Type": "application/json",
-      "Idempotency-Key": `staff-invite-${invite.id}`,
+      // A repeat invite reuses the pending invite id, and Resend replays its stored response
+      // for a repeated key without sending. The minute keeps a double-submitted request to one
+      // email while a deliberate re-invite still sends.
+      "Idempotency-Key": `staff-invite-${invite.id}-${Math.floor(Date.now() / 60000)}`,
     },
     body: JSON.stringify({
       from,
