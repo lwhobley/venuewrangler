@@ -57,7 +57,10 @@ export async function handleAiAssistant(
   // can be joined with this function's logs for one request, per the convention noted in
   // apps/mobile/lib/core/errors/error_reporter.dart's newCorrelationId(). The client always
   // sends one; a fallback is generated here only for calls made outside the app (curl, etc).
-  const correlationId = req.headers.get("X-Correlation-Id") ?? crypto.randomUUID();
+  const rawCorrelationId = req.headers.get("X-Correlation-Id")?.trim();
+  const correlationId = rawCorrelationId && /^[a-zA-Z0-9._-]{1,64}$/.test(rawCorrelationId)
+    ? rawCorrelationId
+    : crypto.randomUUID();
 
   function jsonResponse(body: Record<string, unknown>, status = 200): Response {
     return new Response(JSON.stringify({ ...body, correlation_id: correlationId }), {

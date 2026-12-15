@@ -37,7 +37,15 @@ const REVOKE_URL = "https://developer.api.intuit.com/v2/oauth2/tokens/revoke";
 const DEFAULT_SCOPES = "com.intuit.quickbooks.accounting";
 
 function redirectResponse(url: string): Response {
-  return new Response(null, { status: 302, headers: { ...corsHeaders, Location: url } });
+  return new Response(null, {
+    status: 302,
+    headers: {
+      ...corsHeaders,
+      Location: url,
+      "Cache-Control": "no-store",
+      "Referrer-Policy": "no-referrer",
+    },
+  });
 }
 
 // Best-effort revoke of the stored QuickBooks refresh token (Intuit revokes the access token it

@@ -36,7 +36,15 @@ initObservability();
 const DEFAULT_SCOPES = "MERCHANT_PROFILE_READ LABOR_READ TIMECARDS_READ";
 
 function redirectResponse(url: string): Response {
-  return new Response(null, { status: 302, headers: { ...corsHeaders, Location: url } });
+  return new Response(null, {
+    status: 302,
+    headers: {
+      ...corsHeaders,
+      Location: url,
+      "Cache-Control": "no-store",
+      "Referrer-Policy": "no-referrer",
+    },
+  });
 }
 
 // Best-effort provider-side revoke of the stored Square access token. Never throws and never

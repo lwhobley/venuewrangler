@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/auth/app_lock.dart';
 import '../../core/auth/auth_providers.dart';
+import '../../core/privacy/screen_security.dart';
 
 /// `/pin`: set, change or remove the app PIN on this device (see core/auth/app_lock.dart).
 class PinSettingsScreen extends ConsumerStatefulWidget {
@@ -111,62 +112,68 @@ class _PinSettingsScreenState extends ConsumerState<PinSettingsScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final hasPin = ref.watch(appLockProvider.select((s) => s.hasPin));
-    return Scaffold(
-      appBar: AppBar(title: const Text('App PIN')),
-      body: !appLockSupported
-          ? const Center(
-              child: Text('App PIN is only available in the mobile app.'),
-            )
-          : ListView(
-              padding: const EdgeInsets.all(24),
-              children: [
-                Text(
-                  hasPin
-                      ? 'Your PIN unlocks the app on this phone after it has been away '
-                          'for ${kAppLockTimeout.inMinutes} minutes or restarted.'
-                      : 'Set a 4–6 digit PIN to unlock the app on this phone instead of '
-                          'staying open. It is only stored on this device; signing out removes it.',
-                  style: theme.textTheme.bodyMedium,
-                ),
-                const SizedBox(height: 16),
-                if (hasPin) ...[
-                  _pinField(_current, 'Current PIN', const Key('pin-current')),
-                  const SizedBox(height: 12),
-                ],
-                _pinField(
-                  _pin,
-                  hasPin ? 'New PIN' : 'PIN',
-                  const Key('pin-new'),
-                ),
-                const SizedBox(height: 12),
-                _pinField(_confirm, 'Confirm PIN', const Key('pin-confirm')),
-                if (_error != null) ...[
-                  const SizedBox(height: 12),
+    return SecureScreen(
+      child: Scaffold(
+        appBar: AppBar(title: const Text('App PIN')),
+        body: !appLockSupported
+            ? const Center(
+                child: Text('App PIN is only available in the mobile app.'),
+              )
+            : ListView(
+                padding: const EdgeInsets.all(24),
+                children: [
                   Text(
-                    _error!,
-                    style: TextStyle(color: theme.colorScheme.error),
+                    hasPin
+                        ? 'Your PIN unlocks the app on this phone after it has been away '
+                            'for ${kAppLockTimeout.inMinutes} minutes or restarted.'
+                        : 'Set a 4–6 digit PIN to unlock the app on this phone instead of '
+                            'staying open. It is only stored on this device; signing out removes it.',
+                    style: theme.textTheme.bodyMedium,
                   ),
-                ],
-                const SizedBox(height: 16),
-                FilledButton(
-                  onPressed: _busy ? null : () => _save(replacing: hasPin),
-                  child: _busy
-                      ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : Text(hasPin ? 'Change PIN' : 'Set PIN'),
-                ),
-                if (hasPin) ...[
-                  const SizedBox(height: 8),
-                  TextButton(
-                    onPressed: _busy ? null : _remove,
-                    child: const Text('Remove PIN (enter current PIN above)'),
+                  const SizedBox(height: 16),
+                  if (hasPin) ...[
+                    _pinField(
+                      _current,
+                      'Current PIN',
+                      const Key('pin-current'),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  _pinField(
+                    _pin,
+                    hasPin ? 'New PIN' : 'PIN',
+                    const Key('pin-new'),
                   ),
+                  const SizedBox(height: 12),
+                  _pinField(_confirm, 'Confirm PIN', const Key('pin-confirm')),
+                  if (_error != null) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      _error!,
+                      style: TextStyle(color: theme.colorScheme.error),
+                    ),
+                  ],
+                  const SizedBox(height: 16),
+                  FilledButton(
+                    onPressed: _busy ? null : () => _save(replacing: hasPin),
+                    child: _busy
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Text(hasPin ? 'Change PIN' : 'Set PIN'),
+                  ),
+                  if (hasPin) ...[
+                    const SizedBox(height: 8),
+                    TextButton(
+                      onPressed: _busy ? null : _remove,
+                      child: const Text('Remove PIN (enter current PIN above)'),
+                    ),
+                  ],
                 ],
-              ],
-            ),
+              ),
+      ),
     );
   }
 }

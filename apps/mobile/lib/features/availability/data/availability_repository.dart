@@ -84,17 +84,19 @@ class SupabaseAvailabilityRepository implements AvailabilityRepository {
     required DateTime fromDate,
     required DateTime toDate,
   }) async {
-    var query = _client
-        .from('staff_availability')
-        .select()
-        .eq('venue_id', venueId)
-        .gte('availability_date', formatIsoDate(fromDate))
-        .lte('availability_date', formatIsoDate(toDate));
-    if (staffId != null) query = query.eq('user_id', staffId);
-
     const pageSize = 500;
+    final fromIso = formatIsoDate(fromDate);
+    final toIso = formatIsoDate(toDate);
     final entries = <StaffAvailability>[];
     for (var offset = 0;; offset += pageSize) {
+      var query = _client
+          .from('staff_availability')
+          .select()
+          .eq('venue_id', venueId)
+          .gte('availability_date', fromIso)
+          .lte('availability_date', toIso);
+      if (staffId != null) query = query.eq('user_id', staffId);
+
       final rows = await query
           .order('availability_date')
           .order('user_id')

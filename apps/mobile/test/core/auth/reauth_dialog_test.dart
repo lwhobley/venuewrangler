@@ -354,4 +354,34 @@ void main() {
     expect(container.read(reauthInProgressProvider), isFalse);
     expect(result, isFalse);
   });
+
+  testWidgets(
+      'OAuth-only user with verified TOTP completes TOTP-only step-up without password',
+      (tester) async {
+    final oauthSession = _session(
+      appMetadata: const {
+        'provider': 'google',
+        'providers': ['google'],
+      },
+    );
+    final auth = _FakeAuthRepository(oauthSession);
+    final mfa = FakeMfaRepository(
+      factors: const [MfaFactor(id: 'f-oauth', verified: true)],
+    );
+    await pumpTrigger(tester, auth: auth, mfa: mfa);
+
+    await tester.tap(find.text('go'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Current password'), findsNothing);
+    expect(find.text('Authenticator code'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), '123456');
+    await tester.tap(find.text('Confirm'));
+    await tester.pumpAndSettle();
+
+    expect(result, isTrue);
+    expect(auth.signIns, isEmpty);
+    expect(mfa.challenges, [('f-oauth', '123456')]);
+  });
 }

@@ -41,28 +41,71 @@ function positiveInteger(raw: string | undefined, fallback: number): number {
   return Number.isInteger(value) && value > 0 ? value : fallback;
 }
 
+async function writeAll(conn: Deno.Conn, bytes: Uint8Array): Promise<void> {
+  let written = 0;
+  while (written < bytes.length) {
+    const n = await conn.write(bytes.subarray(written));
+    if (n <= 0) {
+      throw new DocumentScanUnavailableError("Document malware scanner closed the connection early.");
+    }
+    written += n;
+  }
+}
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  let timerId: number | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timerId = setTimeout(() => reject(new DocumentScanUnavailableError(message)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timerId !== undefined) clearTimeout(timerId);
+  }
+}
+
 async function scanClamAvStream(host: string, port: number, timeoutMs: number, data: Uint8Array): Promise<string> {
-  const conn = await Promise.race([
-    Deno.connect({ hostname: host, port }),
-    new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new DocumentScanUnavailableError("Document malware scanning is temporarily unavailable.")), timeoutMs)
-    ),
-  ]);
+  let timedOut = false;
+  const connectPromise = Deno.connect({ hostname: host, port }).then((c) => {
+    if (timedOut) {
+      try {
+        c.close();
+      } catch {
+        // already closed
+      }
+      throw new DocumentScanUnavailableError("Document malware scanning is temporarily unavailable.");
+    }
+    return c;
+  });
+
+  let conn: Deno.Conn;
+  try {
+    conn = await withTimeout(
+      connectPromise,
+      timeoutMs,
+      "Document malware scanning is temporarily unavailable.",
+    );
+  } catch (err) {
+    timedOut = true;
+    connectPromise.catch(() => {});
+    throw err;
+  }
 
   try {
-    const writer = conn;
     const encoder = new TextEncoder();
-    await writer.write(encoder.encode("zINSTREAM\0"));
+    await writeAll(conn, encoder.encode("zINSTREAM\0"));
 
     for (let offset = 0; offset < data.length; offset += CLAMAV_CHUNK_BYTES) {
       const chunk = data.subarray(offset, Math.min(offset + CLAMAV_CHUNK_BYTES, data.length));
       const length = new Uint8Array(4);
       new DataView(length.buffer).setUint32(0, chunk.length, false);
-      await writer.write(length);
-      await writer.write(chunk);
+      await writeAll(conn, length);
+      await writeAll(conn, chunk);
     }
     // Zero-length chunk terminates the stream, per clamd's INSTREAM protocol.
-    await writer.write(new Uint8Array(4));
+    await writeAll(conn, new Uint8Array(4));
 
     const responseChunks: Uint8Array[] = [];
     let responseBytes = 0;
@@ -70,12 +113,11 @@ async function scanClamAvStream(host: string, port: number, timeoutMs: number, d
 
     const readLoop = (async () => {
       while (true) {
-        const n = await Promise.race([
+        const n = await withTimeout(
           conn.read(buf),
-          new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new DocumentScanUnavailableError("Document malware scanning timed out.")), timeoutMs)
-          ),
-        ]);
+          timeoutMs,
+          "Document malware scanning timed out.",
+        );
         if (n === null) break;
         responseBytes += n;
         if (responseBytes > MAX_CLAMAV_RESPONSE_BYTES) {

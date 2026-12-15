@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
@@ -417,8 +419,11 @@ class _HrEditorState extends ConsumerState<_HrEditor> {
         padding:
             EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
         child: SizedBox(
-          height: MediaQuery.sizeOf(context).height * .85 -
-              MediaQuery.viewInsetsOf(context).bottom,
+          height: math.max(
+            0.0,
+            MediaQuery.sizeOf(context).height * .85 -
+                MediaQuery.viewInsetsOf(context).bottom,
+          ),
           child: Column(
             children: [
               Padding(

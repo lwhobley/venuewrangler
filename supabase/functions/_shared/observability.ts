@@ -26,7 +26,7 @@ import * as Sentry from "@sentry/deno";
 let enabled = false;
 let initialized = false;
 
-const MEDIA_TOKEN_QUERY_PARAMS = new Set(["token", "t", "sig", "signature"]);
+const MEDIA_TOKEN_QUERY_PARAMS = new Set(["token", "t", "sig", "signature", "code", "state", "nonce"]);
 const INVITE_PATH_PATTERN = /\/invite\/[^/?]+/i;
 
 function redactUrl(rawUrl: string | undefined): string | undefined {

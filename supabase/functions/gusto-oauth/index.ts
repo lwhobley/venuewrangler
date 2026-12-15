@@ -32,7 +32,15 @@ initObservability();
 const DEFAULT_SCOPES = "companies:read employees:read payrolls:read";
 
 function redirectResponse(url: string): Response {
-  return new Response(null, { status: 302, headers: { ...corsHeaders, Location: url } });
+  return new Response(null, {
+    status: 302,
+    headers: {
+      ...corsHeaders,
+      Location: url,
+      "Cache-Control": "no-store",
+      "Referrer-Policy": "no-referrer",
+    },
+  });
 }
 
 // Best-effort provider-side revoke of the stored Gusto access token. Never throws and never

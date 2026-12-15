@@ -23,7 +23,10 @@ class ChatScreen extends ConsumerWidget {
     final activeConvId = ref.watch(activeConversationIdProvider);
 
     if (activeConvId != null) {
-      return _ChatThreadView(conversationId: activeConvId);
+      return _ChatThreadView(
+        key: ValueKey(activeConvId),
+        conversationId: activeConvId,
+      );
     }
 
     return const _ConversationListView();
@@ -65,6 +68,7 @@ class _ConversationListView extends ConsumerWidget {
             onRefresh: () async =>
                 ref.refresh(conversationsListProvider.future),
             child: ListView.separated(
+              physics: const AlwaysScrollableScrollPhysics(),
               itemCount: conversations.length,
               separatorBuilder: (_, __) => const Divider(height: 1),
               itemBuilder: (context, index) {
@@ -98,8 +102,9 @@ class _ConversationListView extends ConsumerWidget {
           );
         },
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (err, _) =>
-            ErrorState(message: 'Failed to load conversations: $err'),
+        error: (_, __) => const ErrorState(
+          message: 'Could not load conversations. Pull to refresh.',
+        ),
       ),
     );
   }
@@ -190,7 +195,7 @@ class _ContactPicker extends ConsumerWidget {
 }
 
 class _ChatThreadView extends ConsumerStatefulWidget {
-  const _ChatThreadView({required this.conversationId});
+  const _ChatThreadView({super.key, required this.conversationId});
 
   final String conversationId;
 
@@ -272,8 +277,9 @@ class _ChatThreadViewState extends ConsumerState<_ChatThreadView> {
                 );
               },
               loading: () => const Center(child: CircularProgressIndicator()),
-              error: (err, _) =>
-                  Center(child: Text('Error loading messages: $err')),
+              error: (_, __) => const Center(
+                child: Text('Could not load messages. Please try again.'),
+              ),
             ),
           ),
           const Divider(height: 1),

@@ -103,14 +103,19 @@ export function loadApnsConfigFromEnv(): ApnsConfig | null {
   return { privateKeyPem, keyId, teamId, bundleId, sandbox: Deno.env.get("APNS_SANDBOX") === "true" };
 }
 
+const APNS_DEVICE_TOKEN_RE = /^[0-9a-fA-F]{64,200}$/;
+
 export async function sendApnsPush(
   config: ApnsConfig,
   params: { deviceToken: string; title: string; body: string; data?: Record<string, unknown> },
 ): Promise<ApnsSendResult> {
+  if (!APNS_DEVICE_TOKEN_RE.test(params.deviceToken)) {
+    return { ok: false, status: 400, reason: "BadDeviceToken" };
+  }
   const jwt = await signApnsJwt(config.teamId, config.keyId, config.privateKeyPem);
   const host = config.sandbox ? "api.sandbox.push.apple.com" : "api.push.apple.com";
 
-  const res = await fetch(`https://${host}/3/device/${params.deviceToken}`, {
+  const res = await fetch(`https://${host}/3/device/${encodeURIComponent(params.deviceToken)}`, {
     method: "POST",
     headers: {
       authorization: `bearer ${jwt}`,

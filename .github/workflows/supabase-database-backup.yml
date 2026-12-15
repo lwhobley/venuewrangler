@@ -131,17 +131,18 @@ jobs:
           AWS_SECRET_ACCESS_KEY="$(printf '%s' "$AWS_SECRET_ACCESS_KEY" | tr -d '[:space:]')"
           export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
           timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
-          dump="/tmp/supabase-${SUPABASE_PROJECT_REF}-${timestamp}.dump"
+          work_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/supabase-backup-XXXXXX")"
+          chmod 700 "$work_dir"
+          trap 'rm -rf "$work_dir"' EXIT
+          dump="${work_dir}/supabase-${SUPABASE_PROJECT_REF}-${timestamp}.dump"
           archive="${dump}.gz"
           encrypted="${archive}.age"
           docker run --rm --network host --user "$(id -u):$(id -g)" \
             --env SUPABASE_DB_URL --env PGSSLMODE \
-            --volume /tmp:/backup \
+            --volume "${work_dir}:/backup" \
             postgres:17-alpine@sha256:742f40ea20b9ff2ff31db5458d127452988a2164df9e17441e191f3b72252193 \
-            pg_dump "$SUPABASE_DB_URL" --format=custom --no-owner \
-            --schema=public --schema=app_hidden --schema=auth --schema=storage \
-            --file="/backup/$(basename "$dump")"
-          docker run --rm --user "$(id -u):$(id -g)" --volume /tmp:/backup \
+            sh -c 'pg_dump "$SUPABASE_DB_URL" --format=custom --no-owner --schema=public --schema=app_hidden --schema=auth --schema=storage --file="$1"' _ "/backup/$(basename "$dump")"
+          docker run --rm --user "$(id -u):$(id -g)" --volume "${work_dir}:/backup" \
             postgres:17-alpine@sha256:742f40ea20b9ff2ff31db5458d127452988a2164df9e17441e191f3b72252193 \
             pg_restore --list "/backup/$(basename "$dump")" >/dev/null
           gzip --best "$dump"

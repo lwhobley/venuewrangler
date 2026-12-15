@@ -173,6 +173,7 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
   /// Discards one entry. Only the user who owns it may do so: another person on the same device
   /// must not be able to dismiss someone else's unsynced change.
   Future<void> dismissConflict(String mutationId) async {
+    await _loaded;
     final currentUserId = _currentUserId;
     if (currentUserId != null) {
       final owner = currentUserId();

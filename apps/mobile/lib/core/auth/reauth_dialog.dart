@@ -27,10 +27,10 @@ Future<bool> confirmPasswordReauth(
   String reason = 'Enter your current password to continue.',
 }) async {
   final user = ref.read(authRepositoryProvider).currentSession?.user;
-  final email = user?.email;
-  if (user == null || email == null || email.isEmpty || !_hasPassword(user)) {
-    return true;
-  }
+  if (user == null) return true;
+
+  final email = user.email;
+  final needsPassword = email != null && email.isNotEmpty && _hasPassword(user);
 
   final mfa = ref.read(mfaRepositoryProvider);
   // Prefer a live factor list over session user.factors — that list can be empty/stale
@@ -39,7 +39,7 @@ Future<bool> confirmPasswordReauth(
   try {
     totpFactorId = await _resolveVerifiedTotpFactorId(user, mfa);
   } catch (_) {
-    // Fail closed: without proof of the MFA status, a password-only step-up could end at AAL1.
+    // Fail closed: without proof of the MFA status, step-up could end at AAL1.
     if (context.mounted) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         const SnackBar(
@@ -54,6 +54,12 @@ Future<bool> confirmPasswordReauth(
   }
   if (!context.mounted) return false;
 
+  // OAuth-only accounts with no verified TOTP factor have neither a password nor
+  // an authenticator code to re-confirm.
+  if (!needsPassword && totpFactorId == null) {
+    return true;
+  }
+
   final reauth = ref.read(reauthInProgressProvider.notifier);
   reauth.state = true;
   try {
@@ -61,9 +67,12 @@ Future<bool> confirmPasswordReauth(
       context: context,
       barrierDismissible: false,
       builder: (_) => ReauthDialog(
-        email: email,
-        title: title,
-        reason: reason,
+        email: email ?? '',
+        requirePassword: needsPassword,
+        title: needsPassword ? title : 'Confirm your authenticator code',
+        reason: needsPassword
+            ? reason
+            : 'Enter the current code from your authenticator app to continue.',
         totpFactorId: totpFactorId,
         authRepository: ref.read(authRepositoryProvider),
         mfaRepository: mfa,
@@ -126,9 +135,11 @@ class ReauthDialog extends StatefulWidget {
     required this.totpFactorId,
     required this.authRepository,
     required this.mfaRepository,
+    this.requirePassword = true,
   });
 
   final String email;
+  final bool requirePassword;
   final String title;
   final String reason;
 
@@ -156,8 +167,10 @@ class _ReauthDialogState extends State<ReauthDialog> {
   }
 
   Future<void> _submit() async {
+    final needsPassword = widget.requirePassword;
     final needsCode = widget.totpFactorId != null;
-    if (_password.text.isEmpty || (needsCode && _code.text.trim().isEmpty)) {
+    if ((needsPassword && _password.text.isEmpty) ||
+        (needsCode && _code.text.trim().isEmpty)) {
       setState(() => _error = 'Fill in every field.');
       return;
     }
@@ -165,23 +178,25 @@ class _ReauthDialogState extends State<ReauthDialog> {
       _busy = true;
       _error = null;
     });
-    try {
-      if (!_passwordConfirmed) {
-        await widget.authRepository.signInWithPassword(
-          email: widget.email,
-          password: _password.text,
-        );
-        _passwordConfirmed = true;
+    if (needsPassword) {
+      try {
+        if (!_passwordConfirmed) {
+          await widget.authRepository.signInWithPassword(
+            email: widget.email,
+            password: _password.text,
+          );
+          _passwordConfirmed = true;
+        }
+      } on AuthRetryableFetchException {
+        _fail('Could not confirm your password. Check your connection.');
+        return;
+      } on AuthException {
+        _fail("That password isn't correct.");
+        return;
+      } catch (_) {
+        _fail('Could not confirm your password. Check your connection.');
+        return;
       }
-    } on AuthRetryableFetchException {
-      _fail('Could not confirm your password. Check your connection.');
-      return;
-    } on AuthException {
-      _fail("That password isn't correct.");
-      return;
-    } catch (_) {
-      _fail('Could not confirm your password. Check your connection.');
-      return;
     }
     if (needsCode) {
       try {
@@ -222,21 +237,25 @@ class _ReauthDialogState extends State<ReauthDialog> {
           children: [
             Text(widget.reason),
             const SizedBox(height: 12),
-            TextField(
-              controller: _password,
-              obscureText: true,
-              enabled: !_busy && !_passwordConfirmed,
-              autofocus: true,
-              autofillHints: const [AutofillHints.password],
-              decoration: const InputDecoration(labelText: 'Current password'),
-              onSubmitted: (_) =>
-                  widget.totpFactorId == null ? _submit() : null,
-            ),
+            if (widget.requirePassword) ...[
+              TextField(
+                controller: _password,
+                obscureText: true,
+                enabled: !_busy && !_passwordConfirmed,
+                autofocus: true,
+                autofillHints: const [AutofillHints.password],
+                decoration:
+                    const InputDecoration(labelText: 'Current password'),
+                onSubmitted: (_) =>
+                    widget.totpFactorId == null ? _submit() : null,
+              ),
+              if (widget.totpFactorId != null) const SizedBox(height: 12),
+            ],
             if (widget.totpFactorId != null) ...[
-              const SizedBox(height: 12),
               TextField(
                 controller: _code,
                 enabled: !_busy,
+                autofocus: !widget.requirePassword,
                 keyboardType: TextInputType.number,
                 maxLength: 6,
                 decoration: const InputDecoration(

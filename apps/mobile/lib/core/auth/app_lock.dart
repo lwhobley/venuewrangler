@@ -405,8 +405,11 @@ class AppLockLifecycle {
       case AppLifecycleState.resumed:
         final since = _backgroundedAt;
         _backgroundedAt = null;
-        if (since != null && _clock().difference(since) >= kAppLockTimeout) {
-          _lock();
+        if (since != null) {
+          final elapsed = _clock().difference(since);
+          if (elapsed.isNegative || elapsed >= kAppLockTimeout) {
+            _lock();
+          }
         }
       default:
         break;

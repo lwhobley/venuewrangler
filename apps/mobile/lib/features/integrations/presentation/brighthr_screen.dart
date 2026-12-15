@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/mfa_step_up.dart';
 import '../../../core/errors/app_error.dart';
+import '../../../core/privacy/screen_security.dart';
 import '../../venues/application/venues_providers.dart';
 import '../../workforce/application/workforce_providers.dart';
 import '../../workforce/domain/workforce_models.dart';
@@ -22,24 +23,26 @@ class BrightHrScreen extends ConsumerWidget {
     }
     final connectionAsync = ref.watch(brightHrConnectionProvider(venue.id));
 
-    return connectionAsync.when(
-      loading: () => Scaffold(
-        appBar: AppBar(title: const Text('BrightHR')),
-        body: const Center(child: CircularProgressIndicator()),
-      ),
-      error: (_, __) => Scaffold(
-        appBar: AppBar(title: const Text('BrightHR')),
-        body: _Retry(
-          message: 'Could not load the BrightHR connection.',
-          onRetry: () => ref.invalidate(brightHrConnectionProvider(venue.id)),
+    return SecureScreen(
+      child: connectionAsync.when(
+        loading: () => Scaffold(
+          appBar: AppBar(title: const Text('BrightHR')),
+          body: const Center(child: CircularProgressIndicator()),
         ),
+        error: (_, __) => Scaffold(
+          appBar: AppBar(title: const Text('BrightHR')),
+          body: _Retry(
+            message: 'Could not load the BrightHR connection.',
+            onRetry: () => ref.invalidate(brightHrConnectionProvider(venue.id)),
+          ),
+        ),
+        data: (connection) => connection == null
+            ? Scaffold(
+                appBar: AppBar(title: const Text('Connect BrightHR')),
+                body: BrightHrConnectForm(venueId: venue.id),
+              )
+            : _ConnectedView(venueId: venue.id, connection: connection),
       ),
-      data: (connection) => connection == null
-          ? Scaffold(
-              appBar: AppBar(title: const Text('Connect BrightHR')),
-              body: BrightHrConnectForm(venueId: venue.id),
-            )
-          : _ConnectedView(venueId: venue.id, connection: connection),
     );
   }
 }

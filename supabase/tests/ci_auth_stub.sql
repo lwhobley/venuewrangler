@@ -17,11 +17,13 @@ create table if not exists auth.users (
   email_confirmed_at timestamptz
 );
 
--- Columns the hosted auth.users has that migrations touch (metadata, password hash).
+-- Columns the hosted auth.users has that migrations touch (metadata, password hash, ban/delete).
 alter table auth.users
   add column if not exists encrypted_password text,
   add column if not exists raw_app_meta_data jsonb,
-  add column if not exists raw_user_meta_data jsonb;
+  add column if not exists raw_user_meta_data jsonb,
+  add column if not exists banned_until timestamptz,
+  add column if not exists deleted_at timestamptz;
 
 create or replace function auth.uid() returns uuid
 language sql stable

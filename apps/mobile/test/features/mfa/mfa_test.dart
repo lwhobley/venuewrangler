@@ -302,6 +302,10 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
         await tester.pumpAndSettle();
+        // OAuth-only account with a verified authenticator still confirms a TOTP code.
+        await tester.enterText(find.byType(TextField), '123456');
+        await tester.tap(find.widgetWithText(FilledButton, 'Confirm'));
+        await tester.pumpAndSettle();
 
         expect(repository.unenrolled, ['f1']);
         expect(find.text('Set up authenticator app'), findsOneWidget);

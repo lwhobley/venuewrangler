@@ -61,24 +61,30 @@ class SupabaseDocumentsRepository implements DocumentsRepository {
     String? localFilePath,
     Uint8List? bytes,
   }) async {
+    // 10MB cap matches documents-upload's own check; failing fast client-side avoids a
+    // pointless base64-encoded multi-MB round trip (or OOM) when the file is already too large.
+    const maxBytes = 10 * 1024 * 1024;
     // Web hands over the bytes (no file path exists there); other platforms a path on disk.
     final Uint8List fileBytes;
     if (bytes != null) {
+      if (bytes.length > maxBytes) {
+        throw const UnknownError('That file is too large (max 10MB).');
+      }
       fileBytes = bytes;
     } else if (localFilePath != null) {
       final file = File(localFilePath);
       if (!await file.exists()) {
         throw const UnknownError('The selected file could not be found.');
       }
+      if (await file.length() > maxBytes) {
+        throw const UnknownError('That file is too large (max 10MB).');
+      }
       fileBytes = await file.readAsBytes();
+      if (fileBytes.length > maxBytes) {
+        throw const UnknownError('That file is too large (max 10MB).');
+      }
     } else {
       throw const UnknownError('The selected file could not be found.');
-    }
-    // 10MB cap matches documents-upload's own check; failing fast client-side avoids a
-    // pointless base64-encoded multi-MB round trip when the file is already too large.
-    const maxBytes = 10 * 1024 * 1024;
-    if (fileBytes.length > maxBytes) {
-      throw const UnknownError('That file is too large (max 10MB).');
     }
 
     try {

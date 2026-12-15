@@ -367,11 +367,16 @@ async function handleRequest(req: Request): Promise<Response> {
           raw_payload: payload,
           updated_at: checkRow.updated_at,
         };
-        // Payload keys and column names are the same for these fields.
-        const optionalColumns = [
+        // Nullable free-text columns allow explicit `null` to clear a stored value.
+        const clearableColumns = [
           "table_label",
           "server_name",
           "guest_name",
+        ] as const;
+        for (const column of clearableColumns) {
+          if (payload[column] !== undefined) updateRow[column] = checkRow[column];
+        }
+        const optionalColumns = [
           "guest_count",
           "opened_at",
           "subtotal_cents",

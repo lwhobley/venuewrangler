@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/network/supabase_providers.dart';
+import '../../../core/privacy/screen_security.dart';
 import '../../schedules/application/schedules_providers.dart';
 import '../../workforce/domain/workforce_models.dart';
 import '../../venues/application/venue_clock.dart';
@@ -52,150 +53,155 @@ class _TimeReviewScreenState extends ConsumerState<TimeReviewScreen> {
       for (final m in roster.valueOrNull ?? const <RosterMember>[])
         m.userId: m.displayName ?? 'Team member',
     };
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Hours and payroll'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.download),
-            tooltip: 'Export CSV',
-            onPressed: entries.hasValue && roster.hasValue
-                ? () async {
-                    try {
-                      await FilePicker.platform.saveFile(
-                        dialogTitle: 'Export hours',
-                        fileName: 'hours-${month.year}-${month.month}.csv',
-                        bytes: Uint8List.fromList(
-                          utf8.encode(
-                            hoursCsv(
-                              entries.requireValue,
-                              names,
-                              clock.formatDateTime,
-                            ),
-                          ),
-                        ),
-                      );
-                    } catch (_) {
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text(
-                              'Could not export hours. Please try again.',
+    return SecureScreen(
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Hours and payroll'),
+          actions: [
+            IconButton(
+              icon: const Icon(Icons.download),
+              tooltip: 'Export CSV',
+              onPressed: entries.hasValue && roster.hasValue
+                  ? () async {
+                      try {
+                        await FilePicker.platform.saveFile(
+                          dialogTitle: 'Export hours',
+                          fileName: 'hours-${month.year}-${month.month}.csv',
+                          bytes: Uint8List.fromList(
+                            utf8.encode(
+                              hoursCsv(
+                                entries.requireValue,
+                                names,
+                                clock.formatDateTime,
+                              ),
                             ),
                           ),
                         );
+                      } catch (_) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'Could not export hours. Please try again.',
+                              ),
+                            ),
+                          );
+                        }
                       }
                     }
-                  }
-                : null,
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              IconButton(
-                icon: const Icon(Icons.chevron_left),
-                onPressed: () => setState(
-                  () => _month = DateTime.utc(month.year, month.month - 1),
-                ),
-              ),
-              Text(
-                '${month.year}-${month.month.toString().padLeft(2, '0')} - ${venue.timezone}',
-              ),
-              IconButton(
-                icon: const Icon(Icons.chevron_right),
-                onPressed: () => setState(
-                  () => _month = DateTime.utc(month.year, month.month + 1),
-                ),
-              ),
-            ],
-          ),
-          const Padding(
-            padding: EdgeInsets.all(8),
-            child: Text(
-              'Open punches are provisional. Export includes unpaid-break deductions.',
+                  : null,
             ),
-          ),
-          Expanded(
-            child: entries.when(
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (_, __) => Center(
-                child: TextButton(
-                  onPressed: () =>
-                      ref.invalidate(timeReviewEntriesProvider(key)),
-                  child: const Text('Could not load hours. Retry'),
+          ],
+        ),
+        body: Column(
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                IconButton(
+                  icon: const Icon(Icons.chevron_left),
+                  onPressed: () => setState(
+                    () => _month = DateTime.utc(month.year, month.month - 1),
+                  ),
                 ),
+                Text(
+                  '${month.year}-${month.month.toString().padLeft(2, '0')} - ${venue.timezone}',
+                ),
+                IconButton(
+                  icon: const Icon(Icons.chevron_right),
+                  onPressed: () => setState(
+                    () => _month = DateTime.utc(month.year, month.month + 1),
+                  ),
+                ),
+              ],
+            ),
+            const Padding(
+              padding: EdgeInsets.all(8),
+              child: Text(
+                'Open punches are provisional. Export includes unpaid-break deductions.',
               ),
-              data: (rows) => rows.isEmpty
-                  ? const Center(child: Text('No punches in this month.'))
-                  : ListView(
-                      children: [
-                        for (final e in rows)
-                          ListTile(
-                            title: Text(names[e.userId] ?? 'Team member'),
-                            subtitle: Text(
-                              '${clock.formatDateTime(e.clockInAt)} to ${e.clockOutAt == null ? 'Open' : clock.formatDateTime(e.clockOutAt!)}\n${(e.workedDuration.inMinutes / 60).toStringAsFixed(2)} hours',
-                            ),
-                            isThreeLine: true,
-                            trailing: TextButton(
-                              onPressed: () async {
-                                final nowWall = clock.now;
-                                final picked = await pickVenueDateTime(
-                                  context,
-                                  initial: clock
-                                      .wall(e.clockOutAt ?? DateTime.now()),
-                                  nowWall: nowWall,
-                                  // Any punch this screen lists can be corrected; the
-                                  // correction RPC decides what is allowed.
-                                  daysBack: correctionDaysBack(
-                                    nowWall,
-                                    clock.wall(e.clockInAt),
-                                  ),
-                                );
-                                if (picked == null || !context.mounted) return;
-                                final reason = await showDialog<String>(
-                                  context: context,
-                                  builder: (_) => const _CorrectionReason(),
-                                );
-                                if (reason == null || !mounted) return;
-                                try {
-                                  await ref
-                                      .read(timeReviewRepositoryProvider)
-                                      .correct(
-                                        e.id,
-                                        clock.instant(picked),
-                                        reason,
-                                      );
-                                  if (!mounted) return;
-                                  ref.invalidate(
-                                    timeReviewEntriesProvider(key),
+            ),
+            Expanded(
+              child: entries.when(
+                loading: () => const Center(child: CircularProgressIndicator()),
+                error: (_, __) => Center(
+                  child: TextButton(
+                    onPressed: () =>
+                        ref.invalidate(timeReviewEntriesProvider(key)),
+                    child: const Text('Could not load hours. Retry'),
+                  ),
+                ),
+                data: (rows) => rows.isEmpty
+                    ? const Center(child: Text('No punches in this month.'))
+                    : ListView(
+                        children: [
+                          for (final e in rows)
+                            ListTile(
+                              title: Text(names[e.userId] ?? 'Team member'),
+                              subtitle: Text(
+                                '${clock.formatDateTime(e.clockInAt)} to ${e.clockOutAt == null ? 'Open' : clock.formatDateTime(e.clockOutAt!)}\n${(e.workedDuration.inMinutes / 60).toStringAsFixed(2)} hours',
+                              ),
+                              isThreeLine: true,
+                              trailing: TextButton(
+                                onPressed: () async {
+                                  final nowWall = clock.now;
+                                  final picked = await pickVenueDateTime(
+                                    context,
+                                    initial: clock
+                                        .wall(e.clockOutAt ?? DateTime.now()),
+                                    nowWall: nowWall,
+                                    // Any punch this screen lists can be corrected; the
+                                    // correction RPC decides what is allowed.
+                                    daysBack: correctionDaysBack(
+                                      nowWall,
+                                      clock.wall(e.clockInAt),
+                                    ),
                                   );
-                                  ref.invalidate(
-                                    venueClockBoardProvider(venue.id),
-                                  );
-                                } catch (_) {
-                                  if (context.mounted) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(
-                                        content: Text(
-                                          'Correction failed. Use an end after clock-in and before now. You cannot correct your own punch.',
-                                        ),
-                                      ),
-                                    );
+                                  if (picked == null || !context.mounted) {
+                                    return;
                                   }
-                                }
-                              },
-                              child: const Text('Correct'),
+                                  final reason = await showDialog<String>(
+                                    context: context,
+                                    builder: (_) => const _CorrectionReason(),
+                                  );
+                                  if (reason == null || !mounted) return;
+                                  try {
+                                    await ref
+                                        .read(timeReviewRepositoryProvider)
+                                        .correct(
+                                          e.id,
+                                          clock.instant(picked),
+                                          reason,
+                                        );
+                                    if (!mounted) return;
+                                    ref.invalidate(
+                                      timeReviewEntriesProvider(key),
+                                    );
+                                    ref.invalidate(
+                                      venueClockBoardProvider(venue.id),
+                                    );
+                                  } catch (_) {
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                        const SnackBar(
+                                          content: Text(
+                                            'Correction failed. Use an end after clock-in and before now. You cannot correct your own punch.',
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                  }
+                                },
+                                child: const Text('Correct'),
+                              ),
                             ),
-                          ),
-                      ],
-                    ),
+                        ],
+                      ),
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

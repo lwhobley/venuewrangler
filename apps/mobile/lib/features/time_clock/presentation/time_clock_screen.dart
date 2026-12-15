@@ -283,11 +283,13 @@ class _TimeClockScreenState extends ConsumerState<TimeClockScreen> {
                       child: CircularProgressIndicator(),
                     ),
                   ),
-                  error: (error, _) => Card(
+                  error: (_, __) => Card(
                     color: context.ops.danger.bg,
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Text('Error loading clock status: $error'),
+                    child: const Padding(
+                      padding: EdgeInsets.all(16),
+                      child: Text(
+                        'Could not load clock status. Pull to refresh.',
+                      ),
                     ),
                   ),
                   data: (activeEntry) {
@@ -472,7 +474,9 @@ class _TimeClockScreenState extends ConsumerState<TimeClockScreen> {
                       child: CircularProgressIndicator(),
                     ),
                   ),
-                  error: (error, _) => Text('Could not load history: $error'),
+                  error: (_, __) => const Text(
+                    'Could not load punch history. Pull to refresh.',
+                  ),
                   data: (entries) {
                     if (entries.isEmpty) {
                       return const Card(
@@ -555,8 +559,9 @@ class _TimeClockScreenState extends ConsumerState<TimeClockScreen> {
                       child: CircularProgressIndicator(),
                     ),
                   ),
-                  error: (error, _) =>
-                      Text('Could not load clock board: $error'),
+                  error: (_, __) => const Text(
+                    'Could not load clock board. Pull to refresh.',
+                  ),
                   data: (entries) {
                     final openEntries = entries.where((e) => e.isOpen).toList();
                     if (openEntries.isEmpty) {
