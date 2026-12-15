@@ -71,10 +71,13 @@ select ok(
 
 -- Two-session race: hold org-owners in a second session; remove_member must time out on the
 -- same key (proves deletion and remove/demote interlock).
+-- Connect over the local unix socket (no host=) so CI's trust/peer auth applies. The CI
+-- postgres role is not a superuser, so embedding a TCP password in dblink_connect fails with
+-- "password is required".
 select is(
   (select dblink_connect(
      'a3_owner_race',
-     format('host=127.0.0.1 dbname=%s user=postgres password=postgres', current_database())
+     format('dbname=%s user=%s', current_database(), current_user)
    )),
   'OK',
   'dblink connects a second session for the owner-lock race'
