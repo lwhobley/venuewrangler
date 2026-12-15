@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/errors/app_error.dart';
+import '../../../core/errors/unapplied_update.dart';
 import '../domain/venue_document.dart';
 
 /// Reads go straight through RLS (public.documents' category-aware select policy, see
@@ -122,19 +123,25 @@ class SupabaseDocumentsRepository implements DocumentsRepository {
   @override
   Future<void> deleteDocument({required String documentId}) async {
     try {
-      await _client.from('documents').delete().eq('id', documentId);
-      // RLS makes a non-manager's delete a silent no-op (zero rows, no error) by
-      // design. Verify so the UI can tell "deleted" from "not permitted".
-      final remaining = await _client
+      // Prefer RETURNING on the delete itself: a follow-up SELECT can miss
+      // manager-only categories (`form`/`other`) for staff, which made a blocked
+      // delete look like success.
+      final deleted = await _client
           .from('documents')
-          .select('id')
+          .delete()
           .eq('id', documentId)
+          .select('id')
           .maybeSingle();
-      if (remaining != null) {
+      if (deleted != null) return;
+      final stillVisible = await rowExistsById(_client, 'documents', documentId);
+      if (stillVisible) {
         throw const PermissionDeniedError(
           'Only venue managers can delete documents.',
         );
       }
+      // Invisible after a zero-row delete: already gone, or a manager-only row the
+      // caller cannot SELECT (RLS "404 not 403"). Either way the delete did not apply.
+      throw const NotFoundError('That document is no longer available.');
     } on AppError {
       rethrow;
     } on PostgrestException {

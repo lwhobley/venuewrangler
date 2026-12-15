@@ -258,16 +258,21 @@ void main() {
       expect(c.read(appLockProvider).hasPin, isTrue);
     });
 
-    test('a fresh password sign-in unlocks; a token refresh does not',
-        () async {
+    test('token refresh, signedIn, and recovery leave the lock up', () async {
       final c = await containerWith(failures: 2);
       final notifier = c.read(appLockProvider.notifier);
       notifier.onAuthEvent(AuthChangeEvent.tokenRefreshed, _session('user-1'));
       notifier.onAuthEvent(AuthChangeEvent.initialSession, _session('user-1'));
       expect(c.read(appLockProvider).locked, isTrue);
       notifier.onAuthEvent(AuthChangeEvent.signedIn, _session('user-1'));
-      expect(c.read(appLockProvider).locked, isFalse);
-      expect(c.read(appLockProvider).failures, 0);
+      expect(c.read(appLockProvider).locked, isTrue);
+      expect(c.read(appLockProvider).failures, 2);
+      notifier.onAuthEvent(
+        AuthChangeEvent.passwordRecovery,
+        _session('user-1'),
+      );
+      expect(c.read(appLockProvider).locked, isTrue);
+      expect(c.read(appLockProvider).failures, 2);
     });
 
     test('another user signing in drops the PIN', () async {

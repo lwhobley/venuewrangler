@@ -169,11 +169,30 @@ class SupabaseAvailabilityRepository implements AvailabilityRepository {
     required DateTime date,
   }) async {
     final userId = _requireUserId();
-    await _client
+    final day = formatIsoDate(date);
+    final row = await _client
         .from('staff_availability')
         .delete()
         .eq('venue_id', venueId)
         .eq('user_id', userId)
-        .eq('availability_date', formatIsoDate(date));
+        .eq('availability_date', day)
+        .select('id')
+        .maybeSingle();
+    if (row != null) return;
+    // Idempotent when the day was already empty; fail when a matching row remains
+    // (RLS denied the delete).
+    final remaining = await _client
+        .from('staff_availability')
+        .select('id')
+        .eq('venue_id', venueId)
+        .eq('user_id', userId)
+        .eq('availability_date', day)
+        .maybeSingle();
+    if (remaining != null) {
+      throw const PostgrestException(
+        message: 'Availability clear was not applied',
+        code: '42501',
+      );
+    }
   }
 }

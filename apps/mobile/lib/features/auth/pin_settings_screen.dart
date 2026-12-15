@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/auth/app_lock.dart';
 import '../../core/auth/auth_providers.dart';
+import '../../core/auth/reauth_dialog.dart';
 import '../../core/privacy/screen_security.dart';
 
 /// `/pin`: set, change or remove the app PIN on this device (see core/auth/app_lock.dart).
@@ -54,6 +55,17 @@ class _PinSettingsScreenState extends ConsumerState<PinSettingsScreen> {
     if (pin != _confirm.text.trim()) {
       setState(() => _error = "The PINs don't match.");
       return;
+    }
+    // First-time set: require password (or TOTP) step-up so an unlocked borrowed
+    // phone cannot lock the owner out of the UI with a new PIN (M10).
+    if (!replacing) {
+      final steppedUp = await confirmPasswordReauth(
+        context,
+        ref,
+        title: 'Confirm your password',
+        reason: 'Enter your current password before setting an app PIN.',
+      );
+      if (!steppedUp || !mounted) return;
     }
     setState(() {
       _busy = true;

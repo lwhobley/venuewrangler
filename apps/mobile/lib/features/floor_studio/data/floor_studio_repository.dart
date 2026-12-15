@@ -62,14 +62,36 @@ class SupabaseFloorStudioRepository implements FloorStudioRepository {
     }
     final version = layout.updatedAt;
     if (version == null) throw const FormatException(stale);
+    final expectedVersion = version.toUtc().toIso8601String();
     final updated = await table
         .update(layout.toUpsertJson())
         .eq('id', layout.id!)
         .eq('venue_id', layout.venueId)
-        .eq('updated_at', version.toUtc().toIso8601String())
+        .eq('updated_at', expectedVersion)
         .select('id')
         .maybeSingle();
-    if (updated == null) throw const FormatException(stale);
+    if (updated != null) return;
+    // Distinguish true OCC (row moved) from RLS / missing-row denials so the UI
+    // does not keep asking the person to "reload" a permission failure.
+    final existing = await table
+        .select('id, updated_at')
+        .eq('id', layout.id!)
+        .eq('venue_id', layout.venueId)
+        .maybeSingle();
+    if (existing == null) {
+      throw const PostgrestException(
+        message: 'Layout save was not applied',
+        code: '42501',
+      );
+    }
+    final existingAt = existing['updated_at'] as String?;
+    if (existingAt != expectedVersion) {
+      throw const FormatException(stale);
+    }
+    throw const PostgrestException(
+      message: 'Layout save was not applied',
+      code: '42501',
+    );
   }
 
   @override

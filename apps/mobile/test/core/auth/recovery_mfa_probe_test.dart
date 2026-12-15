@@ -66,4 +66,18 @@ void main() {
       expect(container.read(mfaChallengeRequiredProvider), isFalse);
     },
   );
+
+  test(
+    'probeRecoveryMfaHold fails closed when listFactors errors during recovery',
+    () async {
+      final mfa = FakeMfaRepository(aal1: true)
+        ..listFactorsError = Exception('offline');
+      final container = _container(mfa);
+      container.read(passwordRecoveryPendingProvider.notifier).state = true;
+
+      await probeRecoveryMfaHold(container.read);
+      expect(container.read(recoveryMfaHoldProvider), isTrue);
+      expect(container.read(mfaChallengeRequiredProvider), isTrue);
+    },
+  );
 }
