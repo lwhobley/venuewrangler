@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:venuewrangler_mobile/features/ai/domain/ai_models.dart';
 import 'package:venuewrangler_mobile/features/insights/application/insights_providers.dart';
 import 'package:venuewrangler_mobile/features/insights/data/insights_repository.dart';
 import 'package:venuewrangler_mobile/features/insights/domain/shift_insight.dart';
@@ -47,25 +48,35 @@ class _FakeInsightsRepository implements InsightsRepository {
   }
 
   @override
-  Future<List<ShiftInsight>> generateAndSaveShiftInsights({
+  Future<ShiftInsightsResult> generateShiftInsights({
     required String venueId,
-    String? shiftId,
     required String shiftContext,
   }) async {
     lastGeneratedContext = shiftContext;
-    final created = ShiftInsight(
-      id: 'gen-1',
-      organizationId: 'o1',
-      venueId: venueId,
-      shiftId: shiftId,
-      kind: ShiftInsightKind.rushPrep,
-      title: 'Rush Prep Warning',
-      body: 'Generated from context: $shiftContext',
-      createdAt: DateTime(2026),
-      updatedAt: DateTime(2026),
-    );
-    insights.add(created);
-    return [created];
+    return ShiftInsightsResult([
+      ShiftInsightItem(
+        kind: 'rush_prep',
+        title: 'Rush Prep Warning',
+        body: 'Generated from context: $shiftContext',
+      ),
+    ]);
+  }
+
+  @override
+  Future<void> publishShiftInsights({
+    required String venueId,
+    String? shiftId,
+    required List<ShiftInsightItem> insights,
+  }) async {
+    for (final item in insights) {
+      await saveInsight(
+        venueId: venueId,
+        shiftId: shiftId,
+        kind: ShiftInsightKind.fromDb(item.kind),
+        title: item.title,
+        body: item.body,
+      );
+    }
   }
 
   @override
@@ -193,7 +204,11 @@ void main() {
       fakeRepo.lastGeneratedContext,
       'Friday 6pm rush, 200 covers expected',
     );
+    expect(fakeRepo.insights, isEmpty);
     expect(find.text('Rush Prep Warning'), findsOneWidget);
+    await tester.tap(find.text('Publish to venue'));
+    await tester.pumpAndSettle();
+    expect(fakeRepo.insights.single.title, 'Rush Prep Warning');
   });
 
   testWidgets('deletes insight with confirmation dialog', (tester) async {

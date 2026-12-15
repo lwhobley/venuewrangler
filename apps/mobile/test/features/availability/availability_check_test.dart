@@ -32,6 +32,7 @@ class _Repo implements AvailabilityRepository {
   @override
   Future<List<StaffAvailability>> listVenueAvailability({
     required String venueId,
+    String? staffId,
     required DateTime fromDate,
     required DateTime toDate,
   }) async {
@@ -193,8 +194,7 @@ void main() {
       );
     });
 
-    test('never blocks scheduling when availability cannot be loaded',
-        () async {
+    test('warns when availability cannot be loaded', () async {
       expect(
         await availabilityWarning(
           () => _Repo(const [], fail: true),
@@ -203,7 +203,7 @@ void main() {
           start: start,
           end: end,
         ),
-        isNull,
+        contains('availability could not be checked'),
       );
       expect(
         await availabilityWarning(
@@ -213,7 +213,7 @@ void main() {
           start: start,
           end: end,
         ),
-        isNull,
+        contains('availability could not be checked'),
       );
     });
   });

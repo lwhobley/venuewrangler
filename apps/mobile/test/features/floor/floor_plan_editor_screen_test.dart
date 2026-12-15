@@ -58,6 +58,7 @@ class _Repo implements FloorRepository {
     required List<EditorTable> created,
     required List<EditorTable> updated,
     required List<String> removedIds,
+    required Map<String, EditorTable> baseLayout,
   }) async {
     this.created = created;
     this.updated = updated;

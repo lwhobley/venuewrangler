@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -28,6 +30,31 @@ final checklistItemsForTemplateProvider = FutureProvider.autoDispose
       .fetchItemsForTemplate(templateId);
 });
 
+final checklistBusinessDateProvider =
+    FutureProvider.autoDispose.family<String, String>((ref, templateId) async {
+  final repo = ref.watch(checklistsRepositoryProvider);
+  final date = await repo.fetchBusinessDate(templateId);
+  var checking = false;
+  var disposed = false;
+  final timer = Timer.periodic(const Duration(minutes: 1), (_) async {
+    if (checking || disposed) return;
+    checking = true;
+    try {
+      final current = await repo.fetchBusinessDate(templateId);
+      if (!disposed && current != date) ref.invalidateSelf();
+    } catch (_) {
+      // Keep the current date and retry at the next tick.
+    } finally {
+      checking = false;
+    }
+  });
+  ref.onDispose(() {
+    disposed = true;
+    timer.cancel();
+  });
+  return date;
+});
+
 /// Today's live checks on one checklist that apply to the signed-in user, keyed by item id:
 /// shared checks everyone at the venue sees, plus the user's own per-person checks. Updates in
 /// real time as anyone ticks or unticks an item on any device.
@@ -35,7 +62,8 @@ final checklistLiveChecksProvider = StreamProvider.autoDispose
     .family<Map<String, ChecklistItemCheck>, String>((ref, templateId) async* {
   final repo = ref.watch(checklistsRepositoryProvider);
   final userId = ref.watch(currentUserIdProvider);
-  final businessDate = await repo.fetchBusinessDate(templateId);
+  final businessDate =
+      await ref.watch(checklistBusinessDateProvider(templateId).future);
   yield* repo.streamChecks(businessDate).map(
         (checks) => checksForUser(
           checks,

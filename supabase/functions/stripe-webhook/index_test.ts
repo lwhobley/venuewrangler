@@ -13,6 +13,8 @@ function makeFixture(opts: {
   event: Partial<Stripe.Event>;
   env?: Record<string, string>;
   boundOrgId?: string | null;
+  lastEventId?: string;
+  reconciliationConflict?: boolean;
   retrievedSubscription?: Partial<Stripe.Subscription>;
 }) {
   const processedEvents: Array<Record<string, unknown>> = [];
@@ -58,7 +60,12 @@ function makeFixture(opts: {
             }
             if (table === "subscriptions") {
               return Promise.resolve({
-                data: opts.boundOrgId ? { organization_id: opts.boundOrgId } : null,
+                data: opts.boundOrgId
+                  ? {
+                    organization_id: opts.boundOrgId,
+                    last_event_id: opts.lastEventId,
+                  }
+                  : null,
                 error: null,
               });
             }
@@ -73,7 +80,14 @@ function makeFixture(opts: {
     }),
     rpc: (fn: string, params: Record<string, unknown>) => {
       rpcCalls.push({ fn, params });
-      return Promise.resolve({ data: true, error: null });
+      return Promise.resolve(
+        opts.reconciliationConflict
+          ? {
+            data: null,
+            error: { code: "40001", message: "subscription changed" },
+          }
+          : { data: true, error: null },
+      );
     },
   };
 
@@ -82,7 +96,9 @@ function makeFixture(opts: {
     createStripeClient: () =>
       stripe as unknown as ReturnType<StripeWebhookDeps["createStripeClient"]>,
     createServiceClient: () =>
-      serviceClient as unknown as ReturnType<StripeWebhookDeps["createServiceClient"]>,
+      serviceClient as unknown as ReturnType<
+        StripeWebhookDeps["createServiceClient"]
+      >,
   };
 
   const req = new Request("https://functions.test/stripe-webhook", {
@@ -192,9 +208,38 @@ Deno.test("stripe-webhook applies subscription checkout.session.completed for a 
   const res = await handleStripeWebhook(f.req, f.deps);
   equal(res.status, 200, "status");
   equal(f.rpcCalls.length, 1, "apply_stripe_subscription_state called");
-  equal(f.rpcCalls[0].fn, "apply_stripe_subscription_state", "rpc name");
-  equal(f.rpcCalls[0].params.p_organization_id, null, "updates by stripe_customer_id");
+  equal(f.rpcCalls[0].fn, "reconcile_stripe_subscription_state", "rpc name");
+  equal(
+    f.rpcCalls[0].params.p_expected_event_id,
+    null,
+    "updates by stripe_customer_id",
+  );
   equal(f.rpcCalls[0].params.p_customer_id, "cus_bound_1", "customer id");
   equal(f.rpcCalls[0].params.p_subscription_id, "sub_123", "subscription id");
   equal(f.processedEvents.length, 1, "event recorded");
+});
+
+Deno.test("a concurrent Stripe write leaves the event available for a fresh reconciliation", async () => {
+  const fixture = makeFixture({
+    event: {
+      id: "evt_next",
+      type: "checkout.session.completed",
+      created: 1733200000,
+      data: {
+        object: {
+          id: "cs_next",
+          mode: "subscription",
+          customer: "cus_next",
+          subscription: "sub_123",
+        } as Stripe.Checkout.Session,
+      },
+    },
+    boundOrgId: "org_1",
+    lastEventId: "evt_previous",
+    reconciliationConflict: true,
+  });
+  const response = await handleStripeWebhook(fixture.req, fixture.deps);
+  equal(response.status, 500);
+  equal(fixture.rpcCalls[0].params.p_expected_event_id, "evt_previous");
+  equal(fixture.processedEvents.length, 0);
 });

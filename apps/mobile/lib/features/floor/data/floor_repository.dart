@@ -16,6 +16,7 @@ abstract class FloorRepository {
     required List<EditorTable> created,
     required List<EditorTable> updated,
     required List<String> removedIds,
+    required Map<String, EditorTable> baseLayout,
   });
   Stream<List<FloorTable>> streamFloorTables({required String venueId});
   Future<void> updateTableStatus({
@@ -91,11 +92,12 @@ class SupabaseFloorRepository implements FloorRepository {
     required List<EditorTable> created,
     required List<EditorTable> updated,
     required List<String> removedIds,
+    required Map<String, EditorTable> baseLayout,
   }) async {
     // One transaction server-side: every change goes live or none do
     // (supabase/migrations/20261006150753_floor_layout_managers_and_atomic_publish.sql).
     await _client.rpc(
-      'save_floor_layout',
+      'save_floor_layout_checked',
       params: {
         'p_venue_id': venueId,
         'p_floor_plan_id': floorPlanId,
@@ -104,6 +106,10 @@ class SupabaseFloorRepository implements FloorRepository {
           for (final t in updated) {'id': t.id, ...t.toLayoutColumns()},
         ],
         'p_removed': removedIds,
+        'p_expected': [
+          for (final id in [...removedIds, ...updated.map((t) => t.id)])
+            {'id': id, ...baseLayout[id]!.toLayoutColumns()},
+        ],
       },
     );
   }

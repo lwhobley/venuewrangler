@@ -124,7 +124,11 @@ DateTime? parseIsoDate(String? raw) {
 /// Returns the Monday of the week containing [date] (date-only).
 DateTime availabilityPeriodStart(DateTime date) {
   final dayOnly = DateTime(date.year, date.month, date.day);
-  return dayOnly.subtract(Duration(days: dayOnly.weekday - DateTime.monday));
+  return DateTime(
+    date.year,
+    date.month,
+    date.day - dayOnly.weekday + DateTime.monday,
+  );
 }
 
 /// Returns the 14 consecutive dates starting at [periodStart].

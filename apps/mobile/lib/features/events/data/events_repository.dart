@@ -1,5 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/network/retry_created_row.dart';
 import '../../../core/errors/unapplied_update.dart';
 
 import '../domain/event.dart';
@@ -11,6 +12,7 @@ abstract interface class EventsRepository {
   Future<List<VenueEvent>> fetchEventsForVenue(String venueId);
 
   Future<void> createEvent({
+    String? requestId,
     required String venueId,
     required String name,
     required DateTime startTime,
@@ -30,30 +32,42 @@ class SupabaseEventsRepository implements EventsRepository {
 
   @override
   Future<List<VenueEvent>> fetchEventsForVenue(String venueId) async {
-    final rows = await _client
-        .from('events')
-        .select()
-        .eq('venue_id', venueId)
-        .order('start_time');
-
-    return rows.map(VenueEvent.fromJson).toList(growable: false);
+    const pageSize = 500;
+    final events = <VenueEvent>[];
+    for (var offset = 0;; offset += pageSize) {
+      final rows = await _client
+          .from('events')
+          .select()
+          .eq('venue_id', venueId)
+          .order('start_time')
+          .order('id')
+          .range(offset, offset + pageSize - 1);
+      events.addAll(rows.map(VenueEvent.fromJson));
+      if (rows.length < pageSize) return events;
+    }
   }
 
   @override
   Future<void> createEvent({
+    String? requestId,
     required String venueId,
     required String name,
     required DateTime startTime,
     required DateTime endTime,
     String? notes,
   }) async {
-    await _client.from('events').insert({
-      'venue_id': venueId,
-      'name': name,
-      'start_time': startTime.toUtc().toIso8601String(),
-      'end_time': endTime.toUtc().toIso8601String(),
-      if (notes != null) 'notes': notes,
-    });
+    await createVenueRow(
+      _client,
+      'events',
+      {
+        'venue_id': venueId,
+        'name': name,
+        'start_time': startTime.toUtc().toIso8601String(),
+        'end_time': endTime.toUtc().toIso8601String(),
+        if (notes != null) 'notes': notes,
+      },
+      requestId: requestId,
+    );
   }
 
   @override

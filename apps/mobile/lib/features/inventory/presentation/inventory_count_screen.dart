@@ -1,3 +1,4 @@
+import 'package:uuid/uuid.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/auth/auth_providers.dart';
@@ -163,6 +164,8 @@ class _StartCountState extends ConsumerState<_StartCount> {
         ],
         onChanged: busy ? null : changed,
       );
+  final _countRequestId = const Uuid().v4();
+
   Future<void> _start() async {
     setState(() {
       busy = true;
@@ -172,6 +175,7 @@ class _StartCountState extends ConsumerState<_StartCount> {
       assertInventoryScope(ref, widget.scope, userId);
       final id = await ref.read(inventoryRepositoryProvider).startCount(
             widget.scope.venueId,
+            requestId: _countRequestId,
             type: type,
             areaId: area,
             categoryId: category,

@@ -18,15 +18,24 @@
 //    Edge Functions are deployed by hand: set the opt-out BEFORE deploying this version if a
 //    production gateway still sends the legacy header, or its checks will be refused (401).
 
-import { corsHeaders, handleCorsPreflight, serveWithCors } from "../_shared/cors.ts";
+import {
+  corsHeaders,
+  handleCorsPreflight,
+  serveWithCors,
+} from "../_shared/cors.ts";
 import { createServiceClient } from "../_shared/supabase-clients.ts";
-import { initObservability, captureException, flushObservability } from "../_shared/observability.ts";
+import {
+  captureException,
+  flushObservability,
+  initObservability,
+} from "../_shared/observability.ts";
 import { sha256Hex } from "../_shared/crypto.ts";
 import { enforceRateLimit } from "../_shared/rate-limit.ts";
 
 initObservability();
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_WEBHOOK_BYTES = 256 * 1024;
 const SIGNATURE_MAX_SKEW_SECONDS = 300;
 const MAX_FREE_TEXT_CHARS = 200;
@@ -35,7 +44,9 @@ const PER_VENUE_LIMIT_PER_MINUTE = 600;
 function constantTimeEqual(a: string, b: string): boolean {
   if (a.length !== b.length) return false;
   let mismatch = 0;
-  for (let i = 0; i < a.length; i++) mismatch |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  for (let i = 0; i < a.length; i++) {
+    mismatch |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
   return mismatch === 0;
 }
 
@@ -47,7 +58,11 @@ async function hmacSha256Hex(key: string, message: string): Promise<string> {
     false,
     ["sign"],
   );
-  const signature = await crypto.subtle.sign("HMAC", cryptoKey, new TextEncoder().encode(message));
+  const signature = await crypto.subtle.sign(
+    "HMAC",
+    cryptoKey,
+    new TextEncoder().encode(message),
+  );
   return Array.from(new Uint8Array(signature))
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
@@ -91,7 +106,10 @@ serveWithCors(async (req) => {
     return await handleRequest(req);
   } catch (error) {
     console.error("toast-pos: unexpected error", error);
-    captureException(error, { function: "toast-pos", path: new URL(req.url).pathname });
+    captureException(error, {
+      function: "toast-pos",
+      path: new URL(req.url).pathname,
+    });
     await flushObservability();
     return jsonResponse({ error: "internal_error" }, 500);
   }
@@ -112,14 +130,20 @@ async function handleRequest(req: Request): Promise<Response> {
     const suppliedSecret = req.headers.get("X-Venue-Webhook-Secret");
     if (signedMode) {
       // Both headers or neither: a half-signed request is never downgraded to the legacy path.
-      if (!signatureHeader || !timestampHeader || !/^[0-9a-f]{64}$/i.test(signatureHeader)) {
+      if (
+        !signatureHeader || !timestampHeader ||
+        !/^[0-9a-f]{64}$/i.test(signatureHeader)
+      ) {
         return jsonResponse({ error: "unauthorized_webhook" }, 401);
       }
     } else {
       if (!legacySecretAllowed()) {
         return jsonResponse({ error: "signature_required" }, 401);
       }
-      if (!suppliedSecret || suppliedSecret.length < 32 || suppliedSecret.length > 512) {
+      if (
+        !suppliedSecret || suppliedSecret.length < 32 ||
+        suppliedSecret.length > 512
+      ) {
         return jsonResponse({ error: "unauthorized_webhook" }, 401);
       }
     }
@@ -138,16 +162,20 @@ async function handleRequest(req: Request): Promise<Response> {
     } catch {
       return jsonResponse({ error: "invalid_json_body" }, 400);
     }
-    if (payload === null || typeof payload !== "object" || Array.isArray(payload)) {
+    if (
+      payload === null || typeof payload !== "object" || Array.isArray(payload)
+    ) {
       return jsonResponse({ error: "invalid_json_body" }, 400);
     }
 
     const venueId = payload.venue_id;
     const externalCheckId = payload.external_check_id || payload.check_guid;
 
-    if (typeof venueId !== "string" || !UUID_PATTERN.test(venueId) ||
-        typeof externalCheckId !== "string" || externalCheckId.length === 0 ||
-        externalCheckId.length > 256) {
+    if (
+      typeof venueId !== "string" || !UUID_PATTERN.test(venueId) ||
+      typeof externalCheckId !== "string" || externalCheckId.length === 0 ||
+      externalCheckId.length > 256
+    ) {
       return jsonResponse({ error: "missing_required_fields" }, 400);
     }
 
@@ -172,16 +200,28 @@ async function handleRequest(req: Request): Promise<Response> {
       if (!Number.isFinite(timestampNumber) || timestampNumber <= 0) {
         return jsonResponse({ error: "unauthorized_webhook" }, 401);
       }
-      const timestampSeconds = timestampNumber > 1e12 ? timestampNumber / 1000 : timestampNumber;
-      if (Math.abs(Date.now() / 1000 - timestampSeconds) > SIGNATURE_MAX_SKEW_SECONDS) {
+      const timestampSeconds = timestampNumber > 1e12
+        ? timestampNumber / 1000
+        : timestampNumber;
+      if (
+        Math.abs(Date.now() / 1000 - timestampSeconds) >
+          SIGNATURE_MAX_SKEW_SECONDS
+      ) {
         return jsonResponse({ error: "unauthorized_webhook" }, 401);
       }
-      const expectedSignature = await hmacSha256Hex(expectedHash, `${timestampHeader}.${rawBody}`);
-      if (!constantTimeEqual(expectedSignature, signatureHeader!.toLowerCase())) {
+      const expectedSignature = await hmacSha256Hex(
+        expectedHash,
+        `${timestampHeader}.${rawBody}`,
+      );
+      if (
+        !constantTimeEqual(expectedSignature, signatureHeader!.toLowerCase())
+      ) {
         return jsonResponse({ error: "unauthorized_webhook" }, 401);
       }
     } else {
-      const suppliedHash = await sha256Hex(new TextEncoder().encode(suppliedSecret!));
+      const suppliedHash = await sha256Hex(
+        new TextEncoder().encode(suppliedSecret!),
+      );
       if (!constantTimeEqual(suppliedHash, expectedHash)) {
         return jsonResponse({ error: "unauthorized_webhook" }, 401);
       }
@@ -206,7 +246,8 @@ async function handleRequest(req: Request): Promise<Response> {
     // hostile payload write negative/fractional/absurd money into revenue reporting.
     const cents = (value: unknown): number | null => {
       if (value === undefined || value === null) return 0;
-      return typeof value === "number" && Number.isInteger(value) && value >= 0 &&
+      return typeof value === "number" && Number.isInteger(value) &&
+          value >= 0 &&
           value <= 100_000_000
         ? value
         : null;
@@ -215,13 +256,17 @@ async function handleRequest(req: Request): Promise<Response> {
     const tax = cents(payload.tax_cents);
     const tip = cents(payload.tip_cents);
     const total = cents(payload.total_cents);
-    const incomingStatus = (payload.status as string | undefined) ?? "closed";
-    const status = incomingStatus === "paid" ? "closed" :
-      incomingStatus === "void" ? "voided" : incomingStatus;
+    const incomingStatus = payload.status;
+    const status = incomingStatus === "paid"
+      ? "closed"
+      : incomingStatus === "void"
+      ? "voided"
+      : incomingStatus;
     // Timestamps and shapes are checked here so a bad value is a 400 the gateway does not
     // retry, not a Postgres type error surfacing as a 500.
     const isIsoTimestamp = (value: unknown): value is string =>
-      typeof value === "string" && /^\d{4}-\d{2}-\d{2}/.test(value) && !Number.isNaN(Date.parse(value));
+      typeof value === "string" && /^\d{4}-\d{2}-\d{2}/.test(value) &&
+      !Number.isNaN(Date.parse(value));
     const guestCount = payload.guest_count ?? 1;
     const openedAt = payload.opened_at || new Date().toISOString();
     const closedAtInput = payload.closed_at ?? null;
@@ -229,13 +274,17 @@ async function handleRequest(req: Request): Promise<Response> {
     const tableLabel = freeText(payload.table_label);
     const serverName = freeText(payload.server_name);
     const guestName = freeText(payload.guest_name);
-    if (tableLabel === "invalid" || serverName === "invalid" || guestName === "invalid") {
+    if (
+      tableLabel === "invalid" || serverName === "invalid" ||
+      guestName === "invalid"
+    ) {
       return jsonResponse({ error: "invalid_check_fields" }, 400);
     }
     if (
       subtotal === null || tax === null || tip === null || total === null ||
-      !["open", "closed", "voided"].includes(status) ||
-      typeof guestCount !== "number" || !Number.isInteger(guestCount) || guestCount < 0 || guestCount > 100_000 ||
+      typeof status !== "string" || !["open", "closed", "voided"].includes(status) ||
+      typeof guestCount !== "number" || !Number.isInteger(guestCount) ||
+      guestCount < 0 || guestCount > 100_000 ||
       !isIsoTimestamp(openedAt) ||
       (closedAtInput !== null && !isIsoTimestamp(closedAtInput)) ||
       !Array.isArray(menuItems)
@@ -245,110 +294,139 @@ async function handleRequest(req: Request): Promise<Response> {
 
     // A closed/paid check is final: a replayed or late webhook must not rewrite its totals.
     // Redelivery of the same close event is expected, so acknowledge it instead of erroring.
-    const { data: existingCheck, error: existingError } = await serviceClient
-      .from("pos_checks")
-      .select("status, closed_at")
-      .eq("venue_id", venueId)
-      .eq("provider", "toast")
-      .eq("external_check_id", externalCheckId)
-      .maybeSingle();
-    if (existingError) {
-      return jsonResponse({ error: "failed_to_read_check" }, 500);
-    }
-    // A void that arrives after the close is honoured: it is the refund/cancel of a closed check.
-    const isVoidAfterClose = status === "voided" && existingCheck?.status === "closed";
-    if (existingCheck && existingCheck.closed_at && existingCheck.status !== "open" && !isVoidAfterClose) {
-      return jsonResponse({ ok: true, external_check_id: externalCheckId, ignored: "check_already_closed" });
-    }
-
-    // A closed or voided check must carry a close time. Fall back to the stored one (a void
-    // may omit it) so a null closed_at is never written for a final check.
-    const closedAt = (closedAtInput as string | null) ?? existingCheck?.closed_at ?? null;
-    if (status !== "open" && !closedAt) {
-      return jsonResponse({ error: "missing_closed_at" }, 400);
-    }
-
-    const checkRow = {
-      venue_id: venueId,
-      provider: "toast",
-      external_check_id: externalCheckId,
-      table_label: tableLabel,
-      server_name: serverName,
-      guest_name: guestName,
-      guest_count: guestCount,
-      opened_at: openedAt,
-      closed_at: closedAt,
-      subtotal_cents: subtotal,
-      tax_cents: tax,
-      tip_cents: tip,
-      total_cents: total,
-      status,
-      menu_items: menuItems,
-      raw_payload: payload,
-      updated_at: new Date().toISOString(),
-    };
-
-    if (existingCheck) {
-      // An update only overwrites what the webhook actually sent. The defaults above (0 cents,
-      // guest_count 1, opened_at now, no menu items) exist for a first insert; applied to an
-      // existing row they would wipe it, e.g. a bare `{status: "void"}` after a close zeroed
-      // the totals and emptied the items.
-      const sent = (key: string) => payload[key] !== undefined && payload[key] !== null;
-      const updateRow: Record<string, unknown> = {
-        status,
-        closed_at: closedAt,
-        raw_payload: payload,
-        updated_at: checkRow.updated_at,
-      };
-      // Payload keys and column names are the same for these fields.
-      const optionalColumns = [
-        "table_label",
-        "server_name",
-        "guest_name",
-        "guest_count",
-        "opened_at",
-        "subtotal_cents",
-        "tax_cents",
-        "tip_cents",
-        "total_cents",
-        "menu_items",
-      ] as const;
-      for (const column of optionalColumns) {
-        if (sent(column)) updateRow[column] = checkRow[column];
-      }
-
-      // Atomic conditional update: only update if the row is still in an editable state
-      // (open, or closed when applying a void-after-close), preventing a concurrent stale
-      // webhook from overwriting a finalized check.
-      const allowedPriorStatus = isVoidAfterClose ? "closed" : "open";
-      const { data: updatedRows, error: updateError } = await serviceClient
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const { data: existingCheck, error: existingError } = await serviceClient
         .from("pos_checks")
-        .update(updateRow)
+        .select("status, closed_at")
         .eq("venue_id", venueId)
         .eq("provider", "toast")
         .eq("external_check_id", externalCheckId)
-        .eq("status", allowedPriorStatus)
-        .select("external_check_id");
-      if (updateError) {
-        console.error("toast-pos: pos_checks update failed", updateError);
-        return jsonResponse({ error: "failed_to_upsert_check" }, 500);
+        .maybeSingle();
+      if (existingError) {
+        return jsonResponse({ error: "failed_to_read_check" }, 500);
       }
-      if (!updatedRows || updatedRows.length === 0) {
-        return jsonResponse({ ok: true, external_check_id: externalCheckId, ignored: "check_already_closed" });
+      // A void that arrives after the close is honoured: it is the refund/cancel of a closed check.
+      const isVoidAfterClose = status === "voided" &&
+        existingCheck?.status === "closed";
+      if (
+        existingCheck && existingCheck.closed_at &&
+        existingCheck.status !== "open" && !isVoidAfterClose
+      ) {
+        return jsonResponse({
+          ok: true,
+          external_check_id: externalCheckId,
+          ignored: "check_already_closed",
+        });
       }
-    } else {
-      const { error: insertError } = await serviceClient.from("pos_checks").insert(checkRow);
-      if (insertError) {
-        if (insertError.code === "23505") {
-          // Concurrent insert won the race; let the gateway retry against the persisted row.
-          return jsonResponse({ error: "concurrent_check_update" }, 409);
-        }
-        console.error("toast-pos: pos_checks insert failed", insertError);
-        return jsonResponse({ error: "failed_to_upsert_check" }, 500);
-      }
-    }
 
-    return jsonResponse({ ok: true, external_check_id: externalCheckId });
+      // A closed or voided check must carry a close time. Fall back to the stored one (a void
+      // may omit it) so a null closed_at is never written for a final check.
+      const closedAt = (closedAtInput as string | null) ??
+        existingCheck?.closed_at ?? null;
+      if (status !== "open" && !closedAt) {
+        return jsonResponse({ error: "missing_closed_at" }, 400);
+      }
+
+      const sent = (key: string) =>
+        payload[key] !== undefined && payload[key] !== null;
+      if (
+        status === "closed" &&
+        !["subtotal_cents", "tax_cents", "tip_cents", "total_cents"].every(sent)
+      ) {
+        return jsonResponse({ error: "missing_final_totals" }, 400);
+      }
+
+      const checkRow = {
+        venue_id: venueId,
+        provider: "toast",
+        external_check_id: externalCheckId,
+        table_label: tableLabel,
+        server_name: serverName,
+        guest_name: guestName,
+        guest_count: guestCount,
+        opened_at: openedAt,
+        closed_at: closedAt,
+        subtotal_cents: subtotal,
+        tax_cents: tax,
+        tip_cents: tip,
+        total_cents: total,
+        status,
+        menu_items: menuItems,
+        raw_payload: payload,
+        updated_at: new Date().toISOString(),
+      };
+
+      if (existingCheck) {
+        // An update only overwrites what the webhook actually sent. The defaults above (0 cents,
+        // guest_count 1, opened_at now, no menu items) exist for a first insert; applied to an
+        // existing row they would wipe it, e.g. a bare `{status: "void"}` after a close zeroed
+        // the totals and emptied the items.
+        const updateRow: Record<string, unknown> = {
+          status,
+          closed_at: closedAt,
+          raw_payload: payload,
+          updated_at: checkRow.updated_at,
+        };
+        // Payload keys and column names are the same for these fields.
+        const optionalColumns = [
+          "table_label",
+          "server_name",
+          "guest_name",
+          "guest_count",
+          "opened_at",
+          "subtotal_cents",
+          "tax_cents",
+          "tip_cents",
+          "total_cents",
+          "menu_items",
+        ] as const;
+        for (const column of optionalColumns) {
+          if (sent(column)) updateRow[column] = checkRow[column];
+        }
+
+        // Atomic conditional update: only update if the row is still in an editable state
+        // (open, or closed when applying a void-after-close), preventing a concurrent stale
+        // webhook from overwriting a finalized check.
+        const allowedPriorStatus = isVoidAfterClose ? "closed" : "open";
+        const { data: updatedRows, error: updateError } = await serviceClient
+          .from("pos_checks")
+          .update(updateRow)
+          .eq("venue_id", venueId)
+          .eq("provider", "toast")
+          .eq("external_check_id", externalCheckId)
+          .eq("status", allowedPriorStatus)
+          .select("external_check_id");
+        if (updateError) {
+          console.error("toast-pos: pos_checks update failed", updateError);
+          return jsonResponse({ error: "failed_to_upsert_check" }, 500);
+        }
+        if (!updatedRows || updatedRows.length === 0) {
+          // A void that raced with a close must be retried against the finalized row.
+          if (status === "voided" && allowedPriorStatus === "open") {
+            continue;
+          }
+          return jsonResponse({
+            ok: true,
+            external_check_id: externalCheckId,
+            ignored: "check_already_closed",
+          });
+        }
+      } else {
+        const { error: insertError } = await serviceClient.from("pos_checks")
+          .insert(checkRow);
+        if (insertError) {
+          if (insertError.code === "23505") {
+            // Concurrent insert won the race; let the gateway retry against the persisted row.
+            continue;
+          }
+          console.error("toast-pos: pos_checks insert failed", insertError);
+          return jsonResponse({ error: "failed_to_upsert_check" }, 500);
+        }
+      }
+
+      return jsonResponse({ ok: true, external_check_id: externalCheckId });
+    }
+    return jsonResponse({ error: "concurrent_check_update" }, 409);
   }
 
   // No verified Toast delivery worker exists for legacy menu commands.

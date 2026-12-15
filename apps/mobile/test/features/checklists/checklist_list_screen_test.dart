@@ -45,6 +45,7 @@ class _FakeChecklistsRepository implements ChecklistsRepository {
   @override
   Future<void> setItemChecked({
     required String itemId,
+    required String businessDate,
     required bool checked,
   }) async {}
 

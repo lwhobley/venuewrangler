@@ -272,13 +272,18 @@ class ScheduleListScreen extends ConsumerWidget {
             ),
             FilledButton(
               onPressed: () {
-                if (!end.isAfter(start) ||
+                final startInstant = clock.instant(start);
+                final endInstant = clock.instant(end);
+                if (!clock.wall(startInstant).isAtSameMomentAs(start) ||
+                    !clock.wall(endInstant).isAtSameMomentAs(end) ||
+                    !endInstant.isAfter(startInstant) ||
+                    !end.isAfter(start) ||
                     start.year < clock.now.year ||
                     start.year > clock.now.year + 1) {
                   ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(
                       content: Text(
-                        'Choose a current or upcoming date and an end after the start.',
+                        'Choose valid venue times on a current or upcoming date, with an end after the start.',
                       ),
                     ),
                   );
@@ -336,6 +341,15 @@ class ScheduleListScreen extends ConsumerWidget {
       };
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(message)));
+    } catch (_) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Could not save the shift. Check the schedule before retrying.',
+          ),
+        ),
+      );
     }
   }
 

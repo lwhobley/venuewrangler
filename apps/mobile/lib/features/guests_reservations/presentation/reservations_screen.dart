@@ -1,3 +1,4 @@
+import 'package:uuid/uuid.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -366,6 +367,7 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
   ) async {
     final clock = VenueClock(timezone);
     if (!ensureSupported(context, clock)) return;
+    final requestId = const Uuid().v4();
     final nameCtrl = TextEditingController();
     final partyCtrl = TextEditingController(text: '2');
     final phoneCtrl = TextEditingController();
@@ -472,6 +474,7 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
                         await ref
                             .read(guestsReservationsRepositoryProvider)
                             .createReservation(
+                              requestId: requestId,
                               venueId: venueId,
                               guestName: name,
                               partySize: party,

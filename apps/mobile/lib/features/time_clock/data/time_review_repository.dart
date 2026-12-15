@@ -56,7 +56,8 @@ String hoursCsv(
         e.userId,
         format(e.clockInAt),
         e.clockOutAt == null ? '' : format(e.clockOutAt!),
-        (e.workedDuration.inMinutes / 60).toStringAsFixed(2),
+        (e.workedDuration.inMicroseconds / Duration.microsecondsPerHour)
+            .toStringAsFixed(2),
         e.isOpen ? 'Open - provisional' : 'Closed',
       ].map(cell).join(','),
   ].join('\r\n');

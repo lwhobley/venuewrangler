@@ -46,6 +46,7 @@ class _ChecklistCompletionScreenState
   /// Ticks sent to the server but not yet seen on the live stream, so the box responds at
   /// once. An entry is dropped when the stream agrees, or reverted if the save fails.
   final Map<String, bool> _pending = {};
+  final _writing = <String>{};
   bool _submitting = false;
 
   Map<String, ChecklistItemCheck> get _live =>
@@ -56,27 +57,55 @@ class _ChecklistCompletionScreenState
       _pending[itemId] ?? live.containsKey(itemId);
 
   Future<void> _toggle(String itemId, bool checked) async {
-    setState(() => _pending[itemId] = checked);
+    final date = ref.read(checklistBusinessDateProvider(widget.templateId));
+    final businessDate = date.valueOrNull;
+    if (_writing.contains(itemId) || date.isLoading || businessDate == null) {
+      return;
+    }
+    setState(() {
+      _writing.add(itemId);
+      _pending[itemId] = checked;
+    });
     try {
-      await ref
-          .read(checklistsRepositoryProvider)
-          .setItemChecked(itemId: itemId, checked: checked);
+      await ref.read(checklistsRepositoryProvider).setItemChecked(
+        itemId: itemId,
+        businessDate: businessDate,
+        checked: checked,
+      );
       if (!mounted) return;
       // The stream normally confirms within moments; if it already has, stop overriding.
       if (_live.containsKey(itemId) == checked) {
         setState(() => _pending.remove(itemId));
       }
-    } catch (_) {
+    } on PostgrestException catch (error) {
       if (!mounted) return;
-      setState(() => _pending.remove(itemId));
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            "Couldn't save that checkmark. Check your connection and try again.",
+      if (error.code == '40001') {
+        ref.invalidate(checklistBusinessDateProvider(widget.templateId));
+        setState(() => _pending.clear());
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('A new business day started. Check the item again.'),
           ),
-        ),
-      );
+        );
+      } else {
+        _showToggleFailure(itemId);
+      }
+    } catch (_) {
+      if (mounted) _showToggleFailure(itemId);
+    } finally {
+      if (mounted) setState(() => _writing.remove(itemId));
     }
+  }
+
+  void _showToggleFailure(String itemId) {
+    setState(() => _pending.remove(itemId));
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          "Couldn't save that checkmark. Check your connection and try again.",
+        ),
+      ),
+    );
   }
 
   String _checkedByLine(
@@ -173,7 +202,9 @@ class _ChecklistCompletionScreenState
                           null => null,
                         },
                   value: _isChecked(item.id, live),
-                  onChanged: (checked) => _toggle(item.id, checked ?? false),
+                  onChanged: _writing.contains(item.id)
+                      ? null
+                      : (checked) => _toggle(item.id, checked ?? false),
                 ),
               Padding(
                 padding: const EdgeInsets.all(16),

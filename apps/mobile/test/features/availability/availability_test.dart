@@ -53,6 +53,7 @@ class _FakeAvailabilityRepository implements AvailabilityRepository {
   @override
   Future<List<StaffAvailability>> listVenueAvailability({
     required String venueId,
+    String? staffId,
     required DateTime fromDate,
     required DateTime toDate,
   }) async {

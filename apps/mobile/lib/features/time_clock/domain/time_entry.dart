@@ -113,7 +113,7 @@ class TimeEntry {
     final clippedEnd = end.isBefore(to) ? end : to;
     if (!clippedEnd.isAfter(start)) return 0;
 
-    var minutes = clippedEnd.difference(start).inMinutes;
+    var worked = clippedEnd.difference(start);
     for (final b in breaks) {
       if (b.type != 'unpaid') continue;
       final bStart = b.startAt;
@@ -121,10 +121,10 @@ class TimeEntry {
       final overlapStart = bStart.isAfter(start) ? bStart : start;
       final overlapEnd = bEnd.isBefore(clippedEnd) ? bEnd : clippedEnd;
       if (overlapEnd.isAfter(overlapStart)) {
-        minutes -= overlapEnd.difference(overlapStart).inMinutes;
+        worked -= overlapEnd.difference(overlapStart);
       }
     }
-    return minutes < 0 ? 0 : minutes;
+    return worked.isNegative ? 0 : worked.inMinutes;
   }
 
   TimeBreak? get activeBreak => breaks.cast<TimeBreak?>().firstWhere(

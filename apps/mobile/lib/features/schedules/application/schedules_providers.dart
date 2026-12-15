@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/network/supabase_providers.dart';
@@ -12,15 +14,32 @@ final schedulesRepositoryProvider = Provider<SchedulesRepository>((ref) {
 
 final shiftsForVenueProvider =
     FutureProvider.autoDispose.family<List<Shift>, String>((ref, venueId) {
+  ref.listen(_shiftChangesForVenueProvider(venueId), (_, next) {
+    if (next.hasValue) ref.invalidateSelf();
+  });
+  return ref.watch(schedulesRepositoryProvider).fetchShiftsForVenue(venueId);
+});
+
+final _shiftChangesForVenueProvider =
+    StreamProvider.autoDispose.family<int, String>((ref, venueId) {
   final repo = ref.watch(schedulesRepositoryProvider);
-  if (repo is SupabaseSchedulesRepository) {
-    final changes =
-        repo.watchShifts(venueId).listen((_) => ref.invalidateSelf());
-    ref.onDispose(() {
-      changes.cancel();
+  if (repo is! SupabaseSchedulesRepository) return const Stream.empty();
+
+  final events = StreamController<int>();
+  Timer? debounce;
+  var generation = 0;
+  final changes = repo.watchShifts(venueId).listen((_) {
+    debounce?.cancel();
+    debounce = Timer(const Duration(milliseconds: 250), () {
+      events.add(++generation);
     });
-  }
-  return repo.fetchShiftsForVenue(venueId);
+  });
+  ref.onDispose(() {
+    debounce?.cancel();
+    unawaited(changes.cancel());
+    unawaited(events.close());
+  });
+  return events.stream;
 });
 
 final scheduleRosterForVenueProvider = FutureProvider.autoDispose

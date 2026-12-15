@@ -4,6 +4,7 @@ import '../../../core/errors/app_error.dart';
 import '../../../core/errors/transport_failure.dart';
 import '../../../core/errors/unapplied_update.dart';
 import '../../ai/data/ai_repository.dart';
+import '../../ai/domain/ai_models.dart';
 import '../domain/shift_insight.dart';
 
 abstract interface class InsightsRepository {
@@ -21,10 +22,15 @@ abstract interface class InsightsRepository {
     required String body,
   });
 
-  Future<List<ShiftInsight>> generateAndSaveShiftInsights({
+  Future<ShiftInsightsResult> generateShiftInsights({
+    required String venueId,
+    required String shiftContext,
+  });
+
+  Future<void> publishShiftInsights({
     required String venueId,
     String? shiftId,
-    required String shiftContext,
+    required List<ShiftInsightItem> insights,
   });
 
   Future<void> deleteInsight({required String insightId});
@@ -102,20 +108,25 @@ class SupabaseInsightsRepository implements InsightsRepository {
   }
 
   @override
-  Future<List<ShiftInsight>> generateAndSaveShiftInsights({
+  Future<ShiftInsightsResult> generateShiftInsights({
+    required String venueId,
+    required String shiftContext,
+  }) =>
+      _aiRepository.generateShiftInsights(
+        venueId: venueId,
+        context: shiftContext,
+      );
+
+  @override
+  Future<void> publishShiftInsights({
     required String venueId,
     String? shiftId,
-    required String shiftContext,
+    required List<ShiftInsightItem> insights,
   }) async {
-    final aiResult = await _aiRepository.generateShiftInsights(
-      venueId: venueId,
-      context: shiftContext,
-    );
-
-    if (aiResult.insights.isEmpty) return [];
+    if (insights.isEmpty) return;
     try {
-      final rows = await _client.from('shift_insights').insert([
-        for (final item in aiResult.insights)
+      await _client.from('shift_insights').insert([
+        for (final item in insights)
           {
             'venue_id': venueId,
             if (shiftId != null) 'shift_id': shiftId,
@@ -123,8 +134,7 @@ class SupabaseInsightsRepository implements InsightsRepository {
             'title': item.title,
             'body': item.body,
           },
-      ]).select();
-      return rows.map(ShiftInsight.fromJson).toList();
+      ]);
     } on PostgrestException catch (e) {
       throw _mapPostgrestException(e);
     } catch (error) {

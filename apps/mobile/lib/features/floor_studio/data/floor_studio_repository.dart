@@ -49,9 +49,27 @@ class SupabaseFloorStudioRepository implements FloorStudioRepository {
 
   @override
   Future<void> saveLayout(FloorStudioLayout layout) async {
-    await _client
-        .from('floor_plan_studio_layouts')
-        .upsert(layout.toUpsertJson(), onConflict: 'floor_plan_id');
+    final table = _client.from('floor_plan_studio_layouts');
+    const stale = 'This layout changed. Reload it before saving.';
+    if (layout.id == null) {
+      try {
+        await table.insert(layout.toUpsertJson());
+      } on PostgrestException catch (error) {
+        if (error.code == '23505') throw const FormatException(stale);
+        rethrow;
+      }
+      return;
+    }
+    final version = layout.updatedAt;
+    if (version == null) throw const FormatException(stale);
+    final updated = await table
+        .update(layout.toUpsertJson())
+        .eq('id', layout.id!)
+        .eq('venue_id', layout.venueId)
+        .eq('updated_at', version.toUtc().toIso8601String())
+        .select('id')
+        .maybeSingle();
+    if (updated == null) throw const FormatException(stale);
   }
 
   @override

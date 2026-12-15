@@ -51,6 +51,7 @@ abstract interface class InventoryRepository {
   });
   Future<String> startCount(
     String venueId, {
+    required String requestId,
     required String type,
     String? areaId,
     String? categoryId,
@@ -325,6 +326,7 @@ class SupabaseInventoryRepository implements InventoryRepository {
   @override
   Future<String> startCount(
     String venueId, {
+    required String requestId,
     required String type,
     String? areaId,
     String? categoryId,
@@ -332,8 +334,9 @@ class SupabaseInventoryRepository implements InventoryRepository {
     String? notes,
   }) async =>
       await _client.rpc(
-        'inventory_start_count',
+        'inventory_start_count_once',
         params: {
+          'p_request_id': requestId,
           'p_venue': venueId,
           'p_type': type,
           'p_area': areaId,

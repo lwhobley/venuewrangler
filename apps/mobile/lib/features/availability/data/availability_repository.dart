@@ -16,6 +16,7 @@ abstract interface class AvailabilityRepository {
   /// `[fromDate, toDate]` (inclusive). Requires supervisor/manager/admin role.
   Future<List<StaffAvailability>> listVenueAvailability({
     required String venueId,
+    String? staffId,
     required DateTime fromDate,
     required DateTime toDate,
   });
@@ -79,25 +80,30 @@ class SupabaseAvailabilityRepository implements AvailabilityRepository {
   @override
   Future<List<StaffAvailability>> listVenueAvailability({
     required String venueId,
+    String? staffId,
     required DateTime fromDate,
     required DateTime toDate,
   }) async {
-    final rows = await _client
+    var query = _client
         .from('staff_availability')
         .select()
         .eq('venue_id', venueId)
         .gte('availability_date', formatIsoDate(fromDate))
-        .lte('availability_date', formatIsoDate(toDate))
-        .order('availability_date', ascending: true);
+        .lte('availability_date', formatIsoDate(toDate));
+    if (staffId != null) query = query.eq('user_id', staffId);
 
-    return rows
-        .map(
-          (row) => StaffAvailability.tryFromJson(
-            Map<String, dynamic>.from(row as Map),
-          ),
-        )
-        .whereType<StaffAvailability>()
-        .toList(growable: false);
+    const pageSize = 500;
+    final entries = <StaffAvailability>[];
+    for (var offset = 0;; offset += pageSize) {
+      final rows = await query
+          .order('availability_date')
+          .order('user_id')
+          .range(offset, offset + pageSize - 1);
+      entries.addAll(
+        rows.map(StaffAvailability.tryFromJson).whereType<StaffAvailability>(),
+      );
+      if (rows.length < pageSize) return entries;
+    }
   }
 
   @override

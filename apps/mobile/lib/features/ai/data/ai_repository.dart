@@ -199,6 +199,9 @@ AppError mapAiFunctionException(FunctionException error) {
     'rate_limited' => const AiUnavailableError(
         'Too many AI requests in a short time. Wait a few minutes and try again.',
       ),
+    'ai_response_truncated' => const AiUnavailableError(
+        'The response was too large. Shorten the input or split it into smaller parts.',
+      ),
     'ai_provider_not_configured' ||
     'ai_provider_call_failed' ||
     'ai_response_not_valid_json' =>

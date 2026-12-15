@@ -34,6 +34,7 @@ class _RecordingRepo implements FloorRepository {
     required List<EditorTable> created,
     required List<EditorTable> updated,
     required List<String> removedIds,
+    required Map<String, EditorTable> baseLayout,
   }) async {
     this.created = created;
     this.updated = updated;
@@ -210,6 +211,36 @@ void main() {
 
     await fresh.discardDraft('plan');
     expect(await fresh.hasDraft('plan'), isFalse);
+  });
+
+  test('restoring a draft preserves newer changes to untouched tables',
+      () async {
+    final editor = _controller();
+    editor.moveTo('a', 300, 300);
+    await editor.saveDraft('plan');
+
+    final fresh = FloorEditorController(userId: 'user-a')
+      ..load(
+        live: [_live('a', 'T1'), _live('b', 'New label')],
+        planWidth: 1000,
+        planHeight: 800,
+      );
+    expect(await fresh.restoreDraft('plan'), isTrue);
+    expect(fresh.state.tables.first.x, 300);
+    expect(fresh.state.tables.last.label, 'New label');
+  });
+
+  test('restoring a draft rejects overlapping edits and keeps the draft',
+      () async {
+    final editor = _controller();
+    editor.moveTo('a', 300, 300);
+    await editor.saveDraft('plan');
+
+    final fresh = FloorEditorController(userId: 'user-a')
+      ..load(live: [_live('a', 'New label')], planWidth: 1000, planHeight: 800);
+    await expectLater(fresh.restoreDraft('plan'), throwsStateError);
+    expect(fresh.state.tables.single.label, 'New label');
+    expect(await fresh.hasDraft('plan'), isTrue);
   });
 
   test('drafts are keyed by user so another account never restores them',

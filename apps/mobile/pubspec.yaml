@@ -51,7 +51,6 @@ dependencies:
   # lockfile transitively; declared directly because the app imports it).
   crypto: ^3.0.8
 
-  cupertino_icons: ^2.0.0
 
   # Android push token acquisition only — iOS uses native APNs directly (see
   # ios/Runner/PushNotificationsPlugin.swift) via notifications-send's APNS_KEY/APNS_KEY_ID/
@@ -95,45 +94,23 @@ flutter:
     - assets/three/lib/addons/controls/
     - assets/three/lib/addons/loaders/
     - assets/three/lib/addons/utils/
-    - assets/three/models/antique_ceramic_vase_01/
-    - assets/three/models/antique_ceramic_vase_01/textures/
     - assets/backgrounds/
     - assets/three/models/ArmChair_01/
     - assets/three/models/ArmChair_01/textures/
-    - assets/three/models/bar_chair_round_01/
-    - assets/three/models/bar_chair_round_01/textures/
-    - assets/three/models/brass_candleholders/
-    - assets/three/models/brass_candleholders/textures/
-    - assets/three/models/brass_goblets/
-    - assets/three/models/brass_goblets/textures/
     - assets/three/models/brass_vase_02/
     - assets/three/models/brass_vase_02/textures/
-    - assets/three/models/carrot_cake/
-    - assets/three/models/carrot_cake/textures/
     - assets/three/models/ceramic_vase_01/
     - assets/three/models/ceramic_vase_01/textures/
     - assets/three/models/Chandelier_01/
     - assets/three/models/Chandelier_01/textures/
-    - assets/three/models/Chandelier_02/
-    - assets/three/models/Chandelier_02/textures/
-    - assets/three/models/Chandelier_03/
-    - assets/three/models/Chandelier_03/textures/
     - assets/three/models/CheeseBox_01/
     - assets/three/models/CheeseBox_01/textures/
-    - assets/three/models/chinese_chandelier/
-    - assets/three/models/chinese_chandelier/textures/
     - assets/three/models/CoffeeTable_01/
     - assets/three/models/CoffeeTable_01/textures/
     - assets/three/models/croissant/
     - assets/three/models/croissant/textures/
-    - assets/three/models/dining_table/
-    - assets/three/models/dining_table/textures/
     - assets/three/models/fern_02/
     - assets/three/models/fern_02/textures/
-    - assets/three/models/flower_gazania/
-    - assets/three/models/flower_gazania/textures/
-    - assets/three/models/lantern_chandelier_01/
-    - assets/three/models/lantern_chandelier_01/textures/
     - assets/three/models/ornate_mirror_01/
     - assets/three/models/ornate_mirror_01/textures/
     - assets/three/models/Ottoman_01/
@@ -144,11 +121,7 @@ flutter:
     - assets/three/models/Sofa_01/textures/
     - assets/three/models/strawberry_chocolate_cake/
     - assets/three/models/strawberry_chocolate_cake/textures/
-    - assets/three/models/tea_set_01/
-    - assets/three/models/tea_set_01/textures/
     - assets/three/models/wine_bottles_01/
     - assets/three/models/wine_bottles_01/textures/
-    - assets/three/models/wooden_cutting_board/
-    - assets/three/models/wooden_cutting_board/textures/
     - assets/three/models/WoodenTable_02/
     - assets/three/models/WoodenTable_02/textures/

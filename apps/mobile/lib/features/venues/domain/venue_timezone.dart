@@ -308,13 +308,8 @@ class VenueTimezone {
     final aprFirstSunday = _nthSundayOfMonth(year, 4, 1);
     final dstEnd = DateTime.utc(year, 4, aprFirstSunday - 1, 16);
 
-    // Southern hemisphere: DST spans calendar year boundary (Oct through Apr)
-    if (utc.month >= 10) {
-      return !utc.isBefore(dstStart);
-    } else if (utc.month <= 4) {
-      return utc.isBefore(dstEnd);
-    }
-    return false;
+    // When October 1 is a Sunday, the transition is still September in UTC.
+    return !utc.isBefore(dstStart) || utc.isBefore(dstEnd);
   }
 
   /// New Zealand: last Sunday in September (02:00 NZST = 14:00 UTC the day before) to the first

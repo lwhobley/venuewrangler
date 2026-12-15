@@ -102,9 +102,10 @@ class SupabaseTasksRepository implements TasksRepository {
     if (rows.isNotEmpty) return true;
     final current = await _client
         .from('operational_tasks')
-        .select('updated_at')
+        .select('updated_at,status')
         .eq('id', taskId)
         .maybeSingle();
+    if (current?['status'] == status.toDb()) return true;
     if (current != null &&
         DateTime.parse(current['updated_at'] as String)
             .isAtSameMomentAs(expectedUpdatedAt)) {

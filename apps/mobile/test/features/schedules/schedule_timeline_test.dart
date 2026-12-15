@@ -223,6 +223,8 @@ void main() {
     await gesture.up();
     await tester.pumpAndSettle();
 
+    await tester.tap(find.text('Schedule anyway'));
+    await tester.pumpAndSettle();
     expect(repo.calls, hasLength(1));
     final call = repo.calls.single;
     expect(call['staffId'], 'bob');
@@ -335,6 +337,8 @@ void main() {
       expect(find.textContaining('6p–10p'), findsWidgets);
 
       await dragShift(tester);
+      await tester.tap(find.text('Schedule anyway'));
+      await tester.pumpAndSettle();
 
       final saved = repo.calls.single['start']! as DateTime;
       expect(saved.isUtc, isTrue);

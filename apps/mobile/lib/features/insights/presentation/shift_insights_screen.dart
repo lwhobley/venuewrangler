@@ -359,10 +359,58 @@ class _GenerateInsightsDialogState
     final container = ProviderScope.containerOf(context, listen: false);
     try {
       final repo = ref.read(insightsRepositoryProvider);
-      await repo.generateAndSaveShiftInsights(
+      final generated = await repo.generateShiftInsights(
+        venueId: widget.venueId,
+        shiftContext: text,
+      );
+      if (!mounted) return;
+      if (generated.insights.isEmpty) {
+        setState(() {
+          _errorMessage = 'No insights were generated.';
+          _isGenerating = false;
+        });
+        return;
+      }
+
+      setState(() => _isGenerating = false);
+      final publish = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Review shift insights'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Published insights are visible to all venue staff.',
+                ),
+                for (final insight in generated.insights)
+                  ListTile(
+                    title: Text(insight.title),
+                    subtitle: Text(insight.body),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Back'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Publish to venue'),
+            ),
+          ],
+        ),
+      );
+      if (publish != true || !mounted) return;
+      setState(() => _isGenerating = true);
+      await repo.publishShiftInsights(
         venueId: widget.venueId,
         shiftId: widget.shiftId,
-        shiftContext: text,
+        insights: generated.insights,
       );
 
       if (widget.shiftId != null) {
@@ -379,7 +427,7 @@ class _GenerateInsightsDialogState
         Navigator.of(context).pop();
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Shift insights generated successfully.'),
+            content: Text('Shift insights published.'),
           ),
         );
       }

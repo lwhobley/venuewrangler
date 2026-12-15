@@ -129,7 +129,7 @@ async function handle(req: Request): Promise<Response> {
       console.error("issue_punch_nonce failed", error);
       return json({ error: "challenge_unavailable" }, 503);
     }
-    return json({ nonce, expires_in: 120, mode: attestationMode() });
+    return json({ nonce, expires_in: 120, server_time_ms: Date.now(), mode: attestationMode() });
   }
 
   if (body.action !== "punch") return json({ error: "unknown_action" }, 400);

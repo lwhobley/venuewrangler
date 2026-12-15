@@ -54,13 +54,29 @@ async function revokeAbandonedPending(
   try {
     const { data: rows } = await serviceClient
       .from("oauth_pending_connections")
-      .select("id, venue_id, encrypted_access_token, encrypted_refresh_token")
+      .select("id, venue_id, external_account_id, encrypted_access_token, encrypted_refresh_token")
       .eq("provider", provider)
       .is("consumed_at", null)
       .lt("created_at", new Date(Date.now() - ABANDONED_PENDING_AFTER_MS).toISOString())
       .limit(20);
     for (const row of rows ?? []) {
       try {
+        if (provider === "quickbooks" && row.external_account_id) {
+          const { data: active, error } = await serviceClient
+            .from("payroll_connections")
+            .select("venue_id")
+            .eq("provider", provider)
+            .eq("external_account_id", row.external_account_id)
+            .eq("status", "connected")
+            .limit(1);
+          if (error) continue;
+          // An abandoned consent for the same company may share the live grant.
+          if (active?.length) {
+            await serviceClient.from("oauth_pending_connections").delete()
+              .eq("id", row.id).is("consumed_at", null);
+            continue;
+          }
+        }
         const context = { venueId: row.venue_id as string, provider };
         const accessToken = await decryptToken(row.encrypted_access_token as string, encryptionKey, context);
         const refreshToken = row.encrypted_refresh_token
@@ -298,17 +314,24 @@ async function previousGrantDiffers(
   serviceClient: SupabaseClient,
   venueId: string,
   provider: OAuthProvider,
-  next: { encrypted_access_token: string; encrypted_refresh_token: string | null },
+  next: {
+    external_account_id?: string | null;
+    encrypted_access_token: string;
+    encrypted_refresh_token: string | null;
+  },
   encryptionKey: string,
 ): Promise<boolean> {
   try {
     const { data: previous, error } = await serviceClient
       .from("payroll_connections")
-      .select("encrypted_access_token, encrypted_refresh_token")
+      .select("external_account_id, encrypted_access_token, encrypted_refresh_token")
       .eq("venue_id", venueId)
       .eq("provider", provider)
       .maybeSingle();
     if (error || !previous?.encrypted_access_token) return false; // nothing to revoke
+
+    if (provider === "quickbooks" && next.external_account_id &&
+      previous.external_account_id === next.external_account_id) return false;
 
     const context = { venueId, provider };
     const [oldAccess, newAccess] = await Promise.all([

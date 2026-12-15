@@ -110,7 +110,9 @@ void main() {
       final client = _client(
         (body) async {
           bodies.add(body);
-          if (body['action'] == 'challenge') return {'nonce': 'N' * 43};
+          if (body['action'] == 'challenge') {
+            return {'nonce': 'N' * 43, 'server_time_ms': 1792238700000};
+          }
           return {'status': 'verified', 'entry': _entryJson()};
         },
         proofs,
@@ -125,7 +127,9 @@ void main() {
       expect(bodies[1]['payload_json'], proofs.payloads.single);
       expect(bodies[1]['platform'], 'ios');
       expect(bodies[1]['evidence'], {'key_id': 'k1', 'assertion': 'QQ=='});
-      expect((jsonDecode(proofs.payloads.single) as Map)['nonce'], 'N' * 43);
+      final signedPayload = jsonDecode(proofs.payloads.single) as Map;
+      expect(signedPayload['nonce'], 'N' * 43);
+      expect(signedPayload['ts'], 1792238700000);
     },
   );
 

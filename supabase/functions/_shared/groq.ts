@@ -109,7 +109,7 @@ export async function callGroqJson(opts: {
     } catch {
       // Non-JSON error body: no usage to bill.
     }
-    throw new GroqCallError(`Groq API error (${response.status}): ${body}`, response.status, usage);
+    throw new GroqCallError(`Groq API error (${response.status})`, response.status, usage);
   }
 
   const data = await response.json();

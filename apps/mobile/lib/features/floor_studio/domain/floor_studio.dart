@@ -256,6 +256,7 @@ StudioObject? studioObjectAt(List<StudioObject> objects, double px, double py) {
 class FloorStudioLayout {
   const FloorStudioLayout({
     this.id,
+    this.updatedAt,
     required this.venueId,
     required this.floorPlanId,
     required this.widthFeet,
@@ -269,6 +270,7 @@ class FloorStudioLayout {
   });
 
   final String? id;
+  final DateTime? updatedAt;
   final String venueId;
   final String floorPlanId;
   final double widthFeet;
@@ -288,6 +290,7 @@ class FloorStudioLayout {
   factory FloorStudioLayout.fromJson(Map<String, dynamic> json) =>
       FloorStudioLayout(
         id: json['id'] as String,
+        updatedAt: DateTime.tryParse(json['updated_at'] as String? ?? ''),
         venueId: json['venue_id'] as String,
         floorPlanId: json['floor_plan_id'] as String,
         widthFeet: _studioDimension(json['width_feet']),

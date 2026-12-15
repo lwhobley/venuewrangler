@@ -26,9 +26,6 @@ final floorPlansProvider =
   return repo.getFloorPlans(venueId: activeVenue.id);
 });
 
-final selectedFloorPlanIdProvider =
-    StateProvider.autoDispose<String?>((ref) => null);
-
 final floorTablesStreamProvider =
     StreamProvider.autoDispose<List<FloorTable>>((ref) {
   final activeVenue = ref.watch(activeVenueProvider);

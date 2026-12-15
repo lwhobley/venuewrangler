@@ -40,6 +40,7 @@ abstract interface class ChecklistsRepository {
   /// only (per-person checklist). Idempotent.
   Future<void> setItemChecked({
     required String itemId,
+    required String businessDate,
     required bool checked,
   });
 
@@ -119,11 +120,16 @@ class SupabaseChecklistsRepository implements ChecklistsRepository {
   @override
   Future<void> setItemChecked({
     required String itemId,
+    required String businessDate,
     required bool checked,
   }) async {
     await _client.rpc(
-      'set_checklist_item_check',
-      params: {'p_item_id': itemId, 'p_checked': checked},
+      'set_checklist_item_check_for_date',
+      params: {
+        'p_item_id': itemId,
+        'p_checked': checked,
+        'p_business_date': businessDate,
+      },
     );
   }
 

@@ -160,22 +160,17 @@ const DECOR_MODELS = {
 
 const gltfLoader = new GLTFLoader();
 const modelTemplates = {};
-const modelsReady = Promise.all(
-  Object.entries(DECOR_MODELS).map(
-    ([key, [id, filename]]) =>
-      new Promise((resolve) => {
-        gltfLoader.load(
-          `models/${id}/${filename}`,
-          (gltf) => {
-            modelTemplates[key] = gltf.scene;
-            resolve();
-          },
-          undefined,
-          () => resolve(), // Missing/failed prop: skip it, don't block the scene.
-        );
-      }),
-  ),
-);
+const modelLoads = new Map();
+
+function loadModel(key) {
+  if (!modelLoads.has(key)) {
+    const [id, filename] = DECOR_MODELS[key];
+    modelLoads.set(key, gltfLoader.loadAsync(`models/${id}/${filename}`)
+      .then((gltf) => { modelTemplates[key] = gltf.scene; })
+      .catch(() => { modelLoads.delete(key); }));
+  }
+  return modelLoads.get(key);
+}
 
 function decorInstance(key) {
   const template = modelTemplates[key];
@@ -635,6 +630,13 @@ let renderToken = 0;
 
 async function render(data) {
   const token = ++renderToken;
+  const models = ['chandelier', 'fern', 'plant', 'mirror', 'vaseA', 'vaseB'];
+  if (data.widthMeters >= 9 && data.heightMeters >= 7) {
+    models.push('sofa', 'coffeeTable', 'armchair', 'ottoman', 'buffetTable',
+      'cake', 'cheese', 'croissant', 'wine');
+  }
+  await Promise.all(models.map(loadModel));
+  if (token !== renderToken) return;
   clearRoom();
   addFloorAndWalls(data.widthMeters, data.heightMeters);
   data.tables.forEach((table, index) => {
@@ -656,10 +658,9 @@ async function render(data) {
   lastRoom = data;
   if (roomChanged) fitCamera(data);
 
-  await modelsReady;
-  if (token !== renderToken) return; // A newer render replaced this one while models loaded.
   addRoomDecor(data.widthMeters, data.heightMeters);
   renderObjects(data.objects || []);
+  requestRender();
   report('rendered');
 }
 
@@ -695,10 +696,10 @@ function resize() {
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
+  requestRender();
   if (lastRoom) fitCamera(lastRoom);
 }
 window.addEventListener('resize', resize);
-resize();
 
 window.addEventListener('message', (event) => {
   const data = event.data;
@@ -716,13 +717,21 @@ function updateFog() {
   scene.fog.far = near + 40;
 }
 
-function animate() {
-  requestAnimationFrame(animate);
-  controls.update();
-  updateFog();
-  renderer.render(scene, camera);
+let framePending = false;
+
+function requestRender() {
+  if (framePending) return;
+  framePending = true;
+  requestAnimationFrame(() => {
+    framePending = false;
+    controls.update();
+    updateFog();
+    renderer.render(scene, camera);
+  });
 }
-animate();
+
+controls.addEventListener('change', requestRender);
+resize();
 
 // Let the host page know we're ready to receive scene data.
 function renderSafely(data) {

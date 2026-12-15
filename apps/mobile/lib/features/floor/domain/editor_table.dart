@@ -2,8 +2,6 @@ import 'dart:math' as math;
 
 import 'floor_table.dart';
 
-const kTableShapes = ['round', 'square', 'rect', 'booth'];
-
 /// Editable layout geometry + labelling of one table. Operational state (status, party size,
 /// holds) stays on [FloorTable] and is never touched by the layout editor.
 class EditorTable {

@@ -10,7 +10,11 @@
 import { createServiceClient } from "../_shared/supabase-clients.ts";
 import { createStripeClient } from "../_shared/stripe.ts";
 import type Stripe from "stripe";
-import { initObservability, captureException, flushObservability } from "../_shared/observability.ts";
+import {
+  captureException,
+  flushObservability,
+  initObservability,
+} from "../_shared/observability.ts";
 import { planItem, subscriptionEventAction } from "../_shared/stripe-price.ts";
 
 initObservability();
@@ -36,15 +40,20 @@ export async function handleStripeWebhook(
   deps: StripeWebhookDeps = defaultDeps,
 ): Promise<Response> {
   if (req.method !== "POST") {
-    return new Response(JSON.stringify({ error: "method_not_allowed" }), { status: 405 });
+    return new Response(JSON.stringify({ error: "method_not_allowed" }), {
+      status: 405,
+    });
   }
 
   const signature = req.headers.get("stripe-signature");
   const webhookSecret = deps.env("STRIPE_WEBHOOK_SECRET");
   if (!signature || !webhookSecret) {
-    return new Response(JSON.stringify({ error: "missing_signature_or_secret" }), {
-      status: 400,
-    });
+    return new Response(
+      JSON.stringify({ error: "missing_signature_or_secret" }),
+      {
+        status: 400,
+      },
+    );
   }
 
   const rawBody = await req.text();
@@ -52,10 +61,16 @@ export async function handleStripeWebhook(
 
   let event: Stripe.Event;
   try {
-    event = await stripe.webhooks.constructEventAsync(rawBody, signature, webhookSecret);
+    event = await stripe.webhooks.constructEventAsync(
+      rawBody,
+      signature,
+      webhookSecret,
+    );
   } catch (err) {
     console.error("Stripe webhook signature verification failed", err);
-    return new Response(JSON.stringify({ error: "invalid_signature" }), { status: 400 });
+    return new Response(JSON.stringify({ error: "invalid_signature" }), {
+      status: 400,
+    });
   }
 
   const serviceClient = deps.createServiceClient();
@@ -67,34 +82,42 @@ export async function handleStripeWebhook(
     .eq("event_id", event.id)
     .maybeSingle();
   if (alreadySeen) {
-    return new Response(JSON.stringify({ received: true, duplicate: true }), { status: 200 });
+    return new Response(JSON.stringify({ received: true, duplicate: true }), {
+      status: 200,
+    });
   }
 
   // Applies a subscription's state in ONE atomic statement (public.apply_stripe_subscription_state):
   // the "is this newer than what we have" check and the write cannot be split by a racing
   // delivery. Returns whether a row was written.
   async function applyState(
-    organizationId: string | null,
     customerId: string,
+    expectedEventId: string | null,
     subscription: Stripe.Subscription | null,
     statusOverride?: string,
   ): Promise<boolean> {
     // As of this account's API version, current_period_end lives on each subscription ITEM,
     // not the top-level Subscription. Read it (and the price) from the item on this app's plan:
     // a Dashboard add-on can add items in any order, so item 0 is not necessarily the plan.
-    const item = planItem(subscription, allowedPriceIds) ?? subscription?.items.data[0];
+    const item = planItem(subscription, allowedPriceIds) ??
+      subscription?.items.data[0];
     const periodEnd = item?.current_period_end;
-    const { data, error } = await serviceClient.rpc("apply_stripe_subscription_state", {
-      p_organization_id: organizationId,
-      p_customer_id: customerId,
-      p_subscription_id: subscription?.id ?? null,
-      p_price_id: item?.price?.id ?? null,
-      p_status: statusOverride ?? subscription?.status ?? "none",
-      p_current_period_end: periodEnd ? new Date(periodEnd * 1000).toISOString() : null,
-      p_cancel_at_period_end: subscription?.cancel_at_period_end ?? false,
-      p_event_id: event.id,
-      p_event_created: event.created,
-    });
+    const { data, error } = await serviceClient.rpc(
+      "reconcile_stripe_subscription_state",
+      {
+        p_expected_event_id: expectedEventId,
+        p_customer_id: customerId,
+        p_subscription_id: subscription?.id ?? null,
+        p_price_id: item?.price?.id ?? null,
+        p_status: statusOverride ?? subscription?.status ?? "none",
+        p_current_period_end: periodEnd
+          ? new Date(periodEnd * 1000).toISOString()
+          : null,
+        p_cancel_at_period_end: subscription?.cancel_at_period_end ?? false,
+        p_event_id: event.id,
+        p_event_created: event.created,
+      },
+    );
     if (error) throw error;
     return data === true;
   }
@@ -109,7 +132,9 @@ export async function handleStripeWebhook(
     try {
       return await stripe.subscriptions.retrieve(subscriptionId);
     } catch (err) {
-      if (fallback && event.type === "customer.subscription.deleted") return fallback;
+      if (fallback && event.type === "customer.subscription.deleted") {
+        return fallback;
+      }
       throw err;
     }
   }
@@ -122,10 +147,11 @@ export async function handleStripeWebhook(
     .split(",")
     .map((id) => id.trim())
     .filter((id) => id.length > 0);
-  const appEnv = (deps.env("ENVIRONMENT") ?? deps.env("APP_ENV") ?? "").toLowerCase();
+  const appEnv = (deps.env("ENVIRONMENT") ?? deps.env("APP_ENV") ?? "")
+    .toLowerCase();
   const stripeKey = deps.env("STRIPE_SECRET_KEY") ?? "";
-  const requirePriceAllowlist =
-    appEnv === "production" || appEnv === "prod" || stripeKey.startsWith("sk_live_");
+  const requirePriceAllowlist = appEnv === "production" || appEnv === "prod" ||
+    /^(?:sk|rk)_live_/.test(stripeKey);
   // Only block subscription-affecting events when the allowlist is missing in production.
   // Unrelated event types on this shared Stripe account still ack with 200.
   function priceAllowlistMisconfigured(): boolean {
@@ -150,7 +176,9 @@ export async function handleStripeWebhook(
       event_type: event.type,
     });
     await flushObservability();
-    return new Response(JSON.stringify({ error: "price_allowlist_required" }), { status: 500 });
+    return new Response(JSON.stringify({ error: "price_allowlist_required" }), {
+      status: 500,
+    });
   }
 
   try {
@@ -162,25 +190,30 @@ export async function handleStripeWebhook(
         if (session.mode !== "subscription") {
           break;
         }
-        if (priceAllowlistMisconfigured()) return await refuseMissingPriceAllowlist();
+        if (priceAllowlistMisconfigured()) {
+          return await refuseMissingPriceAllowlist();
+        }
 
         const metadataOrganizationId = session.metadata?.organization_id;
-        const customerId =
-          typeof session.customer === "string" ? session.customer : session.customer?.id;
-        const subscriptionId =
-          typeof session.subscription === "string"
-            ? session.subscription
-            : session.subscription?.id;
+        const customerId = typeof session.customer === "string"
+          ? session.customer
+          : session.customer?.id;
+        const subscriptionId = typeof session.subscription === "string"
+          ? session.subscription
+          : session.subscription?.id;
 
         // Shared Stripe account: only apply checkout for customers this app already bound in
         // stripe-create-checkout. Never trust metadata.organization_id as the tenant key (H2).
-        if (!customerId) throw new Error("subscription checkout missing customer");
+        if (!customerId) {
+          throw new Error("subscription checkout missing customer");
+        }
 
-        const { data: existingSub, error: existingSubError } = await serviceClient
-          .from("subscriptions")
-          .select("organization_id")
-          .eq("stripe_customer_id", customerId)
-          .maybeSingle();
+        const { data: existingSub, error: existingSubError } =
+          await serviceClient
+            .from("subscriptions")
+            .select("organization_id,last_event_id")
+            .eq("stripe_customer_id", customerId)
+            .maybeSingle();
         if (existingSubError) throw existingSubError;
         if (!existingSub?.organization_id) {
           // Customer belongs to another product on this account, or checkout ran without a
@@ -193,12 +226,15 @@ export async function handleStripeWebhook(
           metadataOrganizationId.length > 0 &&
           metadataOrganizationId !== existingSub.organization_id
         ) {
-          console.warn("ignoring checkout: metadata.organization_id mismatches bound customer", {
-            eventId: event.id,
-            customerId,
-            metadataOrganizationId,
-            boundOrganizationId: existingSub.organization_id,
-          });
+          console.warn(
+            "ignoring checkout: metadata.organization_id mismatches bound customer",
+            {
+              eventId: event.id,
+              customerId,
+              metadataOrganizationId,
+              boundOrganizationId: existingSub.organization_id,
+            },
+          );
           break;
         }
 
@@ -209,14 +245,21 @@ export async function handleStripeWebhook(
           ? await currentSubscription(subscriptionId, null)
           : null;
         if (!isAllowedPrice(subscription)) {
-          console.warn("ignoring checkout for a price not in STRIPE_ALLOWED_PRICE_IDS", {
-            eventId: event.id,
-            priceId: subscription?.items.data[0]?.price?.id,
-          });
+          console.warn(
+            "ignoring checkout for a price not in STRIPE_ALLOWED_PRICE_IDS",
+            {
+              eventId: event.id,
+              priceId: subscription?.items.data[0]?.price?.id,
+            },
+          );
           break;
         }
         // Update by stripe_customer_id only — same path as subscription lifecycle events.
-        const applied = await applyState(null, customerId, subscription);
+        const applied = await applyState(
+          customerId,
+          existingSub.last_event_id ?? null,
+          subscription,
+        );
         if (!applied) {
           console.warn("checkout event not applied", {
             eventId: event.id,
@@ -230,30 +273,27 @@ export async function handleStripeWebhook(
       case "customer.subscription.created":
       case "customer.subscription.updated":
       case "customer.subscription.deleted": {
-        if (priceAllowlistMisconfigured()) return await refuseMissingPriceAllowlist();
+        if (priceAllowlistMisconfigured()) {
+          return await refuseMissingPriceAllowlist();
+        }
 
         const eventSubscription = event.data.object as Stripe.Subscription;
-        const customerId =
-          typeof eventSubscription.customer === "string"
-            ? eventSubscription.customer
-            : eventSubscription.customer.id;
+        const customerId = typeof eventSubscription.customer === "string"
+          ? eventSubscription.customer
+          : eventSubscription.customer.id;
 
-        const subscription = await currentSubscription(eventSubscription.id, eventSubscription);
-        // Rules in _shared/stripe-price.ts: deletions always cancel; a subscription with an item
-        // on an allowed price is applied; one with no allowed item cancels only if the stored row
-        // tracks it on a still-allowed price (moved off the plan). A legacy price dropped from the
-        // allowlist, or another product's subscription, is skipped rather than cancelled.
-        let stored: { stripe_subscription_id: string | null; stripe_price_id: string | null } | null =
-          null;
-        if (event.type !== "customer.subscription.deleted" && !isAllowedPrice(subscription)) {
-          const { data, error: storedError } = await serviceClient
-            .from("subscriptions")
-            .select("stripe_subscription_id, stripe_price_id")
-            .eq("stripe_customer_id", customerId)
-            .maybeSingle();
-          if (storedError) throw storedError;
-          stored = data;
-        }
+        // Read the revision before calling Stripe. A concurrent writer invalidates the snapshot.
+        const { data: stored, error: storedError } = await serviceClient
+          .from("subscriptions")
+          .select("stripe_subscription_id,stripe_price_id,last_event_id")
+          .eq("stripe_customer_id", customerId)
+          .maybeSingle();
+        if (storedError) throw storedError;
+        if (!stored) break;
+        const subscription = await currentSubscription(
+          eventSubscription.id,
+          eventSubscription,
+        );
         const action = subscriptionEventAction({
           eventType: event.type,
           subscription,
@@ -261,22 +301,30 @@ export async function handleStripeWebhook(
           stored,
         });
         if (action === "skip") {
-          console.warn("ignoring subscription event for a price not in STRIPE_ALLOWED_PRICE_IDS", {
-            eventType: event.type,
-            eventId: event.id,
-            priceIds: subscription.items.data.map((i) => i.price?.id),
-          });
+          console.warn(
+            "ignoring subscription event for a price not in STRIPE_ALLOWED_PRICE_IDS",
+            {
+              eventType: event.type,
+              eventId: event.id,
+              priceIds: subscription.items.data.map((i) => i.price?.id),
+            },
+          );
           break;
         }
-        if (action === "cancel" && event.type !== "customer.subscription.deleted") {
-          console.warn("subscription moved off an allowed price; applying as canceled", {
-            eventId: event.id,
-            priceIds: subscription.items.data.map((i) => i.price?.id),
-          });
+        if (
+          action === "cancel" && event.type !== "customer.subscription.deleted"
+        ) {
+          console.warn(
+            "subscription moved off an allowed price; applying as canceled",
+            {
+              eventId: event.id,
+              priceIds: subscription.items.data.map((i) => i.price?.id),
+            },
+          );
         }
         const applied = await applyState(
-          null,
           customerId,
+          stored.last_event_id ?? null,
           subscription,
           action === "cancel" ? "canceled" : undefined,
         );
@@ -309,9 +357,15 @@ export async function handleStripeWebhook(
     // Stripe retries on a non-2xx response. Never acknowledge a subscription
     // change until it has actually been persisted.
     console.error("stripe-webhook handler error", err);
-    captureException(err, { function: "stripe-webhook", path: new URL(req.url).pathname, event_type: event.type });
+    captureException(err, {
+      function: "stripe-webhook",
+      path: new URL(req.url).pathname,
+      event_type: event.type,
+    });
     await flushObservability();
-    return new Response(JSON.stringify({ error: "webhook_handler_error" }), { status: 500 });
+    return new Response(JSON.stringify({ error: "webhook_handler_error" }), {
+      status: 500,
+    });
   }
 
   return new Response(JSON.stringify({ received: true }), { status: 200 });

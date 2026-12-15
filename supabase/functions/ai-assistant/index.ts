@@ -360,7 +360,7 @@ async function handleRequest(
       timeoutMs: groqTimeoutMs,
     });
   } catch (err) {
-    console.error(`[${correlationId}]`, "Groq call failed", err);
+    console.error(`[${correlationId}]`, "Groq call failed");
     if (err instanceof GroqCallError && err.usage) {
       await commitUsage(err.usage.promptTokens, err.usage.completionTokens);
     } else {
@@ -386,8 +386,8 @@ async function handleRequest(
   let parsedResult: unknown;
   try {
     parsedResult = JSON.parse(groqResult.content);
-  } catch (err) {
-    console.error(`[${correlationId}]`, "Groq response was not valid JSON", err);
+  } catch {
+    console.error(`[${correlationId}]`, "Groq response was not valid JSON");
     await commitUsage(
       billedPrompt,
       groqResult.completionTokens > 0

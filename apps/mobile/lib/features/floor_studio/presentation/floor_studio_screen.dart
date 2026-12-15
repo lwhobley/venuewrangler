@@ -36,6 +36,7 @@ class _FloorStudioScreenState extends ConsumerState<FloorStudioScreen> {
   int _selectedOption = 0;
   String? _error;
   var _loadedFor = '';
+  FloorStudioLayout? _baseLayout;
   var _objects = <StudioObject>[];
 
   /// What the 3D preview shows. Same as [_objects], except that it is held still while an
@@ -70,6 +71,7 @@ class _FloorStudioScreenState extends ConsumerState<FloorStudioScreen> {
   void _loadFromSaved(FloorStudioLayout? saved, String floorPlanId) {
     if (_loadedFor == floorPlanId) return;
     _loadedFor = floorPlanId;
+    _baseLayout = saved;
     _options = const [];
     _error = null;
     _show3D = false;
@@ -162,7 +164,8 @@ class _FloorStudioScreenState extends ConsumerState<FloorStudioScreen> {
     }
   }
 
-  Future<void> _save(String venueId, FloorStudioLayout? saved) async {
+  Future<void> _save(String venueId) async {
+    final saved = _baseLayout;
     _applyDimensions();
     final width = parseStudioFeet(_width.text);
     final depth = parseStudioFeet(_depth.text);
@@ -202,6 +205,7 @@ class _FloorStudioScreenState extends ConsumerState<FloorStudioScreen> {
       await ref.read(floorStudioRepositoryProvider).saveLayout(
             FloorStudioLayout(
               id: saved?.id,
+              updatedAt: saved?.updatedAt,
               venueId: venueId,
               floorPlanId: floorPlanId,
               widthFeet: width,
@@ -215,6 +219,7 @@ class _FloorStudioScreenState extends ConsumerState<FloorStudioScreen> {
             ),
           );
       if (!mounted) return;
+      _loadedFor = '';
       ref.invalidate(floorStudioLayoutsProvider(venueId));
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Floor plan layout saved.')),
@@ -605,7 +610,7 @@ class _FloorStudioScreenState extends ConsumerState<FloorStudioScreen> {
               ],
               const SizedBox(height: 10),
               FilledButton.icon(
-                onPressed: _saving ? null : () => _save(venueId, saved),
+                onPressed: _saving ? null : () => _save(venueId),
                 icon: const Icon(Icons.save_outlined),
                 label: Text(_saving ? 'Saving…' : 'Save floor plan layout'),
               ),

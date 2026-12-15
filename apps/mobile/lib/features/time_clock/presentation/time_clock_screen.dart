@@ -31,13 +31,7 @@ class _TimeClockScreenState extends ConsumerState<TimeClockScreen> {
   void initState() {
     super.initState();
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
-      final venue = ref.read(activeVenueProvider);
-      if (mounted &&
-          _selectedTab == 0 &&
-          venue != null &&
-          ref.read(activeTimeEntryProvider(venue.id)).valueOrNull != null) {
-        setState(() {});
-      }
+      if (mounted && _selectedTab == 0) setState(() {});
     });
   }
 
@@ -350,10 +344,7 @@ class _TimeClockScreenState extends ConsumerState<TimeClockScreen> {
                             ),
                             const SizedBox(height: 16),
                             Text(
-                              // The actual (local) time, ticking live via _ticker — not
-                              // hours worked, which the "Shift elapsed" line and Recent
-                              // Punches below already cover.
-                              _formatClockFace(DateTime.now()),
+                              _formatClockFace(ref.watch(venueClockProvider).now),
                               style: Theme.of(context).textTheme.displayLarge,
                             ),
                             if (isClockedIn) ...[

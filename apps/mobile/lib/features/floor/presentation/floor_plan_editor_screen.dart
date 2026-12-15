@@ -109,9 +109,13 @@ class _FloorPlanEditorScreenState extends ConsumerState<FloorPlanEditorScreen> {
           ),
         );
         if (resume == true) {
-          final restored = await editor.restoreDraft(plan.id);
-          if (!restored && mounted) {
-            _toast('Saved draft could not be restored.');
+          try {
+            final restored = await editor.restoreDraft(plan.id);
+            if (!restored && mounted) {
+              _toast('Saved draft could not be restored.');
+            }
+          } on StateError catch (error) {
+            if (mounted) _toast(error.message);
           }
         } else if (resume == false) {
           await editor.discardDraft(plan.id);

@@ -146,7 +146,8 @@ class AttestedPunchClient {
         accuracyM: accuracyM,
         mocked: mocked,
         nonce: nonce,
-        timestampMs: _now().millisecondsSinceEpoch,
+        timestampMs: challengeMap?['server_time_ms'] as int? ??
+            _now().millisecondsSinceEpoch,
         shiftId: shiftId,
       );
       final proof = await _proof.prove(payloadJson);
@@ -247,6 +248,7 @@ class AttestedPunchClient {
         return const UnknownError('You are already clocked in.');
       case 'no_open_punch':
         return const UnknownError('You are not clocked in.');
+      case 'payload_timestamp_out_of_range':
       case 'nonce_invalid_or_expired':
         return const UnknownError('The request expired. Please try again.');
       case 'forbidden':

@@ -343,7 +343,7 @@ class FloorEditorController extends StateNotifier<FloorEditorState> {
       key: key,
       value: jsonEncode({
         'tables': [for (final t in state.tables) t.toJson()],
-        'base_ids': state.published.keys.toList(growable: false),
+        'base': [for (final t in state.published.values) t.toJson()],
       }),
     );
   }
@@ -386,6 +386,7 @@ class FloorEditorController extends StateNotifier<FloorEditorState> {
       );
       return true;
     } catch (error) {
+      if (error is StateError) rethrow;
       debugPrint('Floor draft is unusable and was discarded: $error');
       try {
         await discardDraft(planId);
@@ -403,19 +404,37 @@ class FloorEditorController extends StateNotifier<FloorEditorState> {
     final saved = (draft['tables'] as List)
         .map((e) => EditorTable.fromJson(Map<String, dynamic>.from(e as Map)))
         .toList();
-    final baseIds = (draft['base_ids'] as List?)?.cast<String>().toSet();
     final live = state.published;
+    final baseRows = draft['base'] as List?;
+    if (baseRows == null) {
+      throw StateError(
+        'This older draft cannot be safely merged with the live layout.',
+      );
+    }
+    final base = {
+      for (final row in baseRows)
+        (row as Map)['id'] as String:
+            EditorTable.fromJson(Map<String, dynamic>.from(row)),
+    };
     final savedById = {for (final table in saved) table.id: table};
-    return <EditorTable>[
-      for (final table in saved)
-        if (table.isNew || live.containsKey(table.id)) table,
-      // Preserve tables created by another manager after this draft's base snapshot. For
-      // legacy drafts without a snapshot, preserving missing live rows is the safe recovery.
-      for (final table in live.values)
-        if (!savedById.containsKey(table.id) &&
-            (baseIds == null || !baseIds.contains(table.id)))
-          table,
-    ];
+    final result = {...live};
+    for (final original in base.values) {
+      final proposed = savedById[original.id];
+      if (proposed != null && proposed.sameLayoutAs(original)) continue;
+      final current = live[original.id];
+      if (current == null && proposed == null) continue;
+      if (current == null || !current.sameLayoutAs(original)) {
+        throw StateError(
+          'The live layout changed while you had a draft. Discard the draft or ask a manager to reconcile the changes.',
+        );
+      }
+      if (proposed == null) {
+        result.remove(original.id);
+      } else {
+        result[original.id] = proposed;
+      }
+    }
+    return [...result.values, ...saved.where((table) => table.isNew)];
   }
 
   Future<void> discardDraft(String planId) async {
@@ -452,6 +471,7 @@ class FloorEditorController extends StateNotifier<FloorEditorState> {
               t,
         ],
         removedIds: removed,
+        baseLayout: state.published,
       );
     } finally {
       state = state.copyWith(saving: false);

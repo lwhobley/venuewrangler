@@ -1,5 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/network/retry_created_row.dart';
 import '../../../core/errors/app_error.dart';
 import '../../../core/errors/unapplied_update.dart';
 import '../domain/crm_beo.dart';
@@ -283,7 +284,7 @@ class SupabaseCrmRepository implements CrmRepository {
     required String category,
     required int amountCents,
   }) async {
-    await _client.from('crm_beo_charges').insert({
+    await createVenueRow(_client, 'crm_beo_charges', {
       'beo_id': beoId,
       'venue_id': venueId,
       'description': description,

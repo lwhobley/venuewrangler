@@ -2,7 +2,6 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../auth/auth_providers.dart';
-import '../storage/secure_session_storage.dart';
 import 'offline_queue_controller.dart';
 import 'offline_queue_store.dart';
 import 'pending_mutation.dart';
@@ -52,8 +51,4 @@ final userOfflineQueueProvider = Provider<OfflineQueueState>((ref) {
     // unowned (null) and match a null user, same as the controller's own stamping.
   }
   return queue.forUser(userId);
-});
-
-final secureSessionStorageProvider = Provider<SecureSessionStorage>((ref) {
-  return const SecureSessionStorage();
 });

@@ -45,6 +45,7 @@ class _FakeFloorRepository implements FloorRepository {
     required List<EditorTable> created,
     required List<EditorTable> updated,
     required List<String> removedIds,
+    required Map<String, EditorTable> baseLayout,
   }) async {}
 
   @override

@@ -25,6 +25,11 @@ class _BeoRoomPreviewCardState extends ConsumerState<BeoRoomPreviewCard> {
   String? _selectedFloorPlanId;
   var _show3D = false;
 
+  void _openStudio(String location) {
+    if (_show3D) setState(() => _show3D = false);
+    context.push(location);
+  }
+
   @override
   Widget build(BuildContext context) {
     final beo = widget.beo;
@@ -86,7 +91,7 @@ class _BeoRoomPreviewCardState extends ConsumerState<BeoRoomPreviewCard> {
                 ),
                 if (canManage && layouts.isNotEmpty)
                   TextButton.icon(
-                    onPressed: () => context.push(studioLocation),
+                    onPressed: () => _openStudio(studioLocation),
                     icon: const Icon(Icons.edit_outlined, size: 18),
                     label: const Text('Edit in studio'),
                   ),
@@ -141,7 +146,7 @@ class _BeoRoomPreviewCardState extends ConsumerState<BeoRoomPreviewCard> {
                     ),
                   ),
                   TextButton(
-                    onPressed: () => context.push(studioLocation),
+                    onPressed: () => _openStudio(studioLocation),
                     child: const Text('Open studio'),
                   ),
                 ],

@@ -33,13 +33,6 @@ class _FakeGuestsReservationsRepository
   bool createReservationCalled = false;
 
   @override
-  Future<List<Guest>> getGuests({
-    required String venueId,
-    int limit = 50,
-  }) async =>
-      [];
-
-  @override
   Future<Guest> createGuest({
     required String venueId,
     required String fullName,
@@ -63,6 +56,7 @@ class _FakeGuestsReservationsRepository
 
   @override
   Future<Reservation> createReservation({
+    String? requestId,
     required String venueId,
     String? guestId,
     required String guestName,

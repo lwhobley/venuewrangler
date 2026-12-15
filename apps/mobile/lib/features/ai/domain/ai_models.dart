@@ -31,9 +31,7 @@ class StaffImportResult {
 
   factory StaffImportResult.fromJson(Map<String, dynamic> json) =>
       StaffImportResult(
-        (json['staff'] as List<dynamic>? ?? const [])
-            .map((row) => StaffImportRow.fromJson(row as Map<String, dynamic>))
-            .toList(growable: false),
+        _validRows(json['staff'], StaffImportRow.fromJson),
       );
 }
 
@@ -76,11 +74,7 @@ class InventoryParseResult {
 
   factory InventoryParseResult.fromJson(Map<String, dynamic> json) =>
       InventoryParseResult(
-        (json['items'] as List<dynamic>? ?? const [])
-            .map(
-              (row) => InventoryLineItem.fromJson(row as Map<String, dynamic>),
-            )
-            .toList(growable: false),
+        _validRows(json['items'], InventoryLineItem.fromJson),
       );
 }
 
@@ -119,9 +113,7 @@ class SchedulingSuggestionResult {
 
   factory SchedulingSuggestionResult.fromJson(Map<String, dynamic> json) =>
       SchedulingSuggestionResult(
-        (json['suggestions'] as List<dynamic>? ?? const [])
-            .map((row) => ShiftSuggestion.fromJson(row as Map<String, dynamic>))
-            .toList(growable: false),
+        _validRows(json['suggestions'], ShiftSuggestion.fromJson),
       );
 }
 
@@ -164,10 +156,22 @@ class ShiftInsightsResult {
 
   factory ShiftInsightsResult.fromJson(Map<String, dynamic> json) =>
       ShiftInsightsResult(
-        (json['insights'] as List<dynamic>? ?? const [])
-            .map(
-              (row) => ShiftInsightItem.fromJson(row as Map<String, dynamic>),
-            )
-            .toList(growable: false),
+        _validRows(json['insights'], ShiftInsightItem.fromJson),
       );
+}
+
+List<T> _validRows<T>(Object? value, T Function(Map<String, dynamic>) parse) {
+  if (value is! List) return const [];
+  final rows = <T>[];
+  for (final row in value) {
+    if (row is! Map<String, dynamic>) continue;
+    try {
+      rows.add(parse(row));
+    } on TypeError {
+      // A malformed suggestion should not prevent review of the other rows.
+    } on FormatException {
+      // A malformed suggestion should not prevent review of the other rows.
+    }
+  }
+  return rows;
 }

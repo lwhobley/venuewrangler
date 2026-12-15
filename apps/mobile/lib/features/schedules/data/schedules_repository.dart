@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/network/retry_created_row.dart';
 import '../../../core/errors/unapplied_update.dart';
 
 import '../domain/shift.dart';
@@ -148,7 +149,7 @@ class SupabaseSchedulesRepository implements SchedulesRepository {
     required DateTime startTime,
     required DateTime endTime,
   }) async {
-    await _client.from('shifts').insert({
+    await createVenueRow(_client, 'shifts', {
       'venue_id': venueId,
       if (staffId != null) 'staff_id': staffId,
       if (roleLabel != null) 'role_label': roleLabel,

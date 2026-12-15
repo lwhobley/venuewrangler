@@ -1,3 +1,4 @@
+import 'package:uuid/uuid.dart';
 import '../../../core/widgets/dialog_save_button.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -95,6 +96,7 @@ class EventListScreen extends ConsumerWidget {
     if (!ensureSupported(context, clock)) return;
     final nameController = TextEditingController();
     final notesController = TextEditingController();
+    final requestId = const Uuid().v4();
     var start = clock.now;
     var end = start.add(const Duration(hours: 3));
 
@@ -168,6 +170,7 @@ class EventListScreen extends ConsumerWidget {
                       : null,
               save: () async {
                 await container.read(eventsRepositoryProvider).createEvent(
+                      requestId: requestId,
                       venueId: venueId,
                       name: nameController.text.trim(),
                       startTime: clock.instant(start),

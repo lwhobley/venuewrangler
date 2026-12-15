@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/network/retry_created_row.dart';
 import '../../../core/errors/unapplied_update.dart';
 import '../domain/guest.dart';
 import '../domain/reservation.dart';
@@ -36,7 +37,6 @@ Future<List<T>> fetchAllPages<T>(
 }
 
 abstract class GuestsReservationsRepository {
-  Future<List<Guest>> getGuests({required String venueId, int limit = 50});
   Future<Guest> createGuest({
     required String venueId,
     required String fullName,
@@ -55,6 +55,7 @@ abstract class GuestsReservationsRepository {
   });
 
   Future<Reservation> createReservation({
+    String? requestId,
     required String venueId,
     String? guestId,
     required String guestName,
@@ -85,23 +86,6 @@ class SupabaseGuestsReservationsRepository
   SupabaseGuestsReservationsRepository(this._client);
 
   final SupabaseClient _client;
-
-  @override
-  Future<List<Guest>> getGuests({
-    required String venueId,
-    int limit = 50,
-  }) async {
-    final response = await _client
-        .from('guests')
-        .select()
-        .eq('venue_id', venueId)
-        .order('full_name', ascending: true)
-        .limit(limit);
-
-    return (response as List<dynamic>)
-        .map((row) => Guest.fromJson(row as Map<String, dynamic>))
-        .toList();
-  }
 
   @override
   Future<Guest> createGuest({
@@ -169,6 +153,7 @@ class SupabaseGuestsReservationsRepository
 
   @override
   Future<Reservation> createReservation({
+    String? requestId,
     required String venueId,
     String? guestId,
     required String guestName,
@@ -188,26 +173,27 @@ class SupabaseGuestsReservationsRepository
         .single();
     final orgId = venueRow['organization_id'] as String;
 
-    final response = await _client
-        .from('reservations')
-        .insert({
-          'venue_id': venueId,
-          'organization_id': orgId,
-          if (guestId != null) 'guest_id': guestId,
-          'guest_name': guestName,
-          if (guestPhone != null) 'guest_phone': guestPhone,
-          if (guestEmail != null) 'guest_email': guestEmail,
-          'party_size': partySize,
-          'reservation_time': reservationTime.toUtc().toIso8601String(),
-          'duration_minutes': durationMinutes,
-          'source': source,
-          if (specialRequests != null) 'special_requests': specialRequests,
-          if (depositDueCents != null) 'deposit_due_cents': depositDueCents,
-          if (depositDueCents != null && depositDueCents > 0)
-            'deposit_status': 'required',
-        })
-        .select()
-        .single();
+    final response = await createVenueRow(
+      _client,
+      'reservations',
+      {
+        'venue_id': venueId,
+        'organization_id': orgId,
+        if (guestId != null) 'guest_id': guestId,
+        'guest_name': guestName,
+        if (guestPhone != null) 'guest_phone': guestPhone,
+        if (guestEmail != null) 'guest_email': guestEmail,
+        'party_size': partySize,
+        'reservation_time': reservationTime.toUtc().toIso8601String(),
+        'duration_minutes': durationMinutes,
+        'source': source,
+        if (specialRequests != null) 'special_requests': specialRequests,
+        if (depositDueCents != null) 'deposit_due_cents': depositDueCents,
+        if (depositDueCents != null && depositDueCents > 0)
+          'deposit_status': 'required',
+      },
+      requestId: requestId,
+    );
 
     return Reservation.fromJson(response);
   }

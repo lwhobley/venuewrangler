@@ -52,8 +52,7 @@ String? availabilityConflict(
 }
 
 /// Looks up [staffId]'s availability for the shift's start date and describes any clash. Never
-/// blocks scheduling: if availability can't be loaded (offline, no permission, the feature
-/// isn't set up yet, or the repository itself can't be created), it returns null. [repository]
+/// blocks scheduling: if availability can't be loaded, it returns a warning. [repository]
 /// is read lazily so that last case is caught too.
 Future<String?> availabilityWarning(
   AvailabilityRepository Function() repository, {
@@ -67,6 +66,7 @@ Future<String?> availabilityWarning(
     final day = DateTime(start.year, start.month, start.day);
     final entries = await repository().listVenueAvailability(
       venueId: venueId,
+      staffId: staffId,
       fromDate: day,
       toDate: day,
     );
@@ -75,7 +75,7 @@ Future<String?> availabilityWarning(
         .firstOrNull;
     return availabilityConflict(entry, start: start, end: end, name: name);
   } catch (_) {
-    return null;
+    return 'Staff availability could not be checked. Schedule anyway?';
   }
 }
 
