@@ -53,6 +53,12 @@ function makeFixture(opts: {
       if (fn === "claim_brighthr_sync_lease") {
         return Promise.resolve({ data: opts.claimLease ?? [], error: null });
       }
+      if (fn === "disconnect_brighthr_if_idle") {
+        return Promise.resolve({
+          data: opts.disconnectBlocked ? "busy" : "deleted",
+          error: null,
+        });
+      }
       return Promise.resolve({ data: null, error: null });
     },
     from: (table: string) => ({
@@ -230,12 +236,12 @@ Deno.test("brighthr /disconnect returns 409 when an active sync lease blocks the
   );
   equal(res.status, 409, "status");
   equal((await res.json()).error, "sync_in_progress", "error");
-  equal(f.deleteCalls.length, 1, "attempted fenced delete");
-  equal(f.deleteCalls[0].table, "brighthr_connections", "table");
-  const orFilter = f.deleteCalls[0].filters.find(([col]) => col === "or");
-  if (!orFilter || typeof orFilter[1] !== "string" || !orFilter[1].includes("sync_lease_until")) {
-    throw new Error(`expected lease fence on delete, got ${JSON.stringify(f.deleteCalls[0].filters)}`);
-  }
+  equal(
+    f.rpcCalls.filter((c) => c.fn === "disconnect_brighthr_if_idle"),
+    [{ fn: "disconnect_brighthr_if_idle", params: { p_venue_id: VENUE_ID } }],
+    "fenced disconnect runs in the database",
+  );
+  equal(f.deleteCalls.length, 0, "no client-clock delete");
 });
 
 Deno.test("brighthr /disconnect deletes when no active sync lease", async () => {
@@ -246,7 +252,11 @@ Deno.test("brighthr /disconnect deletes when no active sync lease", async () => 
   );
   equal(res.status, 200, "status");
   equal((await res.json()).disconnected, true, "disconnected");
-  equal(f.deleteCalls.length, 1, "delete count");
+  equal(
+    f.rpcCalls.filter((c) => c.fn === "disconnect_brighthr_if_idle").length,
+    1,
+    "disconnect rpc count",
+  );
 });
 
 Deno.test("brighthr /dispatch uses claim_brighthr_sync_lease and forwards leaseUntil", async () => {

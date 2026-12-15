@@ -95,17 +95,22 @@ async function scanClamAvStream(host: string, port: number, timeoutMs: number, d
 
   try {
     const encoder = new TextEncoder();
-    await writeAll(conn, encoder.encode("zINSTREAM\0"));
+    // Each write is bounded too: a scanner that accepts the connection but stops reading
+    // would otherwise block until the function's wall-clock limit. The finally below closes
+    // the connection, which settles any write still pending after a timeout.
+    const write = (bytes: Uint8Array) =>
+      withTimeout(writeAll(conn, bytes), timeoutMs, "Document malware scanning timed out.");
+    await write(encoder.encode("zINSTREAM\0"));
 
     for (let offset = 0; offset < data.length; offset += CLAMAV_CHUNK_BYTES) {
       const chunk = data.subarray(offset, Math.min(offset + CLAMAV_CHUNK_BYTES, data.length));
       const length = new Uint8Array(4);
       new DataView(length.buffer).setUint32(0, chunk.length, false);
-      await writeAll(conn, length);
-      await writeAll(conn, chunk);
+      await write(length);
+      await write(chunk);
     }
     // Zero-length chunk terminates the stream, per clamd's INSTREAM protocol.
-    await writeAll(conn, new Uint8Array(4));
+    await write(new Uint8Array(4));
 
     const responseChunks: Uint8Array[] = [];
     let responseBytes = 0;

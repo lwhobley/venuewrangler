@@ -372,25 +372,14 @@ async function handleLink(
 
 async function handleDisconnect(venueId: string, admin: Admin): Promise<Response> {
   // Fence on an inactive lease so an in-flight sync keeps credentials and cannot race a
-  // reconnect. Callers already map sync_in_progress (same as /connect and /sync).
-  const nowIso = new Date().toISOString();
-  const { data: removed, error } = await admin
-    .from("brighthr_connections")
-    .delete()
-    .eq("venue_id", venueId)
-    .or(`sync_lease_until.is.null,sync_lease_until.lte.${nowIso}`)
-    .select("id");
+  // reconnect. The RPC compares the lease with the database clock in one statement (the lease
+  // is set from now() there too). Callers already map sync_in_progress (same as /connect and
+  // /sync).
+  const { data: outcome, error } = await admin.rpc("disconnect_brighthr_if_idle", {
+    p_venue_id: venueId,
+  });
   if (error) throw error;
-  if (removed && removed.length > 0) {
-    return jsonResponse({ disconnected: true });
-  }
-  const { data: remaining, error: remainingError } = await admin
-    .from("brighthr_connections")
-    .select("id")
-    .eq("venue_id", venueId)
-    .maybeSingle();
-  if (remainingError) throw remainingError;
-  if (remaining) {
+  if (outcome === "busy") {
     return jsonResponse({ error: "sync_in_progress" }, 409);
   }
   return jsonResponse({ disconnected: true });
