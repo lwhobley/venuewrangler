@@ -8,6 +8,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/errors/transport_failure.dart';
 import '../../../core/offline/offline_queue_providers.dart';
 import '../../../core/offline/pending_mutation.dart';
+import '../../../core/widgets/offline_conflict_banner.dart';
 import '../../../core/widgets/show_dialog_disposing.dart';
 import '../../venues/application/venues_providers.dart';
 import '../application/tasks_providers.dart';
@@ -21,7 +22,7 @@ import '../domain/operational_task.dart';
 /// another thing to keep in sync.
 ///
 /// Status changes are offline-writable: see `_TaskTile` for the try-online-then-queue
-/// fallback, and the conflict banner below for how a change that couldn't be reconciled on
+/// fallback, and the conflict banner for how a change that couldn't be reconciled on
 /// reconnect (someone else changed the same task first) is surfaced rather than dropped or
 /// silently overwritten.
 class TaskListScreen extends ConsumerWidget {
@@ -60,7 +61,8 @@ class TaskListScreen extends ConsumerWidget {
       body: Column(
         children: [
           for (final conflict in taskConflicts)
-            _ConflictBanner(
+            OfflineConflictBanner(
+              summary: 'A task update you made offline was not applied.',
               mutation: conflict,
               onDismiss: () async {
                 final container =
@@ -258,35 +260,13 @@ class _TaskTile extends ConsumerWidget {
         buildTaskStatusUpdateMutation(task: task, newStatus: newStatus);
     await container
         .read(offlineQueueControllerProvider.notifier)
-        .enqueue(mutation);
+        .enqueue(mutation, supersede: supersedeTaskStatusUpdate);
 
     messenger.showSnackBar(
       const SnackBar(
         content:
             Text("Saved offline — this will sync once you're back online."),
       ),
-    );
-  }
-}
-
-class _ConflictBanner extends StatelessWidget {
-  const _ConflictBanner({required this.mutation, required this.onDismiss});
-
-  final PendingMutation mutation;
-  final VoidCallback onDismiss;
-
-  @override
-  Widget build(BuildContext context) {
-    return MaterialBanner(
-      backgroundColor: Theme.of(context).colorScheme.errorContainer,
-      content: const Text(
-        "A task update you made offline couldn't be saved — it was changed by someone "
-        'else first. Your change was not applied; please check the current status and '
-        'redo it if still needed.',
-      ),
-      actions: [
-        TextButton(onPressed: onDismiss, child: const Text('Dismiss')),
-      ],
     );
   }
 }

@@ -132,10 +132,17 @@ Future<void> applyPasswordRecoveryAuthChange(
   T Function<T>(ProviderListenable<T> provider) read,
   AsyncValue<AuthState> next,
 ) async {
-  if (next.error is AuthException) {
-    read(authCallbackErrorProvider.notifier).state = expiredAuthLinkMessage;
-  }
+  final error = next.error;
   final event = next.valueOrNull?.event;
+  // A retryable fetch error is a failed token refresh (e.g. offline at startup), not a bad link.
+  if (error is AuthException && error is! AuthRetryableFetchException) {
+    read(authCallbackErrorProvider.notifier).state = expiredAuthLinkMessage;
+  } else if (error == null &&
+      (event == AuthChangeEvent.signedIn ||
+          event == AuthChangeEvent.passwordRecovery)) {
+    // Signed in (a reset link that worked reports passwordRecovery): the notice is stale.
+    read(authCallbackErrorProvider.notifier).state = null;
+  }
   final pending = read(passwordRecoveryPendingProvider.notifier);
   final storage = read(passwordRecoveryStorageProvider);
   if (event == AuthChangeEvent.passwordRecovery) {

@@ -43,18 +43,21 @@ String durationLabel(Duration d) {
   return m == 0 ? '${h}h' : '${h}h ${m}m';
 }
 
-/// Tasks a person should see in shift mode: theirs and unassigned ones, unfinished, with
+/// Tasks a person should see in shift mode: theirs and, for a manager ([includeUnassigned]),
+/// unassigned ones — only managers and the assignee may complete a task. Unfinished, with
 /// overdue first, then by due time, then newest. A queued status change counts as already
 /// applied so a task they just ticked off disappears immediately.
 List<OperationalTask> myOpenTasks(
   Iterable<OperationalTask> tasks,
   String? userId,
   Map<String, TaskStatus> pending,
-  DateTime now,
-) {
+  DateTime now, {
+  required bool includeUnassigned,
+}) {
   final list = [
     for (final t in tasks)
-      if ((t.assignedTo == null || t.assignedTo == userId) &&
+      if ((t.assignedTo == userId ||
+              (includeUnassigned && t.assignedTo == null)) &&
           _unfinished(pending[t.id] ?? t.status))
         t,
   ];

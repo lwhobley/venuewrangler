@@ -1,6 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:venuewrangler_mobile/core/auth/auth_providers.dart';
 import 'package:venuewrangler_mobile/features/availability/application/availability_providers.dart';
 import 'package:venuewrangler_mobile/features/availability/data/availability_repository.dart';
@@ -23,6 +27,18 @@ class _Repo implements SchedulesRepository {
   final created = <({String? staffId, DateTime start, DateTime end})>[];
   final swapCalls = <String>[];
 
+  /// Thrown by every write when set.
+  Object? failWith;
+
+  /// Keeps approve and claim requests in flight until completed.
+  Completer<void>? hold;
+
+  Future<void> _write(String call) async {
+    if (failWith != null) throw failWith!;
+    swapCalls.add(call);
+    await hold?.future;
+  }
+
   @override
   Future<List<Shift>> fetchShiftsForVenue(String venueId) async => shifts;
 
@@ -37,16 +53,24 @@ class _Repo implements SchedulesRepository {
   Future<void> acceptSwap({
     required String swapId,
     required String accepterUserId,
-  }) async =>
-      swapCalls.add('claim $swapId by $accepterUserId');
+  }) =>
+      _write('claim $swapId by $accepterUserId');
 
   @override
-  Future<void> approveSwap(String swapId) async =>
-      swapCalls.add('approve $swapId');
+  Future<void> approveSwap(String swapId) => _write('approve $swapId');
 
   @override
-  Future<void> reopenSwap(String swapId) async =>
-      swapCalls.add('reopen $swapId');
+  Future<void> reopenSwap(String swapId) => _write('reopen $swapId');
+
+  @override
+  Future<void> cancelSwap(String swapId) => _write('cancel $swapId');
+
+  @override
+  Future<void> requestSwap({required String shiftId, String? offeredTo}) =>
+      _write('request $shiftId');
+
+  @override
+  Future<void> deleteShift(String shiftId) => _write('delete $shiftId');
 
   @override
   Future<void> createShift({
@@ -57,6 +81,7 @@ class _Repo implements SchedulesRepository {
     required DateTime startTime,
     required DateTime endTime,
   }) async {
+    if (failWith != null) throw failWith!;
     created.add((staffId: staffId, start: startTime, end: endTime));
   }
 
@@ -240,6 +265,25 @@ void main() {
     expect(repo.created.single.staffId, isNull); // open shift
   });
 
+  testWidgets('an overlapping shift is refused with its reason',
+      (tester) async {
+    final repo = await _pump(tester);
+    repo.failWith = const PostgrestException(
+      message: 'This person already has an overlapping shift',
+      code: '23P01',
+    );
+
+    await tester.tap(find.text('Add shift'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Add'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('This person already has an overlapping shift.'),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('shifts are listed in venue time with the person named',
       (tester) async {
     const clock = VenueClock('Africa/Johannesburg');
@@ -408,6 +452,120 @@ void main() {
 
       expect(find.text('Needs manager approval'), findsOneWidget);
       expect(find.textContaining("isn't listed"), findsNothing);
+    });
+
+    testWidgets('a second tap while a swap request is in flight sends nothing',
+        (tester) async {
+      final repo = await _pump(
+        tester,
+        shifts: [barShift, bobBusserShift],
+        swaps: const [
+          ShiftSwap(
+            id: 'swap-1',
+            venueId: 'venue-1',
+            shiftId: 'bar-1',
+            requestedBy: 'alice-id',
+            status: ShiftSwapStatus.claimed,
+            acceptedBy: 'bob-id',
+          ),
+          ShiftSwap(
+            id: 'swap-2',
+            venueId: 'venue-1',
+            shiftId: 'bus-1',
+            requestedBy: 'bob-id',
+            status: ShiftSwapStatus.pending,
+          ),
+        ],
+      );
+      repo.hold = Completer<void>();
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Approve'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Approve'));
+      await tester.pump();
+      expect(repo.swapCalls, ['approve swap-1']);
+
+      for (var i = 0; i < 2; i++) {
+        await tester.tap(find.widgetWithText(FilledButton, 'Take shift'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(FilledButton, 'Take shift').last);
+        await tester.pumpAndSettle();
+      }
+      expect(repo.swapCalls, ['approve swap-1', 'claim swap-2 by boss']);
+
+      repo.hold!.complete();
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('a network failure on any swap or shift action is reported',
+        (tester) async {
+      final repo = await _pump(
+        tester,
+        shifts: [
+          barShift,
+          bobBusserShift,
+          Shift(
+            id: 'boss-1',
+            venueId: 'venue-1',
+            staffId: 'boss',
+            roleLabel: 'Manager',
+            startTime: start.add(const Duration(days: 2)),
+            endTime: start.add(const Duration(days: 2, hours: 4)),
+            status: ShiftStatus.scheduled,
+          ),
+        ],
+        swaps: const [
+          ShiftSwap(
+            id: 'swap-1',
+            venueId: 'venue-1',
+            shiftId: 'bar-1',
+            requestedBy: 'alice-id',
+            status: ShiftSwapStatus.claimed,
+            acceptedBy: 'bob-id',
+          ),
+          ShiftSwap(
+            id: 'swap-2',
+            venueId: 'venue-1',
+            shiftId: 'bus-1',
+            requestedBy: 'bob-id',
+            status: ShiftSwapStatus.pending,
+          ),
+          ShiftSwap(
+            id: 'swap-3',
+            venueId: 'venue-1',
+            shiftId: 'boss-1',
+            requestedBy: 'boss',
+            status: ShiftSwapStatus.pending,
+          ),
+        ],
+      );
+      repo.failWith = http.ClientException('offline');
+
+      Future<void> expectReported(Finder action) async {
+        await tester.ensureVisible(action);
+        await tester.tap(action);
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Something went wrong. Please try again.'),
+          findsOneWidget,
+        );
+        tester
+            .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger))
+            .removeCurrentSnackBar();
+        await tester.pumpAndSettle();
+      }
+
+      await expectReported(find.widgetWithText(FilledButton, 'Approve'));
+      await expectReported(find.widgetWithText(TextButton, 'Reject'));
+      await expectReported(find.widgetWithText(TextButton, 'Cancel swap'));
+      await expectReported(find.byTooltip('Request a swap'));
+      await expectReported(find.byTooltip('Remove or cancel shift').first);
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Take shift'));
+      await tester.pumpAndSettle();
+      await expectReported(
+        find.widgetWithText(FilledButton, 'Take shift').last,
+      );
+      expect(repo.swapCalls, isEmpty);
     });
 
     test('coversRole ignores case, the swapped shift itself and blank roles',

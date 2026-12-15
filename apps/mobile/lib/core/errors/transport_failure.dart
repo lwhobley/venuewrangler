@@ -12,8 +12,16 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 /// and report a failed change as "Saved offline".
 bool isTransportFailure(Object error) {
   if (error is SocketException || error is TimeoutException) return true;
+  // A failed TLS handshake (a captive portal answering in place of the server) reaches the
+  // caller as is: the http client only wraps SocketException.
+  if (error is TlsException) return true;
   // A type check also works with subclasses and minified release-web builds.
   if (error is ClientException) return true;
+  if (error is StorageException) {
+    // Storage or the gateway in front of it failed (5xx); any other status is its answer.
+    final status = int.tryParse(error.statusCode ?? '');
+    return status != null && status >= 500;
+  }
   if (error is PostgrestException) {
     final code = error.code ?? '';
     // Empty code: a non-JSON body (e.g. a proxy 502 page). 08xxx: connection exception.

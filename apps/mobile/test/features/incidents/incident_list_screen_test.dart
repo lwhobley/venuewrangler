@@ -65,8 +65,11 @@ class _FakeIncidentsRepository implements IncidentsRepository {
     lastReportedTitle = title;
   }
 
+  Object? resolveError;
+
   @override
   Future<void> updateStatus(String incidentId, IncidentStatus status) async {
+    if (resolveError != null) throw resolveError!;
     lastResolvedId = incidentId;
   }
 }
@@ -154,6 +157,93 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(fakeRepo.lastResolvedId, 'incident-1');
+  });
+
+  testWidgets('a network failure while resolving is reported, not swallowed',
+      (tester) async {
+    final fakeRepo = _FakeIncidentsRepository([openIncident])
+      ..resolveError = const SocketException('network unreachable');
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: baseOverrides(fakeRepo),
+        child: const MaterialApp(home: IncidentListScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(TextButton, 'Resolve'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Something went wrong. Please try again.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets(
+      'reports and photos that could not be synced are shown with the reason '
+      'and can be dismissed', (tester) async {
+    final store = _InMemoryOfflineQueueStore()
+      ..saved = [
+        buildIncidentReportMutation(
+          incidentId: 'draft-1',
+          venueId: 'venue-1',
+          title: 'Broken glass',
+          severity: IncidentSeverity.low,
+          userId: 'user-1',
+        ).withConflict('You no longer have permission to report incidents.'),
+        buildIncidentEvidenceUploadMutation(
+          attachmentId: 'attachment-1',
+          incidentId: 'incident-1',
+          objectPath: 'org-1/venue-1/incident-1/attachment-1.jpg',
+          localFilePath: '/tmp/evidence.jpg',
+          userId: 'user-1',
+        ).withConflict('The photo could not be prepared for upload.'),
+        // Someone else's on the same device: never shown to this user.
+        buildIncidentReportMutation(
+          incidentId: 'draft-2',
+          venueId: 'venue-1',
+          title: 'Not mine',
+          severity: IncidentSeverity.low,
+          userId: 'user-2',
+        ).withConflict('This change reached the retry limit.'),
+      ];
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          activeVenueProvider.overrideWith((ref) => venue),
+          currentUserIdProvider.overrideWithValue('user-1'),
+          incidentsRepositoryProvider
+              .overrideWithValue(_FakeIncidentsRepository([openIncident])),
+          offlineQueueStoreProvider.overrideWithValue(store),
+        ],
+        child: const MaterialApp(home: IncidentListScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(MaterialBanner), findsNWidgets(2));
+    expect(
+      find.text(
+        'Your incident report "Broken glass" was not saved. '
+        'You no longer have permission to report incidents.',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('The photo could not be prepared for upload.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Not mine'), findsNothing);
+    expect(find.text('Spilled drink at bar'), findsOneWidget);
+
+    await tester.tap(find.text('Dismiss').first);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(MaterialBanner), findsOneWidget);
+    expect(store.saved.map((m) => m.id), ['attachment-1', 'draft-2']);
   });
 
   testWidgets('reporting an incident online calls the repository',

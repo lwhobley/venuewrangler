@@ -81,11 +81,22 @@ class TeamMember {
     return _rank(callerRole) < _rank(role);
   }
 
-  /// Roles this row may be changed to by the caller: the row's own level, never above the
-  /// caller's own role, excluding the current role.
+  /// Roles this row may be changed to by the caller: the row's own level, only roles the
+  /// caller may grant, excluding the current role.
   List<String> assignableRolesFor(String? callerRole) => [
         for (final candidate in isOrgLevel ? orgLevelRoles : venueLevelRoles)
-          if (candidate != role && _rank(candidate) >= _rank(callerRole))
-            candidate,
+          if (candidate != role && _canGrant(callerRole, candidate)) candidate,
       ];
 }
+
+/// Mirrors the server's `app_hidden.can_manage_member_role`, which `change_member_role` also
+/// applies to the new role: owner and admin are granted by owners only, manager by owners and
+/// admins, supervisor and staff by managers and up.
+bool _canGrant(String? callerRole, String role) => switch (role) {
+      'organization_owner' ||
+      'organization_admin' =>
+        callerRole == 'organization_owner',
+      'venue_manager' => orgLevelRoles.contains(callerRole),
+      'supervisor' || 'staff' => teamManagerRoles.contains(callerRole),
+      _ => false,
+    };

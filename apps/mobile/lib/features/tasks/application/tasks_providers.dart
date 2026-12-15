@@ -40,6 +40,30 @@ PendingMutation buildTaskStatusUpdateMutation({
   );
 }
 
+/// For `OfflineQueueController.enqueue(supersede:)`. Two queued changes to one task would
+/// carry the same `expectedUpdatedAt`: the first to sync moves the task's `updated_at`, and
+/// the second would then be rejected as changed by someone else. So a newer change replaces
+/// the queued one, keeping the timestamp the queued one was made against.
+PendingMutation? supersedeTaskStatusUpdate(
+  PendingMutation queued,
+  PendingMutation next,
+) {
+  if (queued.kind != kTaskStatusUpdateMutationKind ||
+      queued.payload['taskId'] != next.payload['taskId']) {
+    return null;
+  }
+  return PendingMutation(
+    id: next.id,
+    kind: next.kind,
+    createdAt: next.createdAt,
+    userId: next.userId,
+    payload: {
+      ...next.payload,
+      'expectedUpdatedAt': queued.payload['expectedUpdatedAt'],
+    },
+  );
+}
+
 /// Registered into the app-wide offline-queue handler map by app/bootstrap.dart (see
 /// core/offline/offline_queue_providers.dart's offlineQueueHandlersProvider) so core/offline
 /// never has to import this feature directly.
@@ -58,6 +82,8 @@ final taskMutationHandlersProvider =
     try {
       final applied =
           await repo.updateStatusIfUnchanged(taskId, status, expectedUpdatedAt);
+      // The queued change no longer overrides the list, so the list must show the saved one.
+      if (applied) ref.invalidate(tasksForVenueProvider);
       return applied
           ? const MutationResult(MutationOutcome.applied)
           : const MutationResult(

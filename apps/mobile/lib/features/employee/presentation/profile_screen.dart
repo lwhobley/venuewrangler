@@ -368,7 +368,7 @@ class ProfileScreen extends ConsumerWidget {
           .read(settingsRepositoryProvider)
           .updateDisplayName(userId, name);
       container.invalidate(myProfileProvider);
-    } on PostgrestException catch (_) {
+    } catch (_) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(

@@ -201,4 +201,45 @@ void main() {
     expect(payload['venue_id'], _venueId);
     expect(requests.map((r) => r.method), ['GET']);
   });
+
+  test('direct-path accuracy and mocked-location refusals keep their reason',
+      () {
+    String message(String raised) => mapTimeClockPostgrestException(
+          PostgrestException(message: raised, code: '42501'),
+        ).message;
+
+    expect(
+      message('Location accuracy must be 50m or better'),
+      contains('accuracy must be 50m or better'),
+    );
+    expect(
+      message('Mocked locations are not allowed'),
+      'Mocked locations are not allowed.',
+    );
+    expect(
+      message(
+        'This location reading is identical to an earlier punch and reports satellite-grade accuracy',
+      ),
+      contains('identical replay'),
+    );
+  });
+
+  test('only a transport failure is reported as a connection problem',
+      () async {
+    final unreadable = SupabaseTimeClockRepository(
+      _supabase([], (r) => _json(r, [_entryJson()..remove('clock_in_at')])),
+    );
+    await expectLater(
+      unreadable.getVenueEntries(venueId: _venueId),
+      throwsA(isA<UnknownError>()),
+    );
+
+    final offline = SupabaseTimeClockRepository(
+      _supabase([], (r) => throw http.ClientException('offline')),
+    );
+    await expectLater(
+      offline.getVenueEntries(venueId: _venueId),
+      throwsA(isA<NetworkError>()),
+    );
+  });
 }

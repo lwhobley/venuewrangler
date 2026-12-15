@@ -120,7 +120,15 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
     }
   }
 
-  Future<void> enqueue(PendingMutation mutation) async {
+  /// [supersede] lets a feature keep one queued change per record. It is called with each
+  /// change the same user still has pending and the new one; where it returns a mutation, the
+  /// pending change is dropped, and what the oldest such call returned is queued instead of
+  /// [mutation]. Returning null leaves that pending change alone.
+  Future<void> enqueue(
+    PendingMutation mutation, {
+    PendingMutation? Function(PendingMutation queued, PendingMutation next)?
+        supersede,
+  }) async {
     await _loaded;
     final stamped = mutation.userId != null
         ? mutation
@@ -132,8 +140,21 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
             attemptCount: mutation.attemptCount,
             userId: _currentUserId?.call(),
             conflictReason: mutation.conflictReason,
+            dependsOn: mutation.dependsOn,
           );
-    state = state.copyWith(pending: [...state.pending, stamped]);
+    final kept = <PendingMutation>[];
+    PendingMutation? merged;
+    for (final queued in state.pending) {
+      final replacement = supersede != null && queued.userId == stamped.userId
+          ? supersede(queued, stamped)
+          : null;
+      if (replacement == null) {
+        kept.add(queued);
+      } else {
+        merged ??= replacement;
+      }
+    }
+    state = state.copyWith(pending: [...kept, merged ?? stamped]);
     await _persist();
   }
 
@@ -245,6 +266,14 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
           (_currentUserId == null &&
               mutation.userId != null &&
               mutation.userId != effectiveUserId)) {
+        continue;
+      }
+      // Not attempted while the change it depends on is still waiting (it stays in
+      // state.pending until this pass ends, hence the settled check).
+      final dependsOn = mutation.dependsOn;
+      if (dependsOn != null &&
+          !settled.contains(dependsOn) &&
+          state.pending.any((m) => m.id == dependsOn)) {
         continue;
       }
       final handler = _handlers[mutation.kind];

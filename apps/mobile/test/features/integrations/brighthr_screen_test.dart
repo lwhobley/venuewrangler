@@ -7,6 +7,7 @@ import 'package:venuewrangler_mobile/features/integrations/data/brighthr_reposit
 import 'package:venuewrangler_mobile/features/integrations/domain/brighthr_models.dart';
 import 'package:venuewrangler_mobile/features/integrations/presentation/brighthr_screen.dart';
 import 'package:venuewrangler_mobile/features/venues/application/venues_providers.dart';
+import 'package:venuewrangler_mobile/features/venues/domain/venue_clock.dart';
 import 'package:venuewrangler_mobile/features/venues/domain/venue.dart';
 import 'package:venuewrangler_mobile/features/workforce/application/workforce_providers.dart';
 import 'package:venuewrangler_mobile/features/workforce/domain/workforce_models.dart';
@@ -37,27 +38,30 @@ class _FakeBrightHrRepository implements BrightHrRepository {
   Future<List<BrightHrEmployee>> fetchEmployees(String connectionId) async =>
       employees;
 
+  var absences = [
+    BrightHrAbsence(
+      externalAbsenceId: 'a1',
+      externalEmployeeId: 'bhr-1',
+      type: BrightHrAbsenceType.holiday,
+      startDate: DateTime(2030, 1, 2),
+      startPart: 'FullDay',
+      endDate: DateTime(2030, 1, 4),
+      endPart: 'FullDay',
+    ),
+  ];
+  var clockings = <BrightHrClocking>[];
+
   @override
   Future<List<BrightHrAbsence>> fetchUpcomingAbsences(
     String connectionId,
   ) async =>
-      [
-        BrightHrAbsence(
-          externalAbsenceId: 'a1',
-          externalEmployeeId: 'bhr-1',
-          type: BrightHrAbsenceType.holiday,
-          startDate: DateTime(2030, 1, 2),
-          startPart: 'FullDay',
-          endDate: DateTime(2030, 1, 4),
-          endPart: 'FullDay',
-        ),
-      ];
+      absences;
 
   @override
   Future<List<BrightHrClocking>> fetchRecentClockings(
     String connectionId,
   ) async =>
-      const [];
+      clockings;
 
   @override
   Future<void> connect({
@@ -104,7 +108,7 @@ class _FakeBrightHrRepository implements BrightHrRepository {
   Future<void> disconnect(String venueId) async => connection = null;
 }
 
-Widget _app(_FakeBrightHrRepository repository) {
+Widget _app(_FakeBrightHrRepository repository, {String timezone = 'UTC'}) {
   return ProviderScope(
     overrides: [
       brightHrRepositoryProvider.overrideWithValue(repository),
@@ -113,6 +117,7 @@ Widget _app(_FakeBrightHrRepository repository) {
           id: _venueId,
           organizationId: 'org-1',
           name: 'The Lounge',
+          timezone: timezone,
           createdAt: DateTime(2026),
         ),
       ),
@@ -234,5 +239,64 @@ void main() {
     await tester.tap(find.text('Absences'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Holiday'), findsOneWidget);
+  });
+
+  group('times follow the venue clock, not the device', () {
+    // UTC+12 or +13: far from wherever the tests run.
+    const zone = 'Pacific/Auckland';
+    const connection = BrightHrConnection(
+      id: 'conn-1',
+      venueId: _venueId,
+      status: 'connected',
+      clientId: 'client-123',
+    );
+
+    testWidgets('a clock-in shows the venue wall time and date',
+        (tester) async {
+      final repository = _FakeBrightHrRepository(connection: connection)
+        ..clockings = [
+          BrightHrClocking.fromJson(const {
+            'external_clocking_id': 'c1',
+            'external_employee_id': 'bhr-1',
+            // 10:30 the next morning in Auckland (NZST, UTC+12).
+            'clock_in_at': '2026-06-10T22:30:00Z',
+            'clock_out_at': '2026-06-11T02:45:00Z',
+          }),
+        ];
+      await tester.pumpWidget(_app(repository, timezone: zone));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Clock-ins'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Thu, Jun 11 · 10:30 AM – 2:45 PM'),
+        findsOneWidget,
+      );
+      expect(find.text('4h 15m'), findsOneWidget);
+    });
+
+    testWidgets("an absence covering the venue's date is marked Today",
+        (tester) async {
+      final today = const VenueClock(zone).now;
+      final day = DateTime(today.year, today.month, today.day);
+      final repository = _FakeBrightHrRepository(connection: connection)
+        ..absences = [
+          BrightHrAbsence(
+            externalAbsenceId: 'a1',
+            externalEmployeeId: 'bhr-1',
+            type: BrightHrAbsenceType.sickness,
+            startDate: day,
+            startPart: 'FullDay',
+            endDate: day,
+            endPart: 'FullDay',
+          ),
+        ];
+      await tester.pumpWidget(_app(repository, timezone: zone));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Absences'));
+      await tester.pumpAndSettle();
+
+      expect(find.widgetWithText(Chip, 'Today'), findsOneWidget);
+    });
   });
 }

@@ -79,6 +79,18 @@ void main() {
     expect(result.outcome, MutationOutcome.conflict);
   });
 
+  test('a queued photo waits for its incident report (queued under its id)',
+      () {
+    final mutation = buildIncidentEvidenceUploadMutation(
+      attachmentId: 'attachment-1',
+      incidentId: 'incident-1',
+      objectPath: 'org-1/venue-1/incident-1/attachment-1.jpg',
+      localFilePath: '/tmp/photo.jpg',
+    );
+
+    expect(mutation.dependsOn, 'incident-1');
+  });
+
   test('a network-shaped failure propagates so the queue controller retries it',
       () async {
     final fakeRepo = _FakeMediaRepository()

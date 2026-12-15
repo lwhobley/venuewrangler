@@ -11,6 +11,8 @@ import 'package:venuewrangler_mobile/features/venues/application/venues_provider
 import 'package:venuewrangler_mobile/features/venues/domain/venue_timezone.dart';
 import 'package:venuewrangler_mobile/features/venues/domain/venue.dart';
 
+import 'spring_forward_gap.dart';
+
 class _FakeGuestsReservationsRepository
     implements GuestsReservationsRepository {
   String? lastAssignedTo;
@@ -254,6 +256,43 @@ void main() {
       expect(
         clock.wall(saved).difference(before).inMinutes.abs(),
         lessThanOrEqualTo(2),
+      );
+    });
+
+    testWidgets('a time inside the spring-forward gap is refused, not shifted',
+        (tester) async {
+      final gap = nextSpringForwardGap();
+      final repo = await openForm(tester, gap.zone);
+
+      await tester.tap(find.text('Date and time'));
+      await tester.pumpAndSettle();
+      await enterPickedDateTime(tester, gap.wall);
+      expect(
+        find.text(VenueTimezone.formatWallTime(gap.wall)),
+        findsOneWidget,
+      );
+
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Guest Name *'),
+        'Ada',
+      );
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Create'));
+      await tester.pumpAndSettle();
+
+      expect(find.text(springForwardGapMessage), findsOneWidget);
+      expect(repo.createReservationCalled, isFalse);
+
+      // An hour later the time exists, and the same form saves it.
+      final valid = gap.wall.add(const Duration(hours: 1));
+      await tester.tap(find.text('Date and time'));
+      await tester.pumpAndSettle();
+      await enterPickedDateTime(tester, valid);
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Create'));
+      await tester.pumpAndSettle();
+
+      expect(
+        repo.reservations.single.reservationTime,
+        VenueClock(gap.zone).instant(valid),
       );
     });
 

@@ -130,10 +130,22 @@ class _ScheduleTimelineScreenState
       return switch (e.code) {
         '42501' => 'Only managers can change the schedule.',
         '23514' => 'A shift must end after it starts.',
+        '23P01' => 'This person already has an overlapping shift.',
         _ => 'Could not save the change. Please try again.',
       };
     }
     return 'Could not save the change. Please try again.';
+  }
+
+  /// False (after saying why) when one of the venue wall times to save is skipped by the
+  /// venue's clock, so it is refused instead of being saved an hour later.
+  bool _timesExist(Iterable<DateTime> walls) {
+    if (walls.every((w) => _clock.instantOrNull(w) != null)) return true;
+    _toast(
+      "That time doesn't exist on this date because clocks go forward. Choose another time.",
+      error: true,
+    );
+    return false;
   }
 
   // ---- data ----------------------------------------------------------------
@@ -249,6 +261,12 @@ class _ScheduleTimelineScreenState
     if (unchanged) return;
 
     if (!ensureSupported(context, _clock)) return;
+    if (!_timesExist([
+      if (updated.startTime != orig.startTime) updated.startTime,
+      if (updated.endTime != orig.endTime) updated.endTime,
+    ])) {
+      return;
+    }
     final venueId = orig.venueId;
     if (!await _availabilityAllows(
       venueId: venueId,
@@ -311,6 +329,7 @@ class _ScheduleTimelineScreenState
       ),
     );
     if (result == null || !mounted) return;
+    if (!_timesExist([result.start, result.end])) return;
     if (!await _availabilityAllows(
       venueId: venueId,
       staffId: result.staffId,
@@ -353,6 +372,13 @@ class _ScheduleTimelineScreenState
       ),
     );
     if (result == null || !mounted) return;
+    if (!result.delete &&
+        !_timesExist([
+          if (result.start != shift.startTime) result.start,
+          if (result.end != shift.endTime) result.end,
+        ])) {
+      return;
+    }
     final assignmentChanged = result.staffId != shift.staffId ||
         result.start != shift.startTime ||
         result.end != shift.endTime;

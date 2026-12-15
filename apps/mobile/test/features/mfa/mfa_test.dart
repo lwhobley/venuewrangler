@@ -206,6 +206,58 @@ void main() {
 
       expect(find.textContaining("isn't correct"), findsOneWidget);
     });
+
+    testWidgets(
+        'Try again releases a recovery session held only because the factor '
+        'check failed', (tester) async {
+      final repository = FakeMfaRepository()
+        ..listFactorsError = Exception('offline');
+      final container = ProviderContainer(
+        overrides: [mfaRepositoryProvider.overrideWithValue(repository)],
+      );
+      addTearDown(container.dispose);
+      container.read(passwordRecoveryPendingProvider.notifier).state = true;
+      await probeRecoveryMfaHold(container.read);
+      expect(container.read(recoveryMfaHoldProvider), isTrue);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(home: MfaChallengeScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Could not load'), findsOneWidget);
+
+      // Back online, and the account has no authenticator.
+      repository.listFactorsError = null;
+      await tester.tap(find.text('Try again'));
+      await tester.pumpAndSettle();
+
+      expect(container.read(recoveryMfaHoldProvider), isFalse);
+    });
+
+    testWidgets('Try again loads the authenticator once the server answers', (
+      tester,
+    ) async {
+      final repository = FakeMfaRepository(
+        factors: [const MfaFactor(id: 'f1', verified: true)],
+      )..listFactorsError = Exception('offline');
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [mfaRepositoryProvider.overrideWithValue(repository)],
+          child: const MaterialApp(home: MfaChallengeScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Verify'), findsNothing);
+
+      repository.listFactorsError = null;
+      await tester.tap(find.text('Try again'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Verify'), findsOneWidget);
+    });
   });
 
   group('enrollment', () {
@@ -311,6 +363,38 @@ void main() {
         expect(find.text('Set up authenticator app'), findsOneWidget);
       },
     );
+
+    testWidgets('shows the added date in local time, not UTC', (tester) async {
+      String localDate(DateTime utc) {
+        final local = utc.toLocal();
+        return '${local.year}-${local.month.toString().padLeft(2, '0')}-'
+            '${local.day.toString().padLeft(2, '0')}';
+      }
+
+      // Either side of UTC midnight: away from UTC, one of the two falls on another local day.
+      final lateEvening = DateTime.utc(2026, 9, 1, 23, 30);
+      final earlyMorning = DateTime.utc(2026, 9, 1, 0, 30);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            mfaRepositoryProvider.overrideWithValue(
+              FakeMfaRepository(
+                factors: [
+                  MfaFactor(id: 'f1', verified: true, createdAt: lateEvening),
+                  MfaFactor(id: 'f2', verified: true, createdAt: earlyMorning),
+                ],
+              ),
+            ),
+            currentUserIdProvider.overrideWithValue('u1'),
+          ],
+          child: const MaterialApp(home: MfaSettingsScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Added ${localDate(lateEvening)}'), findsWidgets);
+      expect(find.text('Added ${localDate(earlyMorning)}'), findsWidgets);
+    });
 
     testWidgets('password accounts must reauth before unenroll', (
       tester,

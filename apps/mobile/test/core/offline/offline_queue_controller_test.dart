@@ -612,6 +612,177 @@ void main() {
       expect(controller.state.pending.map((m) => m.id), ['third']);
       expect(store.saved.map((m) => m.id), ['third']);
     });
+
+    group('enqueue with supersede', () {
+      PendingMutation change(String id, String record, {String? userId}) =>
+          PendingMutation(
+            id: id,
+            kind: 'test_kind',
+            payload: {'record': record, 'token': 'token-of-$id'},
+            createdAt: DateTime(2026),
+            userId: userId,
+          );
+
+      /// Replaces a queued change to the same record, keeping the queued one's token.
+      PendingMutation? sameRecord(
+        PendingMutation queued,
+        PendingMutation next,
+      ) {
+        if (queued.payload['record'] != next.payload['record']) return null;
+        return PendingMutation(
+          id: next.id,
+          kind: next.kind,
+          payload: {...next.payload, 'token': queued.payload['token']},
+          createdAt: next.createdAt,
+          userId: next.userId,
+        );
+      }
+
+      test('replaces the pending change it matches and keeps the others',
+          () async {
+        final store = _InMemoryOfflineQueueStore();
+        final controller = OfflineQueueController(store, const {});
+        await controller.ready;
+        await controller.enqueue(change('a1', 'a'));
+        await controller.enqueue(change('b1', 'b'));
+
+        await controller.enqueue(change('a2', 'a'), supersede: sameRecord);
+
+        expect(controller.state.pending.map((m) => m.id), ['b1', 'a2']);
+        expect(controller.state.pending.last.payload['token'], 'token-of-a1');
+        expect(store.saved.map((m) => m.id), ['b1', 'a2']);
+      });
+
+      test("never replaces another user's pending change", () async {
+        final store = _InMemoryOfflineQueueStore();
+        String? userId = 'user-a';
+        final controller = OfflineQueueController(
+          store,
+          const {},
+          currentUserId: () => userId,
+        );
+        await controller.ready;
+        await controller.enqueue(change('a1', 'a'));
+        userId = 'user-b';
+
+        await controller.enqueue(change('a2', 'a'), supersede: sameRecord);
+
+        expect(controller.state.pending.map((m) => m.id), ['a1', 'a2']);
+        expect(controller.state.pending.last.userId, 'user-b');
+        expect(controller.state.pending.last.payload['token'], 'token-of-a2');
+      });
+
+      test('a conflicted change is not replaced', () async {
+        final store = _InMemoryOfflineQueueStore();
+        final controller = OfflineQueueController(store, {
+          'test_kind': (payload) async =>
+              const MutationResult(MutationOutcome.conflict),
+        });
+        await controller.ready;
+        await controller.enqueue(change('a1', 'a'));
+        await controller.flush();
+
+        await controller.enqueue(change('a2', 'a'), supersede: sameRecord);
+
+        expect(controller.state.conflicts.map((m) => m.id), ['a1']);
+        expect(controller.state.pending.single.payload['token'], 'token-of-a2');
+      });
+
+      test('replacing a change that a flush is applying keeps the new one',
+          () async {
+        final store = _InMemoryOfflineQueueStore();
+        final gate = Completer<void>();
+        final controller = OfflineQueueController(store, {
+          'test_kind': (payload) async {
+            await gate.future;
+            return const MutationResult(MutationOutcome.applied);
+          },
+        });
+        await controller.ready;
+        await controller.enqueue(change('a1', 'a'));
+
+        final flushing = controller.flush();
+        await controller.enqueue(change('a2', 'a'), supersede: sameRecord);
+        gate.complete();
+        await flushing;
+
+        expect(controller.state.pending.map((m) => m.id), ['a2']);
+        expect(store.saved.map((m) => m.id), ['a2']);
+      });
+    });
+
+    group('dependsOn', () {
+      PendingMutation child() => PendingMutation(
+            id: 'child',
+            kind: 'child_kind',
+            payload: const {},
+            createdAt: DateTime(2026),
+            dependsOn: 'parent',
+          );
+
+      test(
+          'a mutation is not attempted while the one it depends on is still '
+          'pending, then runs in the pass that applies it', () async {
+        final store = _InMemoryOfflineQueueStore();
+        var parentOnline = false;
+        var childCalls = 0;
+        final controller = OfflineQueueController(store, {
+          'test_kind': (payload) async {
+            if (!parentOnline) throw const SocketException('offline');
+            return const MutationResult(MutationOutcome.applied);
+          },
+          // Rejected by the server for as long as its parent does not exist there.
+          'child_kind': (payload) async {
+            childCalls++;
+            return MutationResult(
+              parentOnline
+                  ? MutationOutcome.applied
+                  : MutationOutcome.retryableFailure,
+            );
+          },
+        });
+        await controller.ready;
+        await controller.enqueue(_mutation(id: 'parent'));
+        await controller.enqueue(child());
+
+        for (var i = 0; i < kMaxMutationAttempts + 1; i++) {
+          await controller.flush();
+        }
+
+        expect(childCalls, 0);
+        expect(controller.state.conflicts, isEmpty);
+        expect(controller.state.pending.last.attemptCount, 0);
+
+        parentOnline = true;
+        await controller.flush();
+
+        expect(childCalls, 1);
+        expect(controller.state.pending, isEmpty);
+        expect(store.saved, isEmpty);
+      });
+
+      test('runs normally when the mutation it names is not queued', () async {
+        final store = _InMemoryOfflineQueueStore();
+        final controller = OfflineQueueController(store, {
+          'child_kind': (payload) async =>
+              const MutationResult(MutationOutcome.applied),
+        });
+        await controller.ready;
+        await controller.enqueue(child());
+
+        await controller.flush();
+
+        expect(controller.state.pending, isEmpty);
+      });
+
+      test('survives a save and reload', () {
+        final restored = PendingMutation.fromJson(child().toJson());
+
+        expect(restored.dependsOn, 'parent');
+        expect(restored.withIncrementedAttempt().dependsOn, 'parent');
+        expect(restored.withConflict(null).dependsOn, 'parent');
+      });
+    });
   });
 }
 

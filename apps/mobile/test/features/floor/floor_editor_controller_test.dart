@@ -130,6 +130,26 @@ void main() {
     expect(c.state.hasChanges, isFalse);
   });
 
+  test('callbacks for a table that an undo removed mid-gesture are ignored',
+      () {
+    final c = _controller();
+    final added =
+        c.addTable(label: 'T3', shape: 'rect', capacity: 4, cx: 600, cy: 300);
+    c.beginChange(); // a drag of the new table starts
+    c.undo(); // back to the start of the drag
+    c.undo(); // the table itself is undone while the finger is still down
+    final before = c.state;
+    expect(before.tables.any((t) => t.id == added.id), isFalse);
+
+    c.moveTo(added.id, 100, 100);
+    c.resizeTo(added.id, 100, 100);
+    c.rotateTo(added.id, 90);
+    c.updateProps(added.id, label: 'Renamed');
+
+    expect(c.deleteTable(added.id), isNull);
+    expect(c.state, same(before));
+  });
+
   test('added tables are new, selected and flagged as changes', () {
     final c = _controller();
     final t = c.addTable(

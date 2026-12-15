@@ -69,6 +69,8 @@ class _ShiftModeScreenState extends ConsumerState<ShiftModeScreen> {
     final queue = ref.watch(offlineQueueControllerProvider);
     final pending = pendingTaskStatuses(queue.pending, userId: userId);
     final unread = ref.watch(unreadNotificationsCountProvider);
+    final canManage =
+        ref.watch(canManageActiveVenueProvider).valueOrNull ?? false;
 
     return Scaffold(
       appBar: AppBar(
@@ -120,7 +122,13 @@ class _ShiftModeScreenState extends ConsumerState<ShiftModeScreen> {
                 onRetry: () => ref.invalidate(tasksForVenueProvider(venue.id)),
               ),
               data: (tasks) {
-                final mine = myOpenTasks(tasks, userId, pending, _now);
+                final mine = myOpenTasks(
+                  tasks,
+                  userId,
+                  pending,
+                  _now,
+                  includeUnassigned: canManage,
+                );
                 if (mine.isEmpty) {
                   return const CardShell(
                     child: EmptyState(

@@ -87,13 +87,18 @@ class _FloorStudioScreenState extends ConsumerState<FloorStudioScreen> {
       _setObjects(const []);
       return;
     }
-    _width.text = saved.widthFeet.toStringAsFixed(1);
-    _depth.text = saved.depthFeet.toStringAsFixed(1);
+    _width.text = _fieldFeet(saved.widthFeet);
+    _depth.text = _fieldFeet(saved.depthFeet);
     _verified = saved.verified;
     _roomWidth = saved.widthFeet;
     _roomDepth = saved.depthFeet;
     _setObjects(_clampedToRoom(saved.objects));
   }
+
+  /// A saved dimension as field text. Not rounded: a rounded field would read as a changed
+  /// room size on the next save.
+  String _fieldFeet(double feet) =>
+      feet == feet.roundToDouble() ? feet.toStringAsFixed(0) : feet.toString();
 
   /// Sets the objects for both the plan and the 3D preview. Callers wrap it in setState.
   void _setObjects(List<StudioObject> objects) {
@@ -226,8 +231,17 @@ class _FloorStudioScreenState extends ConsumerState<FloorStudioScreen> {
       );
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Could not save: $error')));
+      // The repository's FormatException carries its own wording (a stale layout); anything
+      // else is a raw server or network error.
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            error is FormatException
+                ? error.message
+                : 'Could not save the layout. Please try again.',
+          ),
+        ),
+      );
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -355,7 +369,8 @@ class _FloorStudioScreenState extends ConsumerState<FloorStudioScreen> {
     }
     return plans.when(
       loading: () => const Center(child: CircularProgressIndicator()),
-      error: (error, _) => Center(child: Text('$error')),
+      error: (_, __) =>
+          const Center(child: Text('Could not load floor plans.')),
       data: (items) {
         if (items.isEmpty) {
           return const Center(

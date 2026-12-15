@@ -3,7 +3,6 @@ import '../../venues/presentation/venue_location_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/auth/app_lock.dart';
 import '../../../core/auth/sign_out_service.dart';
@@ -225,7 +224,7 @@ class SettingsScreen extends ConsumerWidget {
           .read(settingsRepositoryProvider)
           .updateDisplayName(userId, controller.text.trim());
       container.invalidate(myProfileProvider);
-    } on PostgrestException catch (_) {
+    } catch (_) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(

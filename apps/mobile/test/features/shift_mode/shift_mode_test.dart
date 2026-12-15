@@ -167,8 +167,20 @@ void main() {
         'me',
         {'6': TaskStatus.completed},
         now,
+        includeUnassigned: true,
       );
       expect(list.map((t) => t.id), ['1', '2', '3']);
+
+      // Only managers and the assignee may complete a task, so nobody else is shown
+      // unassigned ones.
+      final assignedOnly = myOpenTasks(
+        [plain, soon, theirs, done, justTicked, overdue],
+        'me',
+        const {},
+        now,
+        includeUnassigned: false,
+      );
+      expect(assignedOnly.map((t) => t.id), ['2']);
     });
   });
 
@@ -198,6 +210,7 @@ void main() {
           overrides: [
             activeVenueProvider.overrideWith((ref) => venue),
             currentUserIdProvider.overrideWithValue('me'),
+            canManageActiveVenueProvider.overrideWith((ref) async => true),
             schedulesRepositoryProvider.overrideWithValue(
               _Schedules([
                 _shift(
@@ -233,6 +246,42 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(tasks.done, ['t1']);
+    });
+
+    testWidgets(
+        'a supervisor is not shown unassigned tasks they cannot complete',
+        (tester) async {
+      tester.view.physicalSize = const Size(800, 1800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            activeVenueProvider.overrideWith((ref) => venue),
+            currentUserIdProvider.overrideWithValue('me'),
+            canManageActiveVenueProvider.overrideWith((ref) async => false),
+            schedulesRepositoryProvider.overrideWithValue(_Schedules(const [])),
+            tasksRepositoryProvider.overrideWithValue(
+              _Tasks([
+                _task('t1', 'Restock ice'),
+                _task('t2', 'Polish glasses', assignedTo: 'me'),
+              ]),
+            ),
+            activeTimeEntryProvider.overrideWith((ref, id) async => null),
+            unreadNotificationsCountProvider.overrideWithValue(0),
+            offlineQueueStoreProvider.overrideWithValue(_Store()),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: const ShiftModeScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Polish glasses'), findsOneWidget);
+      expect(find.text('Restock ice'), findsNothing);
     });
 
     testWidgets('with no shift or tasks it shows calm empty states',

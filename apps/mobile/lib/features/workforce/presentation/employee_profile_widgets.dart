@@ -333,8 +333,15 @@ class _HrEditorState extends ConsumerState<_HrEditor> {
     });
     final container = ProviderScope.containerOf(context, listen: false);
     try {
+      // Only changed fields are sent. The save is an upsert, and its insert half runs the wage
+      // MFA check on every value in the payload, so an unchanged wage would demand MFA for
+      // any edit.
       final payload = hrUpdatePayload(
-        {for (final e in _fields.entries) e.key: e.value.text},
+        {
+          for (final e in _fields.entries)
+            if (e.value.text.trim() != widget.initial.fieldText(e.key).trim())
+              e.key: e.value.text,
+        },
         manageEmployment: widget.manageEmployment,
       );
       // Wage fields need an authenticator-verified session (42501 mfa_required).

@@ -15,6 +15,7 @@ class _FakeInsightsRepository implements InsightsRepository {
   List<ShiftInsight> insights;
   String? lastGeneratedContext;
   String? lastDeletedId;
+  Object? deleteError;
 
   @override
   Future<List<ShiftInsight>> getInsights({
@@ -81,6 +82,7 @@ class _FakeInsightsRepository implements InsightsRepository {
 
   @override
   Future<void> deleteInsight({required String insightId}) async {
+    if (deleteError != null) throw deleteError!;
     lastDeletedId = insightId;
     insights.removeWhere((i) => i.id == insightId);
   }
@@ -244,5 +246,69 @@ void main() {
 
     expect(fakeRepo.lastDeletedId, 'del-1');
     expect(find.text('Temporary Note'), findsNothing);
+  });
+  testWidgets('a failed delete does not show the raw error', (tester) async {
+    final fakeRepo = _FakeInsightsRepository([
+      _makeInsight(id: 'del-1', title: 'Temporary Note', body: 'Stays.'),
+    ])
+      ..deleteError = StateError('relation "shift_insights" does not exist');
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          activeVenueProvider.overrideWith((ref) => _testVenue),
+          canManageActiveVenueProvider.overrideWith((ref) async => true),
+          insightsRepositoryProvider.overrideWithValue(fakeRepo),
+        ],
+        child: const MaterialApp(home: ShiftInsightsScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.delete_outline));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Could not delete this insight.'), findsOneWidget);
+    expect(find.textContaining('shift_insights'), findsNothing);
+    expect(find.text('Temporary Note'), findsOneWidget);
+  });
+
+  testWidgets('an insight time is shown on the venue clock', (tester) async {
+    final fakeRepo = _FakeInsightsRepository([
+      ShiftInsight(
+        id: 'i1',
+        organizationId: 'o1',
+        venueId: 'v1',
+        kind: ShiftInsightKind.shiftSummary,
+        title: 'Summary',
+        body: 'Quiet night.',
+        // 10:30 the next morning in Auckland (NZST, UTC+12).
+        createdAt: DateTime.utc(2026, 6, 10, 22, 30),
+        updatedAt: DateTime.utc(2026, 6, 10, 22, 30),
+      ),
+    ]);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          activeVenueProvider.overrideWith(
+            (ref) => Venue(
+              id: 'v1',
+              organizationId: 'o1',
+              name: 'Harbour Bar',
+              timezone: 'Pacific/Auckland',
+              createdAt: DateTime(2026),
+            ),
+          ),
+          canManageActiveVenueProvider.overrideWith((ref) async => true),
+          insightsRepositoryProvider.overrideWithValue(fakeRepo),
+        ],
+        child: const MaterialApp(home: ShiftInsightsScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Jun 11, 2026 10:30 AM'), findsOneWidget);
   });
 }

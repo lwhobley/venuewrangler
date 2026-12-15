@@ -18,6 +18,20 @@ abstract interface class OfflineQueueStore {
   Future<void> saveAll(List<PendingMutation> mutations);
 }
 
+/// Decodes a stored queue. An entry whose shape cannot be read is dropped on its own, so one
+/// bad entry never costs the rest of the queue. Throws only when [raw] is not a JSON list.
+List<PendingMutation> _decodeQueue(String raw) {
+  final queue = <PendingMutation>[];
+  for (final entry in jsonDecode(raw) as List<dynamic>) {
+    try {
+      queue.add(PendingMutation.fromJson(entry as Map<String, dynamic>));
+    } catch (error) {
+      debugPrint('Offline queue entry could not be read; dropped: $error');
+    }
+  }
+  return queue;
+}
+
 class FileOfflineQueueStore implements OfflineQueueStore {
   FileOfflineQueueStore({
     this.fileName = 'offline_mutation_queue.json',
@@ -38,17 +52,8 @@ class FileOfflineQueueStore implements OfflineQueueStore {
     final backup = File('${file.path}.bak');
     if (!await file.exists() && !await backup.exists()) return const [];
 
-    Future<List<PendingMutation>> decode(File source) async {
-      final raw = await source.readAsString();
-      final decoded = jsonDecode(raw) as List<dynamic>;
-      return decoded
-          .map(
-            (entry) => PendingMutation.fromJson(
-              entry as Map<String, dynamic>,
-            ),
-          )
-          .toList(growable: false);
-    }
+    Future<List<PendingMutation>> decode(File source) async =>
+        _decodeQueue(await source.readAsString());
 
     if (await file.exists()) {
       try {
@@ -110,7 +115,7 @@ class SecureStorageOfflineQueueStore implements OfflineQueueStore {
   /// cleared so subsequent reads do not repeat recovery, and the queue starts empty.
   Future<List<PendingMutation>> _decodeStored(String raw) async {
     try {
-      return _decode(raw);
+      return _decodeQueue(raw);
     } on FormatException catch (error) {
       await _backUpCorrupt(raw, error);
       return const [];
@@ -135,15 +140,6 @@ class SecureStorageOfflineQueueStore implements OfflineQueueStore {
     }
   }
 
-  List<PendingMutation> _decode(String raw) {
-    final decoded = jsonDecode(raw) as List<dynamic>;
-    return decoded
-        .map(
-          (entry) => PendingMutation.fromJson(entry as Map<String, dynamic>),
-        )
-        .toList(growable: false);
-  }
-
   Future<List<PendingMutation>> _importLegacyFile() async {
     final dir = await getApplicationSupportDirectory();
     final file = File('${dir.path}/offline_mutation_queue.json');
@@ -154,13 +150,13 @@ class SecureStorageOfflineQueueStore implements OfflineQueueStore {
 
     List<PendingMutation> queue;
     try {
-      queue = _decode(await source.readAsString());
+      queue = _decodeQueue(await source.readAsString());
     } on FormatException {
       if (source.path == backup.path || !await backup.exists()) rethrow;
-      queue = _decode(await backup.readAsString());
+      queue = _decodeQueue(await backup.readAsString());
     } on TypeError {
       if (source.path == backup.path || !await backup.exists()) rethrow;
-      queue = _decode(await backup.readAsString());
+      queue = _decodeQueue(await backup.readAsString());
     }
     // Persist encrypted data before removing either plaintext copy. If secure storage fails,
     // leave the recoverable legacy files untouched and surface the error to the caller.

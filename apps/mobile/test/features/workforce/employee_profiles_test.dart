@@ -174,6 +174,44 @@ void main() {
     expect(repo.saved!.containsKey('hourly_rate_cents'), isFalse);
     expect(tester.takeException(), isNull);
   });
+  testWidgets('a manager edit sends only the changed field, never the wage',
+      (tester) async {
+    tester.view.physicalSize = const Size(800, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final repo = _Profiles();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          currentUserIdProvider.overrideWithValue('boss'),
+          activeVenueProvider.overrideWith((ref) => _venue('venue-1')),
+          employeeProfilesRepositoryProvider.overrideWithValue(repo),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const Scaffold(
+            body: SingleChildScrollView(
+              child: EmployeeHrCard(
+                profileKey: _key,
+                name: 'Alex',
+                manageEmployment: true,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edit employee profile'));
+    await tester.pumpAndSettle();
+    final phone = find.widgetWithText(TextFormField, 'Phone');
+    await tester.ensureVisible(phone);
+    await tester.enterText(phone, '555-0199');
+    await tester.tap(find.text('Save details'));
+    await tester.pumpAndSettle();
+    expect(repo.saved, {'phone': '555-0199'});
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('an open editor refuses a save after venue switching',
       (tester) async {
     final repo = _Profiles();

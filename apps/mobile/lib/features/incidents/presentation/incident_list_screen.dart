@@ -11,6 +11,7 @@ import 'package:uuid/uuid.dart';
 import '../../../core/auth/auth_providers.dart';
 import '../../../core/errors/transport_failure.dart';
 import '../../../core/offline/offline_queue_providers.dart';
+import '../../../core/widgets/offline_conflict_banner.dart';
 import '../../../core/widgets/show_dialog_disposing.dart';
 import '../../media/application/image_picker_service.dart';
 import '../../media/application/media_providers.dart';
@@ -51,55 +52,85 @@ class IncidentListScreen extends ConsumerWidget {
           mutation.payload['incidentId'] as String:
               mutation.payload['title'] as String,
     };
+    // Reports and evidence photos that could not be synced; not limited to this venue, so
+    // one made at another venue is not hidden for good.
+    final conflicts = queueState.conflicts
+        .where(
+          (mutation) =>
+              mutation.userId == currentUserId &&
+              (mutation.kind == kIncidentReportMutationKind ||
+                  mutation.kind == kIncidentEvidenceUploadMutationKind),
+        )
+        .toList(growable: false);
 
     return SecureScreen(
       child: Scaffold(
         appBar: AppBar(
           title: const Text('Incidents'),
         ),
-        body: RefreshIndicator(
-          onRefresh: () async =>
-              ref.refresh(incidentsForVenueProvider(venue.id).future),
-          child: incidentsAsync.when(
-            loading: () => const Center(child: CircularProgressIndicator()),
-            error: (error, _) => Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text('Could not load incidents.'),
-                  const SizedBox(height: 12),
-                  OutlinedButton(
-                    onPressed: () =>
-                        ref.invalidate(incidentsForVenueProvider(venue.id)),
-                    child: const Text('Retry'),
-                  ),
-                ],
+        body: Column(
+          children: [
+            for (final conflict in conflicts)
+              OfflineConflictBanner(
+                summary: conflict.kind == kIncidentReportMutationKind
+                    ? 'Your incident report "${conflict.payload['title']}" was '
+                        'not saved.'
+                    : 'An evidence photo you attached offline was not uploaded.',
+                mutation: conflict,
+                onDismiss: () => ref
+                    .read(offlineQueueControllerProvider.notifier)
+                    .dismissConflict(conflict.id),
               ),
-            ),
-            data: (incidents) {
-              final hasDrafts = draftTitlesById.isNotEmpty;
-              if (incidents.isEmpty && !hasDrafts) {
-                return LayoutBuilder(
-                  builder: (context, constraints) => SingleChildScrollView(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    child: SizedBox(
-                      height: constraints.maxHeight,
-                      child:
-                          const Center(child: Text('No incidents reported.')),
+            Expanded(
+              child: RefreshIndicator(
+                onRefresh: () async =>
+                    ref.refresh(incidentsForVenueProvider(venue.id).future),
+                child: incidentsAsync.when(
+                  loading: () =>
+                      const Center(child: CircularProgressIndicator()),
+                  error: (error, _) => Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text('Could not load incidents.'),
+                        const SizedBox(height: 12),
+                        OutlinedButton(
+                          onPressed: () => ref
+                              .invalidate(incidentsForVenueProvider(venue.id)),
+                          child: const Text('Retry'),
+                        ),
+                      ],
                     ),
                   ),
-                );
-              }
-              return ListView(
-                children: [
-                  for (final title in draftTitlesById.values)
-                    _DraftTile(title: title),
-                  for (final incident in incidents)
-                    _IncidentTile(incident: incident, venueId: venue.id),
-                ],
-              );
-            },
-          ),
+                  data: (incidents) {
+                    final hasDrafts = draftTitlesById.isNotEmpty;
+                    if (incidents.isEmpty && !hasDrafts) {
+                      return LayoutBuilder(
+                        builder: (context, constraints) =>
+                            SingleChildScrollView(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          child: SizedBox(
+                            height: constraints.maxHeight,
+                            child: const Center(
+                              child: Text('No incidents reported.'),
+                            ),
+                          ),
+                        ),
+                      );
+                    }
+                    return ListView(
+                      children: [
+                        for (final title in draftTitlesById.values)
+                          _DraftTile(title: title),
+                        for (final incident in incidents)
+                          _IncidentTile(incident: incident, venueId: venue.id),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ),
+          ],
         ),
         floatingActionButton: FloatingActionButton.extended(
           onPressed: () => _showReportDialog(context, ref, venue),
@@ -513,9 +544,11 @@ class _IncidentTile extends ConsumerWidget {
           .read(incidentsRepositoryProvider)
           .updateStatus(incident.id, IncidentStatus.resolved);
       container.invalidate(incidentsForVenueProvider(venueId));
-    } on PostgrestException catch (error) {
+    } catch (error) {
+      // Any failure (permission, constraint, or network) must surface, or the button would
+      // seem to do nothing.
       if (!context.mounted) return;
-      final message = error.code == '42501'
+      final message = error is PostgrestException && error.code == '42501'
           ? "You don't have permission to resolve this incident."
           : 'Something went wrong. Please try again.';
       ScaffoldMessenger.of(context)

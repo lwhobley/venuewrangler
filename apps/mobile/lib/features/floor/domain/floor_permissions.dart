@@ -9,12 +9,18 @@ import '../../venues/application/venues_providers.dart' show managerShellRoles;
 bool canMergeOrSplitTables(String? role) => managerShellRoles.contains(role);
 
 /// Message for a failed floor action. [mergeOrSplit] marks the merge/split calls, whose 42501
-/// means the role is below supervisor.
+/// means the role is below supervisor, or (`invalid_table_selection`) that a selected table
+/// is no longer in this venue, and whose 22023 means the selection breaks the merge rule.
 String floorActionErrorMessage(Object error, {bool mergeOrSplit = false}) {
   if (error is PostgrestException && error.code == '42501') {
-    return mergeOrSplit
-        ? 'Only supervisors and managers can merge or split tables.'
-        : "You don't have permission to change this table.";
+    if (!mergeOrSplit) return "You don't have permission to change this table.";
+    return error.message.contains('invalid_table_selection')
+        ? 'One or more selected tables are no longer part of this venue. '
+            'Refresh and select again.'
+        : 'Only supervisors and managers can merge or split tables.';
+  }
+  if (mergeOrSplit && error is PostgrestException && error.code == '22023') {
+    return 'Only available, unmerged tables on the same floor plan can be merged.';
   }
   return 'Could not update the floor. Please try again.';
 }

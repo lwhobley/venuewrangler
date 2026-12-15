@@ -2,6 +2,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/errors/app_error.dart';
 import '../../../core/errors/server_denials.dart';
+import '../../../core/errors/transport_failure.dart';
 import '../domain/time_entry.dart';
 import 'attested_punch_client.dart';
 
@@ -98,8 +99,8 @@ class SupabaseTimeClockRepository implements TimeClockRepository {
       return row != null ? TimeEntry.fromJson(row) : null;
     } on PostgrestException catch (e) {
       throw _mapPostgrestException(e);
-    } catch (_) {
-      throw const NetworkError();
+    } catch (e) {
+      throw _mapOtherError(e);
     }
   }
 
@@ -125,8 +126,8 @@ class SupabaseTimeClockRepository implements TimeClockRepository {
           .toList(growable: false);
     } on PostgrestException catch (e) {
       throw _mapPostgrestException(e);
-    } catch (_) {
-      throw const NetworkError();
+    } catch (e) {
+      throw _mapOtherError(e);
     }
   }
 
@@ -149,8 +150,8 @@ class SupabaseTimeClockRepository implements TimeClockRepository {
           .toList(growable: false);
     } on PostgrestException catch (e) {
       throw _mapPostgrestException(e);
-    } catch (_) {
-      throw const NetworkError();
+    } catch (e) {
+      throw _mapOtherError(e);
     }
   }
 
@@ -200,8 +201,8 @@ class SupabaseTimeClockRepository implements TimeClockRepository {
       return TimeEntry.fromJson(row);
     } on PostgrestException catch (e) {
       throw _mapPostgrestException(e);
-    } catch (_) {
-      throw const NetworkError();
+    } catch (e) {
+      throw _mapOtherError(e);
     }
   }
 
@@ -253,8 +254,8 @@ class SupabaseTimeClockRepository implements TimeClockRepository {
       return TimeEntry.fromJson(row);
     } on PostgrestException catch (e) {
       throw _mapPostgrestException(e);
-    } catch (_) {
-      throw const NetworkError();
+    } catch (e) {
+      throw _mapOtherError(e);
     }
   }
 
@@ -274,8 +275,8 @@ class SupabaseTimeClockRepository implements TimeClockRepository {
       return TimeEntry.fromJson(Map<String, dynamic>.from(row as Map));
     } on PostgrestException catch (e) {
       throw _mapPostgrestException(e);
-    } catch (_) {
-      throw const NetworkError();
+    } catch (e) {
+      throw _mapOtherError(e);
     }
   }
 
@@ -291,8 +292,8 @@ class SupabaseTimeClockRepository implements TimeClockRepository {
       return TimeEntry.fromJson(Map<String, dynamic>.from(row as Map));
     } on PostgrestException catch (e) {
       throw _mapPostgrestException(e);
-    } catch (_) {
-      throw const NetworkError();
+    } catch (e) {
+      throw _mapOtherError(e);
     }
   }
 
@@ -308,8 +309,8 @@ class SupabaseTimeClockRepository implements TimeClockRepository {
           .maybeSingle();
     } on PostgrestException catch (e) {
       throw _mapPostgrestException(e);
-    } catch (_) {
-      throw const NetworkError();
+    } catch (e) {
+      throw _mapOtherError(e);
     }
     final venueId = row?['venue_id'];
     if (venueId is! String) {
@@ -320,6 +321,12 @@ class SupabaseTimeClockRepository implements TimeClockRepository {
 
   AppError _mapPostgrestException(PostgrestException e) =>
       mapTimeClockPostgrestException(e);
+
+  /// Only a real transport failure is a connection problem; an unreadable reply or any other
+  /// error must not tell the person to check their connection.
+  AppError _mapOtherError(Object e) => isTransportFailure(e)
+      ? const NetworkError()
+      : const UnknownError('Something went wrong. Please try again.');
 }
 
 /// Maps a Postgres refusal from a punch, break or time-entry read to a user-facing [AppError].
@@ -351,6 +358,14 @@ AppError mapTimeClockPostgrestException(PostgrestException e) {
       return const PermissionDeniedError(
         'This location reading was flagged as an identical replay of an earlier fix. Please re-acquire GPS and try again.',
       );
+    }
+    if (e.message.contains('Location accuracy')) {
+      return const PermissionDeniedError(
+        'Location accuracy must be 50m or better. Wait for a stronger GPS fix and try again.',
+      );
+    }
+    if (e.message.contains('Mocked locations')) {
+      return const PermissionDeniedError('Mocked locations are not allowed.');
     }
     if (e.message.contains('two breaks') ||
         e.message.contains('already') ||

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:venuewrangler_mobile/core/auth/auth_providers.dart';
 import 'package:venuewrangler_mobile/core/theme/app_theme.dart';
 import 'package:venuewrangler_mobile/features/schedules/application/schedules_providers.dart';
@@ -28,9 +29,24 @@ class _FakeRepo implements SchedulesRepository {
 
   List<Shift> shifts;
   final calls = <Map<String, Object?>>[];
+  final created = <DateTime>[];
+
+  /// Thrown by [updateShift] when set.
+  Object? failWith;
 
   @override
   Future<List<Shift>> fetchShiftsForVenue(String venueId) async => shifts;
+
+  @override
+  Future<void> createShift({
+    required String venueId,
+    String? staffId,
+    String? roleLabel,
+    String? section,
+    required DateTime startTime,
+    required DateTime endTime,
+  }) async =>
+      created.add(startTime);
 
   @override
   Future<void> updateShift({
@@ -43,6 +59,7 @@ class _FakeRepo implements SchedulesRepository {
     DateTime? endTime,
     ShiftStatus? status,
   }) async {
+    if (failWith != null) throw failWith!;
     calls.add({
       'id': shiftId,
       'staffId': staffId,
@@ -349,6 +366,100 @@ void main() {
         (repo.calls.single['end']! as DateTime).difference(saved),
         const Duration(hours: 4),
       );
+    });
+
+    testWidgets('an overlapping-shift refusal says why', (tester) async {
+      const clock = VenueClock('UTC');
+      final start = businessDayStart(businessDateFor(clock.now))
+          .add(const Duration(hours: 12));
+      final repo = await pumpBoard(
+        tester,
+        'UTC',
+        [_shift('s1', 'alice', start, start.add(const Duration(hours: 4)))],
+      );
+      repo.failWith = const PostgrestException(
+        message: 'This person already has an overlapping shift',
+        code: '23P01',
+      );
+
+      await dragShift(tester);
+      await tester.tap(find.text('Schedule anyway'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('This person already has an overlapping shift.'),
+        findsOneWidget,
+      );
+    });
+
+    group('spring-forward gap', () {
+      const clock = VenueClock('America/Chicago');
+      const refusal =
+          "That time doesn't exist on this date because clocks go forward. Choose another time.";
+
+      /// 2:00 on the next day the venue's clocks go forward: a wall time that never happens.
+      DateTime nextGap() {
+        final today = clock.now;
+        for (var d = 1; d < 365; d++) {
+          final wall = DateTime.utc(today.year, today.month, today.day + d, 2);
+          if (clock.instantOrNull(wall) == null) return wall;
+        }
+        throw StateError('no spring-forward day in the next year');
+      }
+
+      /// Opens the board on [date] through the date picker's text entry.
+      Future<void> goToDate(WidgetTester tester, DateTime date) async {
+        String two(int n) => n.toString().padLeft(2, '0');
+        await tester.tap(find.byIcon(Icons.calendar_today_outlined));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byIcon(Icons.edit_outlined));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byType(TextField),
+          '${two(date.month)}/${two(date.day)}/${date.year}',
+        );
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
+      }
+
+      testWidgets('a new shift starting in the gap is refused', (tester) async {
+        final gap = nextGap();
+        final repo = await pumpBoard(tester, 'America/Chicago', []);
+        // 2:00 belongs to the business day that started the evening before.
+        await goToDate(tester, gap.subtract(const Duration(days: 1)));
+
+        await tester.tapAt(
+          Offset(
+            tester.getCenter(find.text('2a')).dx,
+            tester.getCenter(find.text('Bob')).dy,
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(FilledButton, 'Add'));
+        await tester.pumpAndSettle();
+
+        expect(find.text(refusal), findsOneWidget);
+        expect(repo.created, isEmpty);
+      });
+
+      testWidgets('dragging a shift into the gap is refused', (tester) async {
+        final gap = nextGap();
+        final wallStart = gap.subtract(const Duration(minutes: 90));
+        final repo = await pumpBoard(tester, 'America/Chicago', [
+          _shift(
+            's1',
+            'alice',
+            clock.instant(wallStart),
+            clock.instant(wallStart.add(const Duration(hours: 1))),
+          ),
+        ]);
+        await goToDate(tester, gap.subtract(const Duration(days: 1)));
+
+        await dragShift(tester);
+
+        expect(find.text(refusal), findsOneWidget);
+        expect(repo.calls, isEmpty);
+      });
     });
 
     testWidgets('an unsupported zone warns and refuses to save',

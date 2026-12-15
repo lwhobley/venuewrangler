@@ -338,6 +338,7 @@ class ScheduleListScreen extends ConsumerWidget {
       final message = switch (error.code) {
         '42501' => "You don't have permission to schedule shifts here.",
         '23514' => 'The shift end time must be after its start time.',
+        '23P01' => 'This person already has an overlapping shift.',
         _ => 'Something went wrong. Please try again.',
       };
       ScaffoldMessenger.of(context)
@@ -572,6 +573,13 @@ class _ShiftTile extends ConsumerWidget {
           : 'Something went wrong. Please try again.';
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(message)));
+    } catch (_) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Something went wrong. Please try again.'),
+        ),
+      );
     }
   }
 
@@ -595,6 +603,13 @@ class _ShiftTile extends ConsumerWidget {
           : 'Something went wrong. Please try again.';
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(message)));
+    } catch (_) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Something went wrong. Please try again.'),
+        ),
+      );
     }
   }
 }
@@ -619,6 +634,9 @@ bool coversRole(
         s.roleLabel?.trim().toLowerCase() == role,
   );
 }
+
+/// Swaps with an approve or take request in flight, so a second tap does not send it again.
+final _busySwapIds = <String>{};
 
 class _SwapTile extends ConsumerWidget {
   const _SwapTile({
@@ -760,6 +778,7 @@ class _SwapTile extends ConsumerWidget {
     String taker,
   ) async {
     final container = ProviderScope.containerOf(context, listen: false);
+    if (!_busySwapIds.add(swap.id)) return;
     try {
       await container.read(schedulesRepositoryProvider).approveSwap(swap.id);
       container.invalidate(shiftSwapsForVenueProvider(swap.venueId));
@@ -779,6 +798,15 @@ class _SwapTile extends ConsumerWidget {
                   : 'Something went wrong. Please try again.';
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(message)));
+    } catch (_) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Something went wrong. Please try again.'),
+        ),
+      );
+    } finally {
+      _busySwapIds.remove(swap.id);
     }
   }
 
@@ -801,7 +829,7 @@ class _SwapTile extends ConsumerWidget {
           ),
         ),
       );
-    } on PostgrestException catch (_) {
+    } catch (_) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -834,7 +862,7 @@ class _SwapTile extends ConsumerWidget {
         ],
       ),
     );
-    if (confirmed != true) return;
+    if (confirmed != true || !_busySwapIds.add(swap.id)) return;
     try {
       await container
           .read(schedulesRepositoryProvider)
@@ -855,6 +883,15 @@ class _SwapTile extends ConsumerWidget {
               : 'Something went wrong. Please try again.';
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(message)));
+    } catch (_) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Something went wrong. Please try again.'),
+        ),
+      );
+    } finally {
+      _busySwapIds.remove(swap.id);
     }
   }
 
@@ -863,7 +900,7 @@ class _SwapTile extends ConsumerWidget {
     try {
       await container.read(schedulesRepositoryProvider).cancelSwap(swap.id);
       container.invalidate(shiftSwapsForVenueProvider(swap.venueId));
-    } on PostgrestException catch (_) {
+    } catch (_) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(

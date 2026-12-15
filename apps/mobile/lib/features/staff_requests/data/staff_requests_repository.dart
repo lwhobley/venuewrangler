@@ -1,6 +1,7 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/errors/unapplied_update.dart';
+import '../../../core/network/paged_rows.dart';
 
 import '../domain/staff_request.dart';
 
@@ -34,11 +35,15 @@ class SupabaseStaffRequestsRepository implements StaffRequestsRepository {
 
   @override
   Future<List<StaffRequest>> fetchRequestsForVenue(String venueId) async {
-    final rows = await _client
-        .from('staff_requests')
-        .select()
-        .eq('venue_id', venueId)
-        .order('created_at', ascending: false);
+    final rows = await fetchAllRows(
+      (from, to) => _client
+          .from('staff_requests')
+          .select()
+          .eq('venue_id', venueId)
+          .order('created_at', ascending: false)
+          .order('id')
+          .range(from, to),
+    );
 
     return rows.map(StaffRequest.fromJson).toList(growable: false);
   }

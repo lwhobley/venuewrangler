@@ -356,6 +356,13 @@ class WorkforceRosterScreen extends ConsumerWidget {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(message)),
       );
+    } catch (_) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not revoke the invite. Please try again.'),
+        ),
+      );
     }
   }
 

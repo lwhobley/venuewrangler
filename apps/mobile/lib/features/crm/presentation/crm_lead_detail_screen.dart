@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/widgets/show_dialog_disposing.dart';
+import '../../venues/application/venue_clock.dart';
 import '../application/crm_providers.dart';
 import '../domain/crm_lead.dart';
 
@@ -17,6 +18,7 @@ class CrmLeadDetailScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final notesAsync = ref.watch(crmNotesProvider(lead.id));
     final activityAsync = ref.watch(crmActivityProvider(lead.id));
+    final clock = ref.watch(venueClockProvider);
 
     return DefaultTabController(
       length: 2,
@@ -50,8 +52,9 @@ class CrmLeadDetailScreen extends ConsumerWidget {
                                   leading:
                                       const Icon(Icons.sticky_note_2_outlined),
                                   title: Text(note.text),
-                                  subtitle:
-                                      Text(_formatDateTime(note.createdAt)),
+                                  subtitle: Text(
+                                    clock.formatDateTime(note.createdAt),
+                                  ),
                                 ),
                             ],
                           ),
@@ -72,7 +75,7 @@ class CrmLeadDetailScreen extends ConsumerWidget {
                                   subtitle: Text(
                                     [
                                       if (entry.detail != null) entry.detail!,
-                                      _formatDateTime(entry.createdAt),
+                                      clock.formatDateTime(entry.createdAt),
                                     ].join(' · '),
                                   ),
                                 ),
@@ -101,12 +104,6 @@ class CrmLeadDetailScreen extends ConsumerWidget {
         'beo_status_changed' => 'BEO status changed',
         _ => kind,
       };
-
-  String _formatDateTime(DateTime dt) {
-    final local = dt.toLocal();
-    return '${local.year}-${local.month.toString().padLeft(2, '0')}-${local.day.toString().padLeft(2, '0')} '
-        '${local.hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')}';
-  }
 
   Future<void> _showAddNoteDialog(BuildContext context, WidgetRef ref) async {
     final container = ProviderScope.containerOf(context, listen: false);
@@ -163,6 +160,9 @@ class _LeadSummaryCard extends ConsumerStatefulWidget {
 class _LeadSummaryCardState extends ConsumerState<_LeadSummaryCard> {
   late String _status = widget.lead.status;
 
+  /// A status change is in flight; another selection must not race it.
+  bool _saving = false;
+
   @override
   void didUpdateWidget(covariant _LeadSummaryCard oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -200,7 +200,8 @@ class _LeadSummaryCardState extends ConsumerState<_LeadSummaryCard> {
                   onChanged: (value) async {
                     final container =
                         ProviderScope.containerOf(context, listen: false);
-                    if (value == null || value == _status) return;
+                    if (value == null || value == _status || _saving) return;
+                    setState(() => _saving = true);
                     try {
                       await container
                           .read(crmRepositoryProvider)
@@ -216,6 +217,8 @@ class _LeadSummaryCardState extends ConsumerState<_LeadSummaryCard> {
                           ),
                         );
                       }
+                    } finally {
+                      if (mounted) setState(() => _saving = false);
                     }
                   },
                 ),

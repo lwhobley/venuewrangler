@@ -455,7 +455,15 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
                   : () async {
                       final name = nameCtrl.text.trim();
                       final party = int.tryParse(partyCtrl.text.trim());
-                      final reservationUtc = clock.instant(reservationTime);
+                      final reservationUtc =
+                          clock.instantOrNull(reservationTime);
+                      if (reservationUtc == null) {
+                        update(() {
+                          validationError =
+                              "That time doesn't exist on this date because clocks go forward. Choose another time.";
+                        });
+                        return;
+                      }
                       if (name.isEmpty ||
                           party == null ||
                           party < 1 ||

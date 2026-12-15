@@ -191,7 +191,8 @@ void main() {
           matching: find.text(text),
         );
     expect(find.text('Change role for Sam Server'), findsOneWidget);
-    expect(inSheet('Manager'), findsOneWidget);
+    // A manager cannot make someone a manager: the server refuses it.
+    expect(inSheet('Manager'), findsNothing);
     expect(inSheet('Supervisor'), findsOneWidget);
     expect(inSheet('Owner'), findsNothing);
 

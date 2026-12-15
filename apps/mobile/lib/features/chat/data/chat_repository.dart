@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/errors/app_error.dart';
 import '../../../core/errors/unapplied_update.dart';
+import '../../../core/network/paged_rows.dart';
 import '../domain/chat_contact.dart';
 import '../domain/chat_message.dart';
 import '../domain/conversation.dart';
@@ -73,15 +74,17 @@ class SupabaseChatRepository implements ChatRepository {
 
   @override
   Future<List<Conversation>> getConversations({required String venueId}) async {
-    final response = await _client
-        .from('conversations')
-        .select()
-        .eq('venue_id', venueId)
-        .order('last_message_at', ascending: false, nullsFirst: false);
+    final rows = await fetchAllRows(
+      (from, to) => _client
+          .from('conversations')
+          .select()
+          .eq('venue_id', venueId)
+          .order('last_message_at', ascending: false, nullsFirst: false)
+          .order('id')
+          .range(from, to),
+    );
 
-    return (response as List<dynamic>)
-        .map((row) => Conversation.fromJson(row as Map<String, dynamic>))
-        .toList();
+    return rows.map(Conversation.fromJson).toList();
   }
 
   @override

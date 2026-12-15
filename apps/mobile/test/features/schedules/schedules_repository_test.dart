@@ -1,0 +1,83 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:venuewrangler_mobile/features/schedules/data/schedules_repository.dart';
+
+/// A Supabase client whose REST calls are answered by [respond] and recorded in [requests].
+SupabaseClient _supabase(
+  List<http.Request> requests,
+  http.Response Function(http.Request r) respond,
+) {
+  final client = SupabaseClient(
+    'https://schedules.test',
+    'public-test-key',
+    httpClient: MockClient((r) async {
+      requests.add(r);
+      return respond(r);
+    }),
+  );
+  addTearDown(client.dispose);
+  return client;
+}
+
+http.Response _json(http.Request r, Object? body) => http.Response(
+      jsonEncode(body),
+      200,
+      request: r,
+      headers: {'content-type': 'application/json'},
+    );
+
+void main() {
+  test('updateShift: an emptied role is stored as null, like the section',
+      () async {
+    final requests = <http.Request>[];
+    final repo = SupabaseSchedulesRepository(
+      _supabase(requests, (r) => _json(r, {'id': 'shift-1'})),
+    );
+
+    await repo.updateShift(shiftId: 'shift-1', roleLabel: '', section: '');
+
+    expect(requests.single.method, 'PATCH');
+    expect(
+      jsonDecode(requests.single.body),
+      {'role_label': null, 'section': null},
+    );
+  });
+
+  test('fetchSwapsForVenue reads past the first page in a stable order',
+      () async {
+    final requests = <http.Request>[];
+    final repo = SupabaseSchedulesRepository(
+      _supabase(requests, (r) {
+        final offset = int.parse(r.url.queryParameters['offset']!);
+        return _json(r, [
+          for (var i = offset; i < (offset == 0 ? 500 : 503); i++)
+            {
+              'id': 'swap-$i',
+              'venue_id': 'venue-1',
+              'shift_id': 'shift-$i',
+              'requested_by': 'user-1',
+              'status': 'cancelled',
+            },
+        ]);
+      }),
+    );
+
+    final swaps = await repo.fetchSwapsForVenue('venue-1');
+
+    expect(swaps, hasLength(503));
+    expect(swaps.last.id, 'swap-502');
+    expect(
+      requests.map((r) => r.url.queryParameters['offset']),
+      ['0', '500'],
+    );
+    expect(requests.first.url.queryParameters['limit'], '500');
+    expect(
+      requests.first.url.queryParameters['order'],
+      'created_at.desc.nullslast,id.desc.nullslast',
+    );
+  });
+}

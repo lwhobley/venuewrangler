@@ -26,6 +26,20 @@ class VenueClock {
   /// The instant at which the venue's clock reads [wall].
   DateTime instant(DateTime wall) => VenueTimezone.toUtc(wall, timezoneId);
 
+  /// [instant], or null when the venue's clock never reads [wall]: a time inside a
+  /// spring-forward gap. Use this for times a person picked, so a nonexistent time is refused
+  /// instead of being saved an hour later.
+  DateTime? instantOrNull(DateTime wall) {
+    final resolved = instant(wall);
+    final roundTrip = this.wall(resolved);
+    final exists = roundTrip.year == wall.year &&
+        roundTrip.month == wall.month &&
+        roundTrip.day == wall.day &&
+        roundTrip.hour == wall.hour &&
+        roundTrip.minute == wall.minute;
+    return exists ? resolved : null;
+  }
+
   /// The venue's wall time right now.
   DateTime get now => VenueTimezone.venueNow(timezoneId);
 

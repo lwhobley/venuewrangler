@@ -204,8 +204,13 @@ class SupabaseAuthRepository implements AuthRepository {
   Future<void> updatePassword(String newPassword) async {
     // The admin-set "change your starting password" flag lives in app_metadata, which only
     // the server can write: a database trigger on auth.users clears it when the password
-    // actually changes. updateUser returns the updated user, so the router sees it at once.
+    // actually changes. updateUser's response is the user as Auth loaded it before the write,
+    // so it still carries the flag: refresh the session to load the cleared metadata. Best
+    // effort, since the password is already changed and any later token refresh does the same.
     await _client.auth.updateUser(UserAttributes(password: newPassword));
+    try {
+      await _client.auth.refreshSession();
+    } catch (_) {}
   }
 
   @override

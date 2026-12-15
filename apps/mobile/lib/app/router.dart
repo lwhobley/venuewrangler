@@ -90,12 +90,19 @@ final isEmployeeRoleProvider = Provider<bool>((ref) {
   final hasActiveVenue = ref.watch(activeVenueProvider) != null;
   if (!isSignedIn || !hasActiveVenue) return false;
   final roleAsync = ref.watch(myVenueRoleProvider);
-  if (roleAsync.hasError) return true;
   // Role not resolved yet: keep the structure the router already has (the redirect holds the
   // user on /loading) instead of building one shell now and swapping it a moment later.
-  if (roleAsync.isLoading && !roleAsync.hasValue) return false;
+  if (_roleLoading(roleAsync)) return false;
+  if (roleAsync.hasError) return true;
   return usesEmployeeShell(roleAsync.valueOrNull);
 });
+
+/// True until the role for the venue just chosen is known. Choosing a venue reloads
+/// [myVenueRoleProvider] through a dependency change, and Riverpod carries the previous result
+/// (null with no venue, or the last venue's role or error) on that [AsyncLoading], so `hasValue`
+/// says nothing here. A refresh of the same venue's role is not an [AsyncLoading] and keeps
+/// its value.
+bool _roleLoading(AsyncValue<String?> role) => role is AsyncLoading;
 
 /// The custom URL scheme the OAuth callbacks return to (AndroidManifest.xml, Info.plist, and
 /// PAYROLL_OAUTH_SUCCESS_URL / PAYROLL_OAUTH_ERROR_URL in supabase/.env.example).
@@ -148,7 +155,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       final roleAsync = isSignedIn && hasActiveVenue
           ? ref.read(myVenueRoleProvider)
           : const AsyncValue<String?>.data(null);
-      final roleLoading = roleAsync.isLoading && !roleAsync.hasValue;
+      final roleLoading = _roleLoading(roleAsync);
       final isEmployee =
           roleAsync.hasError || usesEmployeeShell(roleAsync.valueOrNull);
 
@@ -617,8 +624,7 @@ final notificationTapRoutingProvider = Provider<void>((ref) {
         ref.read(activeVenueProvider) == null) {
       return;
     }
-    final role = ref.read(myVenueRoleProvider);
-    if (role.isLoading && !role.hasValue) return;
+    if (_roleLoading(ref.read(myVenueRoleProvider))) return;
     final pending = ref.read(pendingNotificationRouteProvider);
     if (pending == null) return;
     final userId = ref.read(currentUserIdProvider);
@@ -655,7 +661,9 @@ final notificationTapRoutingProvider = Provider<void>((ref) {
       }
       return;
     }
-    deliverPending();
+    // Not delivered here: this listener runs before Riverpod marks myVenueRoleProvider as
+    // stale, so the role still reads as the previous venue's (or as null from having no
+    // venue). The role reloads for [next], and its listener below delivers once it is known.
   });
   ref.listen(myVenueRoleProvider, (_, __) => deliverPending());
   ref.listen(isSignedInProvider, (_, signedIn) {
@@ -668,21 +676,25 @@ final notificationTapRoutingProvider = Provider<void>((ref) {
     }
   });
   // ignore: unawaited_futures
-  ref.read(notificationTapServiceProvider).start((data) {
-    final kind = data['kind'] as String? ?? '';
-    final route = routeForNotificationKind(kind);
-    if (route == null) return;
-    // Ignore taps while signed out: stashing them would hand the next account a deep link.
-    if (!ref.read(isSignedInProvider)) return;
-    final userId = ref.read(currentUserIdProvider);
-    if (userId == null) return;
-    final notification = PendingNotificationRoute(
-      route: route,
-      venueId: data['venue_id'] as String?,
-      userId: userId,
-    );
-    ref.read(pendingNotificationRouteProvider.notifier).state = notification;
-    if (ref.read(activeVenueProvider) == null) return;
-    deliverPending(fromTap: true);
-  });
+  ref.read(notificationTapServiceProvider).start(
+    (data) {
+      refreshNotifications(ref);
+      final kind = data['kind'] as String? ?? '';
+      // A kind with no screen of its own (every push is sent as "general") opens the inbox.
+      final route = routeForNotificationKind(kind) ?? '/notifications';
+      // Ignore taps while signed out: stashing them would hand the next account a deep link.
+      if (!ref.read(isSignedInProvider)) return;
+      final userId = ref.read(currentUserIdProvider);
+      if (userId == null) return;
+      final notification = PendingNotificationRoute(
+        route: route,
+        venueId: data['venue_id'] as String?,
+        userId: userId,
+      );
+      ref.read(pendingNotificationRouteProvider.notifier).state = notification;
+      if (ref.read(activeVenueProvider) == null) return;
+      deliverPending(fromTap: true);
+    },
+    onForegroundMessage: () => refreshNotifications(ref),
+  );
 });

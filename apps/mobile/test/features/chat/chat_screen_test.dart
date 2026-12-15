@@ -261,4 +261,59 @@ void main() {
     expect(find.text('Mia Manager'), findsOneWidget);
     expect(find.text('Direct Message'), findsNothing);
   });
+  testWidgets('a long thread opens on its newest message', (tester) async {
+    final fakeRepo = _FakeChatRepository(
+      initialConversations: [
+        Conversation(
+          id: 'conv-1',
+          organizationId: 'org-1',
+          venueId: 'venue-1',
+          type: 'all_staff',
+          name: 'All Staff',
+          createdAt: DateTime(2026),
+          updatedAt: DateTime(2026),
+        ),
+      ],
+      // Oldest first, as the repository returns them.
+      initialMessages: [
+        for (var i = 0; i < 30; i++)
+          ChatMessage(
+            id: 'msg-$i',
+            organizationId: 'org-1',
+            venueId: 'venue-1',
+            conversationId: 'conv-1',
+            text: 'message $i',
+            createdAt: DateTime(2026, 1, 1, 12, i),
+            updatedAt: DateTime(2026, 1, 1, 12, i),
+          ),
+      ],
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          currentUserIdProvider.overrideWithValue('user-1'),
+          activeVenueProvider.overrideWith((ref) => testVenue),
+          chatRepositoryProvider.overrideWithValue(fakeRepo),
+        ],
+        child: const MaterialApp(home: ChatScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('All Staff'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('message 29'), findsOneWidget);
+    expect(find.text('message 0'), findsNothing);
+    // Still in conversation order: the newest is the lowest on screen.
+    expect(
+      tester.getTopLeft(find.text('message 28')).dy,
+      lessThan(tester.getTopLeft(find.text('message 29')).dy),
+    );
+
+    // A sent message appears in view without scrolling.
+    await tester.enterText(find.byType(TextField), 'On my way');
+    await tester.tap(find.byIcon(Icons.send));
+    await tester.pumpAndSettle();
+    expect(find.text('On my way'), findsOneWidget);
+  });
 }

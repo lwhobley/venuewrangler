@@ -8,6 +8,7 @@ import '../../events/application/events_providers.dart';
 import '../../inventory/application/inventory_providers.dart';
 import '../../notifications/application/notifications_providers.dart';
 import '../../schedules/application/schedules_providers.dart';
+import '../../schedules/domain/shift.dart';
 import '../../tasks/application/tasks_providers.dart';
 import '../../tasks/domain/operational_task.dart';
 import '../../venues/application/venue_clock.dart';
@@ -75,7 +76,8 @@ class DashboardScreen extends ConsumerWidget {
       data: (shifts) => shifts.where(
         (s) {
           final start = clock.wall(s.startTime);
-          return start.year == venueToday.year &&
+          return s.status != ShiftStatus.cancelled &&
+              start.year == venueToday.year &&
               start.month == venueToday.month &&
               start.day == venueToday.day;
         },

@@ -6,9 +6,13 @@ import '../../../core/widgets/status_chip.dart';
 import '../domain/inventory_v2.dart';
 
 String inventoryError(Object error) => switch (error) {
-      PostgrestException e => e.code == '42501'
-          ? 'You do not have permission to change inventory here.'
-          : e.message,
+      PostgrestException e => switch (e.code) {
+          '42501' => 'You do not have permission to change inventory here.',
+          // The inventory functions raise these two codes with wording written for the user.
+          // Any other code carries raw database text (constraint names and the like).
+          '22023' || '40001' => e.message,
+          _ => 'Could not save. Please try again.',
+        },
       AppError e => e.message,
       StateError e => e.message.toString(),
       FormatException e => e.message,

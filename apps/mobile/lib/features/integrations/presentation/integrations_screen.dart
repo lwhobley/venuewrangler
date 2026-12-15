@@ -92,10 +92,9 @@ class _ProviderTile extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // `status` and `last_error` say whether a reconnect is needed. `token_expires_at` is only
+    // the short-lived access token's expiry, which passes on every healthy connection.
     final isConnected = connection?.isConnected ?? false;
-    final expiresAt = connection?.tokenExpiresAt;
-    final isExpired =
-        isConnected && expiresAt != null && !expiresAt.isAfter(DateTime.now());
 
     return ListTile(
       leading: Icon(
@@ -103,35 +102,19 @@ class _ProviderTile extends ConsumerWidget {
       ),
       title: Text(provider.label),
       subtitle: Text(
-        isExpired
-            ? 'Authorization expired'
-            : isConnected
-                ? 'Connected${connection?.externalAccountId != null ? ' (${connection!.externalAccountId})' : ''}'
-                : connection?.lastError ?? 'Not connected',
+        isConnected
+            ? 'Connected${connection?.externalAccountId != null ? ' (${connection!.externalAccountId})' : ''}'
+            : connection?.lastError ?? 'Not connected',
       ),
-      trailing: isExpired
-          ? Wrap(
-              spacing: 8,
-              children: [
-                TextButton(
-                  onPressed: () => _disconnect(context, ref),
-                  child: const Text('Disconnect'),
-                ),
-                FilledButton(
-                  onPressed: () => _connect(context, ref),
-                  child: const Text('Reconnect'),
-                ),
-              ],
+      trailing: isConnected
+          ? OutlinedButton(
+              onPressed: () => _disconnect(context, ref),
+              child: const Text('Disconnect'),
             )
-          : isConnected
-              ? OutlinedButton(
-                  onPressed: () => _disconnect(context, ref),
-                  child: const Text('Disconnect'),
-                )
-              : FilledButton(
-                  onPressed: () => _connect(context, ref),
-                  child: const Text('Connect'),
-                ),
+          : FilledButton(
+              onPressed: () => _connect(context, ref),
+              child: const Text('Connect'),
+            ),
     );
   }
 

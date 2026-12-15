@@ -194,7 +194,7 @@ void main() {
           .widget<TextField>(find.widgetWithText(TextField, 'Width (feet)'))
           .controller!
           .text,
-      '60.0',
+      '60',
     );
     expect(tester.takeException(), isNull);
   });
@@ -238,7 +238,7 @@ void main() {
           .widget<TextField>(find.widgetWithText(TextField, 'Width (feet)'))
           .controller!
           .text,
-      '90.0',
+      '90',
     );
   });
 

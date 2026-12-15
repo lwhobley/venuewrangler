@@ -4,6 +4,7 @@ import '../../../core/theme/app_radii.dart';
 import '../../../core/theme/ops_colors.dart';
 
 import '../../../core/errors/app_error.dart';
+import '../../venues/application/venue_clock.dart';
 import '../../venues/application/venues_providers.dart';
 import '../application/insights_providers.dart';
 import '../domain/shift_insight.dart';
@@ -229,7 +230,7 @@ class _ShiftInsightCard extends ConsumerWidget {
             Align(
               alignment: Alignment.centerRight,
               child: Text(
-                _formatTimestamp(insight.createdAt),
+                ref.watch(venueClockProvider).formatDateTime(insight.createdAt),
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -261,13 +262,6 @@ class _ShiftInsightCard extends ConsumerWidget {
       ShiftInsightKind.complianceNote => (Icons.gavel, ops.vip.fg),
       ShiftInsightKind.shiftSummary => (Icons.insights, ops.info.fg),
     };
-  }
-
-  String _formatTimestamp(DateTime dt) {
-    final local = dt.toLocal();
-    final hour = local.hour.toString().padLeft(2, '0');
-    final minute = local.minute.toString().padLeft(2, '0');
-    return '${local.year}-${local.month.toString().padLeft(2, '0')}-${local.day.toString().padLeft(2, '0')} $hour:$minute';
   }
 
   Future<void> _confirmDelete(BuildContext context, WidgetRef ref) async {
@@ -304,10 +298,10 @@ class _ShiftInsightCard extends ConsumerWidget {
       } else {
         container.invalidate(shiftInsightsForVenueProvider(venueId));
       }
-    } catch (e) {
+    } catch (_) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to delete insight: $e')),
+          const SnackBar(content: Text('Could not delete this insight.')),
         );
       }
     }
@@ -437,10 +431,10 @@ class _GenerateInsightsDialogState
         _errorMessage = e.message;
         _isGenerating = false;
       });
-    } catch (e) {
+    } catch (_) {
       if (!mounted) return;
       setState(() {
-        _errorMessage = 'Could not generate shift insights: $e';
+        _errorMessage = 'Could not generate shift insights.';
         _isGenerating = false;
       });
     }

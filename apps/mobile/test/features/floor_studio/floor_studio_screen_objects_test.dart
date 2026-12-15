@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import 'package:venuewrangler_mobile/features/floor/application/floor_providers.dart';
 import 'package:venuewrangler_mobile/features/floor/domain/floor_plan.dart';
 import 'package:venuewrangler_mobile/features/floor_studio/application/floor_studio_providers.dart';
@@ -13,6 +14,7 @@ import 'package:venuewrangler_mobile/features/venues/domain/venue.dart';
 /// In-memory stand-in for the Supabase repository. Saved layouts are what the screen reloads.
 class _FakeFloorStudioRepository implements FloorStudioRepository {
   final saved = <FloorStudioLayout>[];
+  Object? saveError;
 
   @override
   Future<List<FloorStudioLayout>> getLayouts({required String venueId}) async =>
@@ -20,6 +22,7 @@ class _FakeFloorStudioRepository implements FloorStudioRepository {
 
   @override
   Future<void> saveLayout(FloorStudioLayout layout) async {
+    if (saveError != null) throw saveError!;
     saved
       ..removeWhere((l) => l.floorPlanId == layout.floorPlanId)
       ..add(layout);
@@ -46,13 +49,17 @@ final _plan = FloorPlan(
   updatedAt: DateTime(2026),
 );
 
-Future<_FakeFloorStudioRepository> _pumpScreen(WidgetTester tester) async {
+Future<_FakeFloorStudioRepository> _pumpScreen(
+  WidgetTester tester, {
+  _FakeFloorStudioRepository? repository,
+  bool enterRoomSize = true,
+}) async {
   tester.view.physicalSize = const Size(900, 2400);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
 
-  final repo = _FakeFloorStudioRepository();
+  final repo = repository ?? _FakeFloorStudioRepository();
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
@@ -68,6 +75,7 @@ Future<_FakeFloorStudioRepository> _pumpScreen(WidgetTester tester) async {
     ),
   );
   await tester.pumpAndSettle();
+  if (!enterRoomSize) return repo;
   await tester.enterText(
     find.widgetWithText(TextField, 'Width (feet)'),
     '60',
@@ -215,5 +223,89 @@ void main() {
     await _saveLayout(tester);
     expect(find.text('Enter room width and depth.'), findsOneWidget);
     expect(repo.saved, isEmpty);
+  });
+  testWidgets('a saved fractional room size reloads and saves unchanged',
+      (tester) async {
+    final repo = _FakeFloorStudioRepository()
+      ..saved.add(
+        FloorStudioLayout(
+          id: 'layout-1',
+          updatedAt: DateTime.utc(2026),
+          venueId: 'venue-1',
+          floorPlanId: 'plan-1',
+          widthFeet: 60.25,
+          depthFeet: 40,
+          verified: true,
+        ),
+      );
+    await _pumpScreen(tester, repository: repo, enterRoomSize: false);
+
+    String field(String label) => tester
+        .widget<TextField>(find.widgetWithText(TextField, label))
+        .controller!
+        .text;
+    expect(field('Width (feet)'), '60.25');
+    expect(field('Depth (feet)'), '40');
+
+    await _saveLayout(tester);
+    expect(find.text('Floor plan layout saved.'), findsOneWidget);
+    expect(repo.saved.single.widthFeet, 60.25);
+    expect(repo.saved.single.depthFeet, 40);
+  });
+
+  testWidgets('a failed save does not show the raw server error',
+      (tester) async {
+    final repo = await _pumpScreen(tester);
+    await _addPodium(tester);
+    repo.saveError = const PostgrestException(
+      message: 'new row violates row-level security policy for table '
+          '"floor_plan_studio_layouts"',
+      code: '42501',
+    );
+    await _saveLayout(tester);
+
+    expect(
+      find.text('Could not save the layout. Please try again.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('row-level'), findsNothing);
+
+    // The repository's own wording for a stale layout is still shown as written.
+    ScaffoldMessenger.of(tester.element(find.byType(FloorStudioScreen)))
+        .clearSnackBars();
+    repo.saveError =
+        const FormatException('This layout changed. Reload it before saving.');
+    await _saveLayout(tester);
+    expect(
+      find.text('This layout changed. Reload it before saving.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a failed floor plan load does not show the raw error',
+      (tester) async {
+    final repo = _FakeFloorStudioRepository();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          activeVenueProvider.overrideWith((ref) => _venue),
+          canManageActiveVenueProvider.overrideWith((ref) async => true),
+          floorPlansProvider.overrideWith(
+            (ref) async => throw const PostgrestException(
+              message: 'permission denied for table floor_plans',
+            ),
+          ),
+          floorStudioRepositoryProvider.overrideWithValue(repo),
+          floorStudioLayoutsProvider.overrideWith(
+            (ref, venueId) => repo.getLayouts(venueId: venueId),
+          ),
+        ],
+        child: const MaterialApp(home: FloorStudioScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Could not load floor plans.'), findsOneWidget);
+    expect(find.textContaining('permission denied'), findsNothing);
   });
 }

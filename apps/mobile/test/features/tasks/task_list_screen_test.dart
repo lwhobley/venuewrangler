@@ -62,12 +62,18 @@ class _FakeTasksRepository implements TasksRepository {
     lastStatusUpdateValue = status;
   }
 
+  /// The row's `updated_at` as the server holds it; every applied write moves it on, as the
+  /// `sync_task_timestamps` trigger does.
+  DateTime serverUpdatedAt = DateTime(2026);
+
   @override
   Future<bool> updateStatusIfUnchanged(
     String taskId,
     TaskStatus status,
     DateTime expectedUpdatedAt,
   ) async {
+    if (expectedUpdatedAt != serverUpdatedAt) return false;
+    serverUpdatedAt = serverUpdatedAt.add(const Duration(seconds: 1));
     lastStatusUpdateTaskId = taskId;
     lastStatusUpdateValue = status;
     return true;
@@ -160,6 +166,51 @@ void main() {
     expect(checkbox.value, isTrue);
   });
 
+  testWidgets(
+      'two offline changes to one task sync as one, not as a conflict with '
+      'each other', (tester) async {
+    final fakeRepo = _FakeTasksRepository([openTask])..simulateOffline = true;
+    final store = _InMemoryOfflineQueueStore();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          activeVenueProvider.overrideWith((ref) => venue),
+          tasksRepositoryProvider.overrideWithValue(fakeRepo),
+          offlineQueueStoreProvider.overrideWithValue(store),
+          currentUserIdProvider.overrideWith((ref) => 'user-a'),
+          offlineQueueHandlersProvider
+              .overrideWith((ref) => ref.watch(taskMutationHandlersProvider)),
+        ],
+        child: const MaterialApp(home: TaskListScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(CheckboxListTile));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(CheckboxListTile));
+    await tester.pumpAndSettle();
+
+    // One queued change: the latest status, against the timestamp the first was made with.
+    expect(store.saved, hasLength(1));
+    expect(store.saved.single.payload['status'], 'open');
+    expect(
+      store.saved.single.payload['expectedUpdatedAt'],
+      openTask.updatedAt.toIso8601String(),
+    );
+
+    fakeRepo.simulateOffline = false;
+    await ProviderScope.containerOf(tester.element(find.byType(TaskListScreen)))
+        .read(offlineQueueControllerProvider.notifier)
+        .flush();
+    await tester.pumpAndSettle();
+
+    expect(fakeRepo.lastStatusUpdateValue, TaskStatus.open);
+    expect(find.byType(MaterialBanner), findsNothing);
+    expect(store.saved, isEmpty);
+  });
+
   testWidgets('creating a task from the dialog calls the repository',
       (tester) async {
     final fakeRepo = _FakeTasksRepository([]);
@@ -236,6 +287,8 @@ void main() {
       final store = await pumpAs(tester, 'user-a');
 
       expect(find.byType(MaterialBanner), findsOneWidget);
+      // The banner gives the reason stored with the conflict, whatever it was.
+      expect(find.textContaining('changed first'), findsOneWidget);
       expect(find.text('Syncing…'), findsOneWidget);
 
       await tester.tap(find.text('Dismiss'));

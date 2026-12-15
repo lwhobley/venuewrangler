@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:typed_data';
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/network/supabase_providers.dart';
@@ -13,6 +12,7 @@ import '../../venues/presentation/venue_time_widgets.dart';
 import '../application/time_clock_providers.dart';
 import '../data/time_review_repository.dart';
 import '../domain/time_entry.dart';
+import 'hours_csv_export.dart';
 
 final timeReviewRepositoryProvider =
     Provider((ref) => TimeReviewRepository(ref.watch(supabaseClientProvider)));
@@ -64,8 +64,7 @@ class _TimeReviewScreenState extends ConsumerState<TimeReviewScreen> {
               onPressed: entries.hasValue && roster.hasValue
                   ? () async {
                       try {
-                        await FilePicker.platform.saveFile(
-                          dialogTitle: 'Export hours',
+                        await exportHoursCsv(
                           fileName: 'hours-${month.year}-${month.month}.csv',
                           bytes: Uint8List.fromList(
                             utf8.encode(

@@ -70,9 +70,10 @@ Future<void> _queue(
   OperationalTask task,
   TaskStatus newStatus,
 ) async {
-  await container
-      .read(offlineQueueControllerProvider.notifier)
-      .enqueue(buildTaskStatusUpdateMutation(task: task, newStatus: newStatus));
+  await container.read(offlineQueueControllerProvider.notifier).enqueue(
+        buildTaskStatusUpdateMutation(task: task, newStatus: newStatus),
+        supersede: supersedeTaskStatusUpdate,
+      );
   messenger.showSnackBar(
     const SnackBar(
       content: Text("Saved offline — this will sync once you're back online."),

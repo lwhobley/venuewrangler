@@ -231,6 +231,9 @@ class _ChecklistCompletionScreenState
   Future<void> _submit(Iterable<String> itemIds) async {
     setState(() => _submitting = true);
 
+    // Captured while mounted: if the screen is closed mid-submit, `ref` throws and the
+    // sign-off would not be queued.
+    final container = ProviderScope.containerOf(context, listen: false);
     final completionId = _uuid.v4();
     final live = _live;
     final itemResults = [
@@ -269,11 +272,12 @@ class _ChecklistCompletionScreenState
         );
         return;
       }
-      await _queueOffline(completionId, itemResults);
+      await _queueOffline(container, completionId, itemResults);
     }
   }
 
   Future<void> _queueOffline(
+    ProviderContainer container,
     String completionId,
     List<ItemResult> itemResults,
   ) async {
@@ -282,7 +286,9 @@ class _ChecklistCompletionScreenState
       templateId: widget.templateId,
       itemResults: itemResults,
     );
-    await ref.read(offlineQueueControllerProvider.notifier).enqueue(mutation);
+    await container
+        .read(offlineQueueControllerProvider.notifier)
+        .enqueue(mutation);
 
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(

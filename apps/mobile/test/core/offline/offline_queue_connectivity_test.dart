@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:venuewrangler_mobile/core/auth/auth_providers.dart';
@@ -65,5 +66,120 @@ void main() {
     container.read(userId.notifier).state = null;
     await Future<void>.delayed(Duration.zero);
     expect(controller.flushes, [null, 'user-1', 'user-1']);
+  });
+
+  /// Starts the provider as user-1 with nothing queued.
+  (ProviderContainer, _RecordingController) start() {
+    final controller = _RecordingController();
+    final container = ProviderContainer(
+      overrides: [
+        offlineQueueControllerProvider.overrideWith((ref) => controller),
+        currentUserIdProvider.overrideWith((ref) => 'user-1'),
+        connectivityChangesProvider.overrideWithValue(const Stream.empty()),
+      ],
+    );
+    container.read(offlineQueueConnectivityProvider);
+    controller.flushes.clear();
+    return (container, controller);
+  }
+
+  // testWidgets for its fake clock: tester.pump(duration) is what makes the retry timer fire.
+  group('retry while writes are pending', () {
+    PendingMutation queued(String id, String userId) => PendingMutation(
+          id: id,
+          kind: 'test_kind',
+          payload: const {},
+          createdAt: DateTime(2026),
+          userId: userId,
+        );
+
+    testWidgets('a queued write is retried without any connectivity change',
+        (tester) async {
+      final (container, controller) = start();
+
+      await tester.pump(const Duration(hours: 1));
+      expect(controller.flushes, isEmpty, reason: 'nothing queued');
+
+      await controller.enqueue(queued('m1', 'user-1'));
+      await tester.pump(
+        kOfflineQueueFirstRetryDelay - const Duration(seconds: 1),
+      );
+      expect(controller.flushes, isEmpty);
+      await tester.pump(const Duration(seconds: 1));
+      expect(controller.flushes, ['user-1']);
+
+      container.dispose();
+    });
+
+    testWidgets('the wait doubles after each try, up to the cap',
+        (tester) async {
+      final (container, controller) = start();
+      await controller.enqueue(queued('m1', 'user-1'));
+
+      var wait = kOfflineQueueFirstRetryDelay;
+      for (var tries = 0; tries < 8; tries++) {
+        await tester.pump(wait - const Duration(seconds: 1));
+        expect(controller.flushes, hasLength(tries), reason: 'before $wait');
+        await tester.pump(const Duration(seconds: 1));
+        expect(controller.flushes, hasLength(tries + 1), reason: 'at $wait');
+        wait = wait * 2 < kOfflineQueueMaxRetryDelay
+            ? wait * 2
+            : kOfflineQueueMaxRetryDelay;
+      }
+      expect(wait, kOfflineQueueMaxRetryDelay, reason: 'the cap was reached');
+
+      container.dispose();
+    });
+
+    testWidgets('stops once nothing is pending, and starts short again',
+        (tester) async {
+      final (container, controller) = start();
+      await controller.enqueue(queued('m1', 'user-1'));
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(kOfflineQueueMaxRetryDelay);
+      }
+
+      await controller.dismissConflict('m1');
+      final tries = controller.flushes.length;
+      await tester.pump(const Duration(hours: 1));
+      expect(controller.flushes, hasLength(tries));
+
+      await controller.enqueue(queued('m2', 'user-1'));
+      await tester.pump(kOfflineQueueFirstRetryDelay);
+      expect(controller.flushes, hasLength(tries + 1));
+
+      container.dispose();
+    });
+
+    testWidgets("another user's queued write does not start retries",
+        (tester) async {
+      final (container, controller) = start();
+      await controller.enqueue(queued('theirs', 'user-2'));
+
+      await tester.pump(const Duration(hours: 1));
+      expect(controller.flushes, isEmpty);
+
+      container.dispose();
+    });
+
+    testWidgets('disposing the provider cancels the retry', (tester) async {
+      final (container, controller) = start();
+      await controller.enqueue(queued('m1', 'user-1'));
+
+      container.dispose();
+      await tester.pump(const Duration(hours: 1));
+      expect(controller.flushes, isEmpty);
+    });
+  });
+
+  test('flushes when the app returns to the foreground', () {
+    final (container, controller) = start();
+    addTearDown(container.dispose);
+
+    final binding = TestWidgetsFlutterBinding.instance;
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    expect(controller.flushes, isEmpty);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    expect(controller.flushes, ['user-1']);
   });
 }

@@ -214,10 +214,20 @@ void main() {
       );
     });
 
-    test('assignable roles stay on the row\'s level and never above the caller',
-        () {
+    test(
+        'assignable roles stay on the row\'s level and are only those the '
+        'server lets the caller grant', () {
+      // can_manage_member_role: managers grant supervisor and staff, never manager.
       expect(
         member('staff').assignableRolesFor('venue_manager'),
+        ['supervisor'],
+      );
+      expect(
+        member('supervisor').assignableRolesFor('venue_manager'),
+        ['staff'],
+      );
+      expect(
+        member('staff').assignableRolesFor('organization_admin'),
         ['venue_manager', 'supervisor'],
       );
       expect(
@@ -229,11 +239,14 @@ void main() {
             .assignableRolesFor('organization_owner'),
         ['organization_owner'],
       );
+      // Only owners grant owner or admin.
       expect(
         member('organization_owner', venueId: null)
             .assignableRolesFor('organization_admin'),
-        ['organization_admin'],
+        isEmpty,
       );
+      expect(member('staff').assignableRolesFor('supervisor'), isEmpty);
+      expect(member('staff').assignableRolesFor(null), isEmpty);
     });
   });
 }

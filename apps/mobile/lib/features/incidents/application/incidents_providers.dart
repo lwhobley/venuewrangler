@@ -58,6 +58,8 @@ final incidentMutationHandlersProvider =
         description: payload['description'] as String?,
         severity: IncidentSeverity.fromDb(payload['severity'] as String),
       );
+      // The "Syncing…" draft is gone with the queue entry, so the list must show the saved one.
+      ref.invalidate(incidentsForVenueProvider);
       return const MutationResult(MutationOutcome.applied);
     } on PostgrestException catch (error) {
       if (error.code == '42501') {

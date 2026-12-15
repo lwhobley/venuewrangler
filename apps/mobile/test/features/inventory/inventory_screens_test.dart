@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import 'package:venuewrangler_mobile/core/auth/auth_providers.dart';
 import 'package:venuewrangler_mobile/core/theme/app_theme.dart';
 import 'package:venuewrangler_mobile/features/venues/application/venues_providers.dart';
@@ -11,9 +12,11 @@ import 'package:venuewrangler_mobile/features/inventory/application/inventory_pr
 import 'package:venuewrangler_mobile/features/inventory/data/inventory_repository.dart';
 import 'package:venuewrangler_mobile/features/inventory/domain/inventory_item.dart';
 import 'package:venuewrangler_mobile/features/inventory/domain/inventory_v2.dart';
+import 'package:venuewrangler_mobile/features/inventory/presentation/inventory_action_sheet.dart';
 import 'package:venuewrangler_mobile/features/inventory/presentation/inventory_list_screen.dart';
 import 'package:venuewrangler_mobile/features/inventory/presentation/inventory_count_screen.dart';
 import 'package:venuewrangler_mobile/features/inventory/presentation/inventory_import_screen.dart';
+import 'package:venuewrangler_mobile/features/inventory/presentation/inventory_widgets.dart';
 import 'package:venuewrangler_mobile/features/ai/application/ai_providers.dart';
 import 'package:venuewrangler_mobile/features/ai/data/ai_repository.dart';
 import 'package:venuewrangler_mobile/features/ai/domain/ai_models.dart';
@@ -144,6 +147,66 @@ class ImportTestRepository extends InventoryTestRepository {
   }) async {
     operationIds.add(operationId);
     await result?.call();
+  }
+}
+
+/// Keeps saved counts the way the server does, so a test can act as a second device by
+/// changing [counted] or [status] behind the screen's back.
+class CountingRepository extends InventoryTestRepository {
+  final counted = <String, double?>{'line1': null, 'line2': null};
+  final saves = <List<Map<String, dynamic>>>[];
+  String status = 'in_progress';
+  Object? saveError;
+
+  @override
+  Future<InventorySnapshot> fetchSnapshot(
+    String venueId,
+    String organizationId,
+  ) async =>
+      InventorySnapshot(
+        items: snapshot.items,
+        categories: snapshot.categories,
+        subcategories: snapshot.subcategories,
+        areas: snapshot.areas,
+        subAreas: snapshot.subAreas,
+        stock: snapshot.stock,
+        counts: [
+          InventoryCount.fromJson({
+            'id': 'count',
+            'status': status,
+            'count_type': 'partial',
+            'started_at': '2026-10-07T12:00:00Z',
+          }),
+        ],
+        history: const [],
+      );
+
+  @override
+  Future<List<InventoryCountLine>> fetchCountLines(String countId) async => [
+        for (final line in counted.entries)
+          InventoryCountLine.fromJson({
+            'id': line.key,
+            'item_name': line.key,
+            'location_name': 'Main Bar',
+            'count_unit': 'Bottle',
+            'counted_quantity': line.value,
+          }),
+      ];
+
+  @override
+  Future<void> saveCount(
+    String countId,
+    List<Map<String, dynamic>> values, {
+    bool complete = false,
+    bool cancel = false,
+  }) async {
+    if (saveError != null) throw saveError!;
+    saves.add(values);
+    for (final value in values) {
+      final quantity = value['quantity'] as String?;
+      counted[value['id'] as String] =
+          quantity == null ? null : double.parse(quantity);
+    }
   }
 }
 
@@ -348,6 +411,174 @@ void main() {
     expect(find.text('Not counted • stock unchanged'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+  test('inventoryError keeps server-authored wording and hides database text',
+      () {
+    expect(
+      inventoryError(
+        const PostgrestException(
+          message: 'Insufficient stock; negative inventory is not allowed',
+          code: '22023',
+        ),
+      ),
+      'Insufficient stock; negative inventory is not allowed',
+    );
+    expect(
+      inventoryError(
+        const PostgrestException(
+          message: 'duplicate key value violates unique constraint '
+              '"inventory_areas_venue_id_name_key"',
+          code: '23505',
+        ),
+      ),
+      'Could not save. Please try again.',
+    );
+  });
+
+  String fieldText(WidgetTester tester, Finder field) =>
+      tester.widget<TextField>(field).controller!.text;
+
+  testWidgets(
+      "a reload shows another manager's count and the next save leaves it alone",
+      (tester) async {
+    final repo = CountingRepository();
+    await tester.pumpWidget(
+      app(InventoryCountScreen(scope: scope, count: count), repo),
+    );
+    await tester.pumpAndSettle();
+    // Another device counts the second row while this screen is open.
+    repo.counted['line2'] = 7;
+
+    await tester.enterText(find.byType(TextField).first, '5');
+    await tester.tap(find.text('Save progress'));
+    await tester.pumpAndSettle();
+    expect(repo.saves.last, [
+      {'id': 'line1', 'quantity': '5'},
+    ]);
+    // The reload after the save brought the other device's value into the untouched field.
+    expect(fieldText(tester, find.byType(TextField).last), '7.0');
+    expect(find.text('2 / 2 counted'), findsOneWidget);
+
+    await tester.tap(find.text('Save progress'));
+    await tester.pumpAndSettle();
+    // Neither the other device's row nor this device's "5" (stored as 5.0) is sent again.
+    expect(repo.saves.last, isEmpty);
+    expect(repo.counted, {'line1': 5.0, 'line2': 7.0});
+  });
+
+  testWidgets('a reload does not replace an entry that is still unsaved',
+      (tester) async {
+    final repo = CountingRepository();
+    await tester.pumpWidget(
+      app(InventoryCountScreen(scope: scope, count: count), repo),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, '3');
+    await tester.pump();
+
+    repo.counted
+      ..['line1'] = 9
+      ..['line2'] = 8;
+    ProviderScope.containerOf(
+      tester.element(find.byType(InventoryCountScreen)),
+    ).invalidate(inventoryCountLinesProvider('count'));
+    await tester.pumpAndSettle();
+
+    expect(fieldText(tester, find.byType(TextField).first), '9.0');
+    expect(fieldText(tester, find.byType(TextField).last), '3');
+    await tester.tap(find.text('Save progress'));
+    await tester.pumpAndSettle();
+    expect(repo.saves.last, [
+      {'id': 'line2', 'quantity': '3'},
+    ]);
+  });
+
+  testWidgets(
+      'a count closed on another device stops being editable after a refused save',
+      (tester) async {
+    final repo = CountingRepository();
+    await tester.pumpWidget(
+      app(InventoryCountScreen(scope: scope, count: count), repo),
+    );
+    await tester.pumpAndSettle();
+    repo
+      ..status = 'completed'
+      ..saveError = const PostgrestException(
+        message: 'This count is already closed; refresh before saving',
+        code: '22023',
+      );
+
+    await tester.enterText(find.byType(TextField).first, '5');
+    await tester.tap(find.text('Save progress'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('This count is already closed; refresh before saving'),
+      findsOneWidget,
+    );
+    expect(find.text('Count summary'), findsOneWidget);
+    expect(find.text('Save progress'), findsNothing);
+    expect(fieldText(tester, find.byType(TextField).first), isEmpty);
+  });
+
+  testWidgets(
+      'an unanswered stock action keeps its operation ID for a retry, but not '
+      'for an identical action much later', (tester) async {
+    final repo = ImportTestRepository()
+      ..result = () async => throw TimeoutException('Response lost');
+    var now = DateTime(2026, 10, 7, 12);
+    await tester.pumpWidget(
+      app(
+        Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showInventoryAction(
+                context,
+                scope,
+                snapshot,
+                snapshot.stock.single,
+                'RECEIVE',
+                now: () => now,
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+        repo,
+      ),
+    );
+    Future<void> openAndSubmit() async {
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Quantity'),
+        '2',
+      );
+      await tester.tap(find.text('Confirm receive'));
+      await tester.pumpAndSettle();
+    }
+
+    await openAndSubmit();
+    // Retried in the same sheet, then again from a reopened sheet a few minutes later.
+    await tester.tap(find.text('Confirm receive'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    now = now.add(const Duration(minutes: 5));
+    await openAndSubmit();
+    expect(repo.operationIds, hasLength(3));
+    expect(repo.operationIds.toSet(), hasLength(1));
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    // The same receipt entered much later is a new delivery, not a retry: with the old ID
+    // the server would report success without adding the stock.
+    now = now.add(const Duration(minutes: 11));
+    repo.result = null;
+    await openAndSubmit();
+    expect(repo.operationIds.last, isNot(repo.operationIds.first));
+    expect(find.text('Confirm receive'), findsNothing);
+  });
+
   testWidgets('invalid count input stays visible without calling repository',
       (tester) async {
     final repo = InventoryTestRepository();

@@ -13,7 +13,9 @@ Implemented: a feature-agnostic offline mutation queue.
   handler, it moves to `OfflineQueueState.conflicts` and is **never retried automatically
   again** — per the migration plan's "never silently overwrite a manager's changes"
   requirement, a conflict is something a person resolves, not something the queue guesses at.
-- `offline_queue_connectivity.dart` — flushes the queue on reconnect and once at app startup.
+- `offline_queue_connectivity.dart` — flushes the queue at app startup, on reconnect, on
+  sign-in, when the app returns to the foreground, and on a backoff timer while the signed-in
+  user still has pending writes.
 - `offline_queue_providers.dart` — the Riverpod wiring. `offlineQueueHandlersProvider` starts
   empty and is overridden in `app/bootstrap.dart` with the merged handler map from every
   feature that queues mutations, so this folder never imports a feature package directly.

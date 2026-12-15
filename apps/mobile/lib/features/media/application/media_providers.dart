@@ -18,8 +18,10 @@ final mediaRepositoryProvider = Provider<MediaRepository>((ref) {
 /// Ordering note: when both an incident report and its evidence photo are queued offline in
 /// the same session, the incident mutation is enqueued first (see
 /// features/incidents/presentation/incident_list_screen.dart), so the queue's oldest-first
-/// flush order guarantees the incident row exists before this mutation's attachment insert is
-/// attempted — no extra coordination needed beyond enqueue order.
+/// flush order tries the incident first. That alone does not cover a report that fails while
+/// this upload gets through (the server then rejects the photo, and five such rejections would
+/// end its retries), so the mutation also names the report as its `dependsOn`: a queued
+/// report's mutation id is the incident id, and flush leaves this one alone until it is gone.
 const String kIncidentEvidenceUploadMutationKind = 'incident_evidence_upload';
 
 PendingMutation buildIncidentEvidenceUploadMutation({
@@ -34,6 +36,7 @@ PendingMutation buildIncidentEvidenceUploadMutation({
     kind: kIncidentEvidenceUploadMutationKind,
     createdAt: DateTime.now(),
     userId: userId,
+    dependsOn: incidentId,
     payload: {
       'attachmentId': attachmentId,
       'incidentId': incidentId,

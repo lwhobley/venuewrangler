@@ -1,6 +1,7 @@
 import '../../venues/application/venue_clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../floor_studio/presentation/beo_room_preview_card.dart';
 import '../application/crm_providers.dart';
@@ -256,24 +257,20 @@ class CrmBeoDetailScreen extends ConsumerWidget {
 
   Future<void> _addCharge(BuildContext context, WidgetRef ref) async {
     final container = ProviderScope.containerOf(context, listen: false);
-    final draft = await AddBeoChargeDialog.show(context);
-    if (draft == null) return;
-    try {
-      await container.read(crmRepositoryProvider).addBeoCharge(
-            beoId: beo.id,
-            venueId: beo.venueId,
-            description: draft.description,
-            category: draft.category,
-            amountCents: draft.cents,
-          );
-      container.invalidate(crmBeoChargesProvider(beo.id));
-    } catch (_) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not add charge.')),
-        );
-      }
-    }
+    await AddBeoChargeDialog.show(
+      context,
+      save: (draft, requestId) =>
+          container.read(crmRepositoryProvider).addBeoCharge(
+                requestId: requestId,
+                beoId: beo.id,
+                venueId: beo.venueId,
+                description: draft.description,
+                category: draft.category,
+                amountCents: draft.cents,
+              ),
+    );
+    // Also after a cancel: a failed attempt may have been saved before its response was lost.
+    container.invalidate(crmBeoChargesProvider(beo.id));
   }
 
   Future<void> _removeCharge(
@@ -334,13 +331,21 @@ typedef BeoChargeDraft = ({String description, String category, int cents});
 /// The "Add BEO charge" form. A StatefulWidget of its own so the text controllers are disposed
 /// when the dialog is really gone — disposing them right after `showDialog` returns races the
 /// route's exit animation, during which the fields are still built.
+///
+/// The dialog stays open until [save] succeeds and passes it the same request ID on every
+/// attempt, so retrying after a lost response cannot add the charge twice.
 class AddBeoChargeDialog extends StatefulWidget {
-  const AddBeoChargeDialog({super.key});
+  const AddBeoChargeDialog({super.key, required this.save});
 
-  static Future<BeoChargeDraft?> show(BuildContext context) =>
+  final Future<void> Function(BeoChargeDraft draft, String requestId) save;
+
+  static Future<BeoChargeDraft?> show(
+    BuildContext context, {
+    required Future<void> Function(BeoChargeDraft draft, String requestId) save,
+  }) =>
       showDialog<BeoChargeDraft>(
         context: context,
-        builder: (_) => const AddBeoChargeDialog(),
+        builder: (_) => AddBeoChargeDialog(save: save),
       );
 
   @override
@@ -351,7 +356,10 @@ class _AddBeoChargeDialogState extends State<AddBeoChargeDialog> {
   final _formKey = GlobalKey<FormState>();
   final _description = TextEditingController();
   final _amount = TextEditingController();
+  final _requestId = const Uuid().v4();
   String _category = CrmBeoCharge.categories.first;
+  bool _saving = false;
+  String? _error;
 
   @override
   void dispose() {
@@ -360,18 +368,36 @@ class _AddBeoChargeDialogState extends State<AddBeoChargeDialog> {
     super.dispose();
   }
 
-  void _submit() {
-    if (!_formKey.currentState!.validate()) return;
+  Future<void> _submit() async {
+    if (_saving || !_formKey.currentState!.validate()) return;
     final BeoChargeDraft draft = (
       description: _description.text.trim(),
       category: _category,
       cents: parseChargeCents(_amount.text)!,
     );
-    Navigator.pop(context, draft);
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await widget.save(draft, _requestId);
+      if (mounted) Navigator.pop(context, draft);
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _error = 'Could not add charge.';
+        });
+      }
+    }
   }
 
+  // Not dismissible mid-save: the caller reloads the charges when the dialog closes.
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      PopScope(canPop: !_saving, child: _dialog(context));
+
+  Widget _dialog(BuildContext context) {
     return AlertDialog(
       title: const Text('Add BEO charge'),
       content: Form(
@@ -410,15 +436,26 @@ class _AddBeoChargeDialogState extends State<AddBeoChargeDialog> {
                   ? 'Enter a positive amount, up to 2 decimals'
                   : null,
             ),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Text(
+                  _error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
           ],
         ),
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(context),
+          onPressed: _saving ? null : () => Navigator.pop(context),
           child: const Text('Cancel'),
         ),
-        FilledButton(onPressed: _submit, child: const Text('Add')),
+        FilledButton(
+          onPressed: _saving ? null : _submit,
+          child: Text(_saving ? 'Adding…' : 'Add'),
+        ),
       ],
     );
   }

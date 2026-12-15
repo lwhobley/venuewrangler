@@ -45,7 +45,7 @@ class MfaSettingsScreen extends ConsumerWidget {
                     title: const Text('Authenticator app'),
                     subtitle: factor.createdAt == null
                         ? null
-                        : Text('Added ${_date(factor.createdAt!)}'),
+                        : Text('Added ${_date(factor.createdAt!.toLocal())}'),
                     trailing: IconButton(
                       icon: const Icon(Icons.delete_outline),
                       tooltip: 'Remove authenticator',

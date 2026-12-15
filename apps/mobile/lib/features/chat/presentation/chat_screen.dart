@@ -267,11 +267,14 @@ class _ChatThreadViewState extends ConsumerState<_ChatThreadView> {
                   return const Center(child: Text('Say hello!'));
                 }
 
+                // Reversed, newest first: the thread opens on the latest message and a new
+                // one appears in view instead of below the fold.
                 return ListView.builder(
+                  reverse: true,
                   padding: const EdgeInsets.all(16),
                   itemCount: messages.length,
                   itemBuilder: (context, index) {
-                    final msg = messages[index];
+                    final msg = messages[messages.length - 1 - index];
                     return _MessageBubble(message: msg);
                   },
                 );

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:venuewrangler_mobile/features/crm/presentation/crm_beo_detail_screen.dart';
@@ -22,6 +24,7 @@ void main() {
           builder: (context) => TextButton(
             onPressed: () async => result = await AddBeoChargeDialog.show(
               context,
+              save: (_, __) async {},
             ),
             child: const Text('open'),
           ),
@@ -55,7 +58,10 @@ void main() {
       MaterialApp(
         home: Builder(
           builder: (context) => TextButton(
-            onPressed: () => AddBeoChargeDialog.show(context),
+            onPressed: () => AddBeoChargeDialog.show(
+              context,
+              save: (_, __) async => fail('an invalid form must not be saved'),
+            ),
             child: const Text('open'),
           ),
         ),
@@ -72,5 +78,60 @@ void main() {
       find.text('Enter a positive amount, up to 2 decimals'),
       findsOneWidget,
     );
+  });
+  testWidgets(
+      'stays open until the save succeeds and sends one request ID for every attempt',
+      (tester) async {
+    final attempts = <String>[];
+    var pending = Completer<void>();
+    BeoChargeDraft? result;
+    var closed = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () async {
+              result = await AddBeoChargeDialog.show(
+                context,
+                save: (draft, requestId) {
+                  attempts.add(requestId);
+                  return pending.future;
+                },
+              );
+              closed = true;
+            },
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Description'),
+      'Linen rental',
+    );
+    await tester.enterText(find.widgetWithText(TextFormField, 'Amount'), '45');
+
+    final add = find.widgetWithText(FilledButton, 'Add');
+    await tester.tap(add);
+    await tester.pump();
+    // Mid-save the dialog cannot be dismissed by tapping outside it.
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    expect(closed, isFalse);
+    expect(find.text('Adding…'), findsOneWidget);
+
+    pending.completeError(TimeoutException('Response lost'));
+    await tester.pumpAndSettle();
+    expect(find.text('Could not add charge.'), findsOneWidget);
+    expect(closed, isFalse);
+
+    pending = Completer<void>()..complete();
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    expect(attempts, hasLength(2));
+    expect(attempts.last, attempts.first);
+    expect(result?.cents, 4500);
   });
 }

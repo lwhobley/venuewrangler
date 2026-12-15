@@ -88,7 +88,7 @@ void main() {
       expect(jsonDecode(requests[1].body), {'p_invite_id': 'i1'});
     });
 
-    test('a forbidden accept explains the email mismatch', () async {
+    test('a forbidden accept does not blame the email address', () async {
       final client = SupabaseClient(
         'https://invites.test',
         'public-test-key',
@@ -109,7 +109,7 @@ void main() {
           isA<InviteException>().having(
             (e) => e.message,
             'message',
-            contains('different email'),
+            allOf(contains("can't accept"), isNot(contains('email'))),
           ),
         ),
       );
@@ -126,9 +126,18 @@ void main() {
       contains('Confirm your email'),
     );
     expect(message('P0001', 'invite_not_pending'), contains('already used'));
+    // accept_invite answers invite_not_found for a missing invite and for another address.
     expect(
       message('P0002', 'invite_not_found'),
-      contains('no longer available'),
+      allOf(contains('no longer available'), contains('different email')),
+    );
+    expect(
+      message('42501', 'invite_inviter_not_authorized'),
+      'This invite is no longer valid. Ask the venue to send a new one.',
+    );
+    expect(
+      message('42501', 'This account is being deleted'),
+      isNot(contains('email')),
     );
   });
 

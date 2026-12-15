@@ -1,5 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/network/paged_rows.dart';
 import '../domain/operational_task.dart';
 
 /// As with the other Phase 2 repositories, authorization is enforced entirely by Postgres
@@ -43,11 +44,15 @@ class SupabaseTasksRepository implements TasksRepository {
 
   @override
   Future<List<OperationalTask>> fetchTasksForVenue(String venueId) async {
-    final rows = await _client
-        .from('operational_tasks')
-        .select()
-        .eq('venue_id', venueId)
-        .order('created_at', ascending: false);
+    final rows = await fetchAllRows(
+      (from, to) => _client
+          .from('operational_tasks')
+          .select()
+          .eq('venue_id', venueId)
+          .order('created_at', ascending: false)
+          .order('id')
+          .range(from, to),
+    );
 
     return rows.map(OperationalTask.fromJson).toList(growable: false);
   }

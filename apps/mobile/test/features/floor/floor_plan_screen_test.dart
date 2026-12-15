@@ -215,6 +215,53 @@ void main() {
       );
     });
 
+    test('merge refusals say what is wrong with the selection', () {
+      // Messages as raised by merge_floor_tables.
+      expect(
+        floorActionErrorMessage(
+          const PostgrestException(
+            message:
+                'merge requires available unmerged tables from a single floor plan',
+            code: '22023',
+          ),
+          mergeOrSplit: true,
+        ),
+        'Only available, unmerged tables on the same floor plan can be merged.',
+      );
+      expect(
+        floorActionErrorMessage(
+          const PostgrestException(
+            message:
+                'invalid_table_selection: one or more tables do not belong to this venue',
+            code: '42501',
+          ),
+          mergeOrSplit: true,
+        ),
+        'One or more selected tables are no longer part of this venue. '
+        'Refresh and select again.',
+      );
+      expect(
+        floorActionErrorMessage(
+          const PostgrestException(
+            message: 'forbidden: insufficient venue permissions',
+            code: '42501',
+          ),
+          mergeOrSplit: true,
+        ),
+        'Only supervisors and managers can merge or split tables.',
+      );
+      // A 22023 from a status change keeps the generic message.
+      expect(
+        floorActionErrorMessage(
+          const PostgrestException(
+            message: 'invalid_table_status',
+            code: '22023',
+          ),
+        ),
+        'Could not update the floor. Please try again.',
+      );
+    });
+
     FloorTable table(String id, String label, {String? mergeGroupId}) =>
         FloorTable(
           id: id,

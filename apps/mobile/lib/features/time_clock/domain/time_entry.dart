@@ -137,12 +137,18 @@ class TimeEntry {
     return end.isAfter(clockInAt) ? end.difference(clockInAt) : Duration.zero;
   }
 
+  /// Unpaid break time inside this entry. A break is clipped to the entry, and a break that was
+  /// never ended stops at the clock-out: a manager correction can close an entry while its
+  /// last break is still open, and that break must not keep growing with the wall clock.
   Duration get unpaidBreakDuration {
+    final entryEnd = clockOutAt ?? DateTime.now();
     var total = Duration.zero;
     for (final b in breaks) {
-      if (b.type == 'unpaid') {
-        total += b.duration;
-      }
+      if (b.type != 'unpaid') continue;
+      final start = b.startAt.isAfter(clockInAt) ? b.startAt : clockInAt;
+      final breakEnd = b.endAt ?? entryEnd;
+      final end = breakEnd.isBefore(entryEnd) ? breakEnd : entryEnd;
+      if (end.isAfter(start)) total += end.difference(start);
     }
     return total;
   }

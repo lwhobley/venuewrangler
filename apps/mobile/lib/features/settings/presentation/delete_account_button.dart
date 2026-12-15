@@ -82,6 +82,14 @@ class DeleteAccountButton extends ConsumerWidget {
         SnackBar(content: Text(e.message)),
       );
       return;
+    } catch (_) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Something went wrong. Please try again.'),
+        ),
+      );
+      return;
     }
 
     // The account is deleted server-side, so local sign-out and scoped-data clearing run

@@ -176,6 +176,7 @@ class SupabaseInsightsRepository implements InsightsRepository {
         "You don't have permission to perform this insight action.",
       );
     }
-    return UnknownError(e.message);
+    // Not e.message: raw PostgREST text is shown to the user by the insights screen.
+    return const UnknownError('Something went wrong. Please try again.');
   }
 }

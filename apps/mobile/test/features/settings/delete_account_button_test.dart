@@ -62,7 +62,7 @@ class _FakeSettingsRepository implements SettingsRepository {
   _FakeSettingsRepository({this.deletionError, this.deleteGate});
 
   /// Thrown by [deleteAccount] if set — e.g. the sole-owner guard's 42501.
-  final PostgrestException? deletionError;
+  final Object? deletionError;
 
   /// When set, [deleteAccount] holds until this completes (simulates an in-flight request).
   final Completer<void>? deleteGate;
@@ -240,6 +240,33 @@ void main() {
     expect(authRepo.signOutCalled, isFalse);
     expect(
       find.textContaining('the only owner of 1 organization'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets(
+      'a failed request (e.g. offline) is reported and does not sign out',
+      (tester) async {
+    final settingsRepo = _FakeSettingsRepository(
+      deletionError: Exception('Failed host lookup'),
+    );
+    final authRepo = _FakeAuthRepository();
+    await pumpButton(
+      tester,
+      settingsRepository: settingsRepo,
+      authRepository: authRepo,
+    );
+
+    await tester.tap(find.text('Delete account'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete account').last);
+    await tester.pumpAndSettle();
+
+    expect(settingsRepo.deleteAccountCalled, isTrue);
+    expect(authRepo.signOutCalled, isFalse);
+    expect(tester.takeException(), isNull);
+    expect(
+      find.text('Something went wrong. Please try again.'),
       findsOneWidget,
     );
   });

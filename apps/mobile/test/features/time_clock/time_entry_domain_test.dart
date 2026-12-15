@@ -122,6 +122,65 @@ void main() {
     });
   });
 
+  group('workedDuration', () {
+    test(
+        'a closed entry with a break that was never ended stops it at clock-out',
+        () {
+      // A manager correction closes the entry but leaves the last break open.
+      final entry = _entry(
+        clockIn: day,
+        clockOut: day.add(const Duration(hours: 8)),
+        breaks: [
+          TimeBreak(
+            type: 'unpaid',
+            startAt: day.add(const Duration(hours: 6)),
+          ),
+        ],
+      );
+
+      expect(entry.unpaidBreakDuration, const Duration(hours: 2));
+      expect(entry.workedDuration, const Duration(hours: 6));
+    });
+
+    test('an unpaid break running past the clock-out is clipped to the entry',
+        () {
+      final entry = _entry(
+        clockIn: day,
+        clockOut: day.add(const Duration(hours: 8)),
+        breaks: [
+          TimeBreak(
+            type: 'unpaid',
+            startAt: day.add(const Duration(hours: 7)),
+            endAt: day.add(const Duration(hours: 10)),
+          ),
+        ],
+      );
+
+      expect(entry.workedDuration, const Duration(hours: 7));
+    });
+
+    test('a finished unpaid break inside the entry is subtracted in full', () {
+      final entry = _entry(
+        clockIn: day,
+        clockOut: day.add(const Duration(hours: 8)),
+        breaks: [
+          TimeBreak(
+            type: 'unpaid',
+            startAt: day.add(const Duration(hours: 4)),
+            endAt: day.add(const Duration(hours: 4, minutes: 30)),
+          ),
+          TimeBreak(
+            type: 'paid',
+            startAt: day.add(const Duration(hours: 6)),
+            endAt: day.add(const Duration(hours: 6, minutes: 15)),
+          ),
+        ],
+      );
+
+      expect(entry.workedDuration, const Duration(hours: 7, minutes: 30));
+    });
+  });
+
   group('purged GPS (closed entries older than a year)', () {
     final json = <String, dynamic>{
       'id': 'e-old',

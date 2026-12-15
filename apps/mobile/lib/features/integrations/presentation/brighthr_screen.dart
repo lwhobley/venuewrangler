@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/auth/mfa_step_up.dart';
 import '../../../core/errors/app_error.dart';
 import '../../../core/privacy/screen_security.dart';
+import '../../venues/application/venue_clock.dart';
 import '../../venues/application/venues_providers.dart';
 import '../../workforce/application/workforce_providers.dart';
 import '../../workforce/domain/workforce_models.dart';
@@ -535,6 +536,8 @@ class _AbsencesTab extends ConsumerWidget {
           const [],
     );
     final localizations = MaterialLocalizations.of(context);
+    // The venue's date, not the device's.
+    final today = ref.watch(venueClockProvider).now;
 
     return absencesAsync.when(
       loading: () => const Center(child: CircularProgressIndicator()),
@@ -566,7 +569,7 @@ class _AbsencesTab extends ConsumerWidget {
                 names[absence.externalEmployeeId] ?? absence.externalEmployeeId,
               ),
               subtitle: Text('${absence.label} · $range$halfDay'),
-              trailing: absence.covers(DateTime.now())
+              trailing: absence.covers(today)
                   ? const Chip(label: Text('Today'))
                   : null,
             );
@@ -597,8 +600,10 @@ class _ClockingsTab extends ConsumerWidget {
           const [],
     );
     final localizations = MaterialLocalizations.of(context);
+    // Clock-ins are shown on the venue's clock, not the device's.
+    final clock = ref.watch(venueClockProvider);
     String time(DateTime t) =>
-        localizations.formatTimeOfDay(TimeOfDay.fromDateTime(t));
+        localizations.formatTimeOfDay(TimeOfDay.fromDateTime(clock.wall(t)));
 
     return clockingsAsync.when(
       loading: () => const Center(child: CircularProgressIndicator()),
@@ -630,7 +635,7 @@ class _ClockingsTab extends ConsumerWidget {
                     clocking.externalEmployeeId,
               ),
               subtitle: Text(
-                '${localizations.formatMediumDate(clocking.clockInAt)} · '
+                '${localizations.formatMediumDate(clock.wall(clocking.clockInAt))} · '
                 '${time(clocking.clockInAt)} – ${out == null ? '…' : time(out)}$breaks',
               ),
               trailing: Text(hours),

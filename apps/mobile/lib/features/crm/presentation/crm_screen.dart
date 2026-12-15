@@ -108,7 +108,7 @@ class _LeadsTab extends ConsumerWidget {
                     ),
                     trailing: lead.estimatedValueCents != null
                         ? Text(
-                            '\$${(lead.estimatedValueCents! / 100).toStringAsFixed(0)}',
+                            '\$${(lead.estimatedValueCents! / 100).toStringAsFixed(2)}',
                           )
                         : null,
                     onTap: () => Navigator.of(context).push(
@@ -320,13 +320,17 @@ class _BeosTab extends ConsumerWidget {
                                   0) <=
                               0
                       ? 'Enter a positive guest count'
-                      : null,
+                      : eventDate != null &&
+                              clock.instantOrNull(eventDate!) == null
+                          ? "That time doesn't exist on this date because clocks go forward. Choose another time."
+                          : null,
               save: () async {
                 await container.read(crmRepositoryProvider).createBeo(
                       venueId: venueId,
                       eventName: nameController.text.trim(),
-                      eventDate:
-                          eventDate == null ? null : clock.instant(eventDate!),
+                      eventDate: eventDate == null
+                          ? null
+                          : clock.instantOrNull(eventDate!),
                       guestCount:
                           int.tryParse(guestCountController.text.trim()),
                     );
@@ -352,6 +356,9 @@ class _BeoTile extends ConsumerStatefulWidget {
 
 class _BeoTileState extends ConsumerState<_BeoTile> {
   bool converting = false;
+
+  /// A status change is in flight; a second tap must not send another.
+  bool updating = false;
 
   @override
   Widget build(BuildContext context) {
@@ -399,6 +406,8 @@ class _BeoTileState extends ConsumerState<_BeoTile> {
                       );
                       return;
                     }
+                    if (updating) return;
+                    setState(() => updating = true);
                     try {
                       await container
                           .read(crmRepositoryProvider)
@@ -410,6 +419,8 @@ class _BeoTileState extends ConsumerState<_BeoTile> {
                           SnackBar(content: Text(_friendlyError(e))),
                         );
                       }
+                    } finally {
+                      if (mounted) setState(() => updating = false);
                     }
                   },
                   child: const Text('Confirm'),
@@ -417,6 +428,7 @@ class _BeoTileState extends ConsumerState<_BeoTile> {
               if (beo.status != 'cancelled')
                 OutlinedButton(
                   onPressed: () async {
+                    if (updating) return;
                     final container =
                         ProviderScope.containerOf(context, listen: false);
                     final confirmed = await showDialog<bool>(
@@ -439,6 +451,7 @@ class _BeoTileState extends ConsumerState<_BeoTile> {
                       ),
                     );
                     if (confirmed != true || !context.mounted) return;
+                    setState(() => updating = true);
                     try {
                       await container
                           .read(crmRepositoryProvider)
@@ -452,6 +465,8 @@ class _BeoTileState extends ConsumerState<_BeoTile> {
                           ),
                         );
                       }
+                    } finally {
+                      if (mounted) setState(() => updating = false);
                     }
                   },
                   child: const Text('Cancel'),
@@ -459,8 +474,10 @@ class _BeoTileState extends ConsumerState<_BeoTile> {
               if (beo.status == 'cancelled')
                 OutlinedButton(
                   onPressed: () async {
+                    if (updating) return;
                     final container =
                         ProviderScope.containerOf(context, listen: false);
+                    setState(() => updating = true);
                     try {
                       await container
                           .read(crmRepositoryProvider)
@@ -472,6 +489,8 @@ class _BeoTileState extends ConsumerState<_BeoTile> {
                           SnackBar(content: Text(_friendlyError(e))),
                         );
                       }
+                    } finally {
+                      if (mounted) setState(() => updating = false);
                     }
                   },
                   child: const Text('Restore to draft'),
@@ -796,7 +815,7 @@ class _ForecastTab extends ConsumerWidget {
                         '${row.leadCount} lead${row.leadCount == 1 ? '' : 's'}',
                       ),
                       trailing: Text(
-                        '\$${(row.weightedValueCents / 100).toStringAsFixed(0)}',
+                        '\$${(row.weightedValueCents / 100).toStringAsFixed(2)}',
                       ),
                     ),
                   ),

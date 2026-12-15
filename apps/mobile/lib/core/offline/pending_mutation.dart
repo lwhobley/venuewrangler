@@ -11,6 +11,7 @@ class PendingMutation {
     this.attemptCount = 0,
     this.userId,
     this.conflictReason,
+    this.dependsOn,
   });
 
   final String id;
@@ -27,6 +28,11 @@ class PendingMutation {
   /// A definitive conflict remains in the persisted queue until a user resolves it.
   final String? conflictReason;
 
+  /// Id of another queued mutation that must be applied before this one (an evidence photo
+  /// needs its incident to exist). While that one is still pending, flush does not attempt
+  /// this one, so the server's rejection cannot use up its attempts.
+  final String? dependsOn;
+
   bool get isConflict => conflictReason != null;
 
   PendingMutation withIncrementedAttempt() => PendingMutation(
@@ -37,6 +43,7 @@ class PendingMutation {
         attemptCount: attemptCount + 1,
         userId: userId,
         conflictReason: conflictReason,
+        dependsOn: dependsOn,
       );
 
   PendingMutation withConflict(String? reason) => PendingMutation(
@@ -48,6 +55,7 @@ class PendingMutation {
         userId: userId,
         conflictReason:
             reason ?? 'This change needs your review before it can sync.',
+        dependsOn: dependsOn,
       );
 
   Map<String, dynamic> toJson() => {
@@ -58,6 +66,7 @@ class PendingMutation {
         'attempt_count': attemptCount,
         if (userId != null) 'user_id': userId,
         if (conflictReason != null) 'conflict_reason': conflictReason,
+        if (dependsOn != null) 'depends_on': dependsOn,
       };
 
   factory PendingMutation.fromJson(Map<String, dynamic> json) =>
@@ -69,6 +78,7 @@ class PendingMutation {
         attemptCount: json['attempt_count'] as int? ?? 0,
         userId: json['user_id'] as String?,
         conflictReason: json['conflict_reason'] as String?,
+        dependsOn: json['depends_on'] as String?,
       );
 }
 

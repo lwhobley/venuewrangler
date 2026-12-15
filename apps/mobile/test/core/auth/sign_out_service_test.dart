@@ -58,6 +58,10 @@ class _Auth implements AuthRepository {
   final bool failSignOut;
   int signOutCalls = 0;
 
+  /// The real client drops the local session before it calls the server, so even a failed
+  /// signOut leaves nobody signed in. True models a client whose session survives a failure.
+  bool sessionSurvivesFailure = false;
+
   @override
   Session? get currentSession => session;
 
@@ -65,6 +69,7 @@ class _Auth implements AuthRepository {
   Future<void> signOut() async {
     signOutCalls++;
     _calls.add('signOut');
+    if (!(failSignOut && sessionSurvivesFailure)) session = null;
     if (failSignOut) throw StateError('network');
   }
 
@@ -87,7 +92,7 @@ Session _session(String userId) => Session(
 PendingMutation _queued(String id, String? userId) => PendingMutation(
       id: id,
       kind: 'test_kind',
-      payload: const {},
+      payload: {'value': id},
       createdAt: DateTime(2026),
       userId: userId,
     );
@@ -103,6 +108,7 @@ void main() {
   Future<ProviderContainer> makeContainer({
     bool failRevocation = false,
     bool failSignOut = false,
+    Map<String, MutationHandler> handlers = const {},
   }) async {
     _calls.clear();
     notifications = _Notifications(failRevocation: failRevocation);
@@ -110,6 +116,7 @@ void main() {
     final container = ProviderContainer(
       overrides: [
         offlineQueueStoreProvider.overrideWithValue(store),
+        offlineQueueHandlersProvider.overrideWithValue(handlers),
         notificationsRepositoryProvider.overrideWithValue(notifications),
         pushRegistrationServiceProvider.overrideWith(
           (ref) => PushRegistrationService(
@@ -220,6 +227,9 @@ void main() {
 
     test('a failed signOut leaves the queue and drafts intact', () async {
       final container = await makeContainer(failSignOut: true);
+      auth
+        ..session = _session('user-a')
+        ..sessionSurvivesFailure = true;
 
       await expectLater(
         signOutAndClearScopedData(container),
@@ -232,6 +242,56 @@ void main() {
       final values = await storedValues();
       expect(values['floor_draft_user-a_plan'], '{"tables": []}');
       expect(values['supabase_persist_session'], 'session-json');
+    });
+
+    test(
+        'a signOut that fails after the local session is gone (offline) still '
+        'completes: the person is signed out, so the cleanup runs', () async {
+      final container = await makeContainer(failSignOut: true);
+      auth.session = _session('user-a');
+
+      await signOutAndClearScopedData(container);
+
+      expect(auth.currentSession, isNull);
+      expect(pickerCleanups, 1);
+      expect(store.saved.map((m) => m.id), ['b-pending']);
+      final values = await storedValues();
+      expect(values.containsKey('supabase_persist_session'), isFalse);
+      expect(values.containsKey('floor_draft_user-a_plan'), isFalse);
+    });
+
+    test('queued work gets one chance to sync before the session ends',
+        () async {
+      final flushed = <String>[];
+      final container = await makeContainer(
+        handlers: {
+          'test_kind': (payload) async {
+            _calls.add('flush');
+            flushed.add(payload['value'] as String);
+            return const MutationResult(MutationOutcome.applied);
+          },
+        },
+      );
+
+      await signOutAndClearScopedData(container);
+
+      // Only this user's entry, and while the session can still authorize it.
+      expect(flushed, ['a-pending']);
+      expect(_calls, ['flush', 'revoke', 'signOut']);
+    });
+
+    test('a sync that hangs does not hold up the sign-out', () async {
+      final container = await makeContainer(
+        handlers: {'test_kind': (_) => Completer<MutationResult>().future},
+      );
+
+      await signOutAndClearScopedData(
+        container,
+        flushTimeout: const Duration(milliseconds: 10),
+      );
+
+      expect(auth.signOutCalls, 1);
+      expect(store.saved.map((m) => m.id), ['b-pending']);
     });
   });
 
@@ -304,6 +364,9 @@ void main() {
     test('a failed UI sign-out still allows the listener to clean up later',
         () async {
       final container = await makeContainer(failSignOut: true);
+      auth
+        ..session = _session('user-a')
+        ..sessionSurvivesFailure = true;
       container.read(serverSignOutCleanupProvider);
       await emit(AuthChangeEvent.signedIn, _session('user-a'));
 

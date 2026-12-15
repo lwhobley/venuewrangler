@@ -204,14 +204,21 @@ class FloorEditorController extends StateNotifier<FloorEditorState> {
     );
   }
 
+  /// The table with [id], or null once it is gone: a drag, resize or edit that started before
+  /// an undo, delete or reload removed the table can still deliver its last callbacks.
+  EditorTable? _table(String id) =>
+      state.tables.where((t) => t.id == id).firstOrNull;
+
   /// Moves a table's top-left to [x],[y] (snapped, kept inside the plan).
   void moveTo(String id, double x, double y) {
-    final t = state.tables.firstWhere((t) => t.id == id);
+    final t = _table(id);
+    if (t == null) return;
     _replace(_clamp(t.copyWith(x: _snap(x), y: _snap(y))));
   }
 
   void resizeTo(String id, double width, double height) {
-    final t = state.tables.firstWhere((t) => t.id == id);
+    final t = _table(id);
+    if (t == null) return;
     final square = t.shape == 'round' || t.shape == 'square';
     var w = math.max(kMinTableSize, _snap(width));
     var h = math.max(kMinTableSize, _snap(height));
@@ -225,7 +232,8 @@ class FloorEditorController extends StateNotifier<FloorEditorState> {
   }
 
   void rotateTo(String id, double degrees) {
-    final t = state.tables.firstWhere((t) => t.id == id);
+    final t = _table(id);
+    if (t == null) return;
     var d = degrees % 360;
     if (d < 0) d += 360;
     if (state.snap) d = ((d / 15).round() * 15) % 360;
@@ -239,8 +247,9 @@ class FloorEditorController extends StateNotifier<FloorEditorState> {
     int? capacity,
     String? section,
   }) {
+    final t = _table(id);
+    if (t == null) return;
     beginChange();
-    final t = state.tables.firstWhere((t) => t.id == id);
     var updated = t.copyWith(
       label: label,
       shape: shape,
@@ -301,7 +310,8 @@ class FloorEditorController extends StateNotifier<FloorEditorState> {
 
   /// Returns an error message if the table can't be removed, otherwise removes it.
   String? deleteTable(String id) {
-    final t = state.tables.firstWhere((t) => t.id == id);
+    final t = _table(id);
+    if (t == null) return null;
     if (t.status != 'available' && !t.isNew) {
       return '${t.label} is in use (${t.status.replaceAll('_', ' ')}). '
           'Clear it first.';

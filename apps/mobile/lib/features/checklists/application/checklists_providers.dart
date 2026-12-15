@@ -33,10 +33,18 @@ final checklistItemsForTemplateProvider = FutureProvider.autoDispose
 final checklistBusinessDateProvider =
     FutureProvider.autoDispose.family<String, String>((ref, templateId) async {
   final repo = ref.watch(checklistsRepositoryProvider);
-  final date = await repo.fetchBusinessDate(templateId);
   var checking = false;
   var disposed = false;
-  final timer = Timer.periodic(const Duration(minutes: 1), (_) async {
+  Timer? timer;
+  // Registered before the await: once the provider is disposed, onDispose throws, and a timer
+  // started after that could never be cancelled.
+  ref.onDispose(() {
+    disposed = true;
+    timer?.cancel();
+  });
+  final date = await repo.fetchBusinessDate(templateId);
+  if (disposed) return date;
+  timer = Timer.periodic(const Duration(minutes: 1), (_) async {
     if (checking || disposed) return;
     checking = true;
     try {
@@ -47,10 +55,6 @@ final checklistBusinessDateProvider =
     } finally {
       checking = false;
     }
-  });
-  ref.onDispose(() {
-    disposed = true;
-    timer.cancel();
   });
   return date;
 });

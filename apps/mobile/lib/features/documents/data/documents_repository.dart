@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/errors/app_error.dart';
 import '../../../core/errors/unapplied_update.dart';
+import '../../../core/network/paged_rows.dart';
 import '../domain/venue_document.dart';
 
 /// Reads go straight through RLS (public.documents' category-aware select policy, see
@@ -42,11 +43,15 @@ class SupabaseDocumentsRepository implements DocumentsRepository {
   @override
   Future<List<VenueDocument>> getDocuments({required String venueId}) async {
     try {
-      final rows = await _client
-          .from('documents')
-          .select()
-          .eq('venue_id', venueId)
-          .order('created_at', ascending: false);
+      final rows = await fetchAllRows(
+        (from, to) => _client
+            .from('documents')
+            .select()
+            .eq('venue_id', venueId)
+            .order('created_at', ascending: false)
+            .order('id')
+            .range(from, to),
+      );
       return rows.map(VenueDocument.fromJson).toList(growable: false);
     } on PostgrestException {
       throw const NetworkError();

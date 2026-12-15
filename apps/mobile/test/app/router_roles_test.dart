@@ -108,6 +108,40 @@ void main() {
       expect(container.read(isEmployeeRoleProvider), isFalse);
     });
 
+    test(
+        'choosing a venue reloads the role, which counts as loading even though '
+        'the no-venue result is carried over', () async {
+      final gate = Completer<String?>();
+      final container = ProviderContainer(
+        overrides: [
+          isSignedInProvider.overrideWithValue(true),
+          currentUserIdProvider.overrideWithValue('user-1'),
+          mfaChallengeRequiredProvider.overrideWithValue(false),
+          // Like the real provider: null with no venue, then a lookup for the chosen one.
+          myVenueRoleProvider.overrideWith((ref) async {
+            if (ref.watch(activeVenueProvider) == null) return null;
+            return gate.future;
+          }),
+        ],
+      );
+      addTearDown(container.dispose);
+      container.listen(myVenueRoleProvider, (_, __) {});
+      expect(await container.read(myVenueRoleProvider.future), isNull);
+      final router = container.read(routerProvider);
+
+      container.read(activeVenueProvider.notifier).state = venue;
+
+      final reloading = container.read(myVenueRoleProvider);
+      expect(reloading.isLoading && reloading.hasValue, isTrue);
+      expect(container.read(isEmployeeRoleProvider), isFalse);
+      expect(container.read(routerProvider), same(router));
+
+      gate.complete('venue_manager');
+      await container.read(myVenueRoleProvider.future);
+      expect(container.read(isEmployeeRoleProvider), isFalse);
+      expect(container.read(routerProvider), same(router));
+    });
+
     test('a failed role lookup falls back to the employee shell', () async {
       final container = containerFor(() async => throw StateError('boom'));
       container.listen(myVenueRoleProvider, (_, __) {});
@@ -323,6 +357,55 @@ void main() {
       }
 
       expect(location(container), '/');
+    });
+
+    testWidgets(
+        'a tapped notification waits for the chosen venue\'s role instead of '
+        'being spent on the role carried over from before the venue was chosen',
+        (tester) async {
+      final gate = Completer<String?>();
+      final container = ProviderContainer(
+        overrides: [
+          isSignedInProvider.overrideWithValue(true),
+          currentUserIdProvider.overrideWithValue('user-1'),
+          mfaChallengeRequiredProvider.overrideWithValue(false),
+          myOrganizationsProvider.overrideWith((ref) async => [org]),
+          venuesForOrganizationProvider.overrideWith(
+            (ref, organizationId) async => [venue],
+          ),
+          pendingInvitesProvider.overrideWith((ref) async => const []),
+          // Like the real provider: null with no venue, then a lookup for the chosen one.
+          myVenueRoleProvider.overrideWith((ref) async {
+            if (ref.watch(activeVenueProvider) == null) return null;
+            return gate.future;
+          }),
+        ],
+      );
+      addTearDown(container.dispose);
+      await pumpApp(tester, container);
+      expect(location(container), '/select-venue');
+      final router = container.read(routerProvider);
+
+      container.read(pendingNotificationRouteProvider.notifier).state =
+          const PendingNotificationRoute(
+        route: '/team',
+        venueId: 'venue-1',
+        userId: 'user-1',
+      );
+      container.read(activeVenueProvider.notifier).state = venue;
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(location(container), '/loading');
+      expect(container.read(routerProvider), same(router));
+      expect(container.read(pendingNotificationRouteProvider), isNotNull);
+
+      gate.complete('venue_manager');
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(container.read(pendingNotificationRouteProvider), isNull);
+      expect(location(container), '/team');
     });
 
     testWidgets('supervisors cannot open the team screen, managers can', (

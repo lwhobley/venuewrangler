@@ -91,11 +91,13 @@ class _TaskBoardScreenState extends ConsumerState<TaskBoardScreen> {
             dueAt: result.dueAt,
           );
       container.invalidate(tasksForVenueProvider(venueId));
-    } on PostgrestException catch (e) {
+    } catch (e) {
+      // Any failure (permission, constraint, or network) must surface, or the button would
+      // seem to do nothing.
       messenger.showSnackBar(
         SnackBar(
           content: Text(
-            e.code == '42501'
+            e is PostgrestException && e.code == '42501'
                 ? "You don't have permission to create tasks."
                 : 'Something went wrong. Please try again.',
           ),
@@ -127,11 +129,11 @@ class _TaskBoardScreenState extends ConsumerState<TaskBoardScreen> {
       try {
         await container.read(tasksRepositoryProvider).deleteTask(task.id);
         container.invalidate(tasksForVenueProvider(task.venueId));
-      } on PostgrestException catch (e) {
+      } catch (e) {
         messenger.showSnackBar(
           SnackBar(
             content: Text(
-              e.code == '42501'
+              e is PostgrestException && e.code == '42501'
                   ? "You don't have permission to delete tasks."
                   : 'Something went wrong. Please try again.',
             ),

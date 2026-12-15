@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:venuewrangler_mobile/core/offline/offline_queue_store.dart';
@@ -43,6 +45,24 @@ void main() {
     );
 
     expect(await const SecureStorageOfflineQueueStore().loadAll(), isEmpty);
+  });
+
+  test('an entry that cannot be read is dropped without losing the others',
+      () async {
+    const store = SecureStorageOfflineQueueStore();
+    await store.saveAll([mutation('a'), mutation('b'), mutation('c')]);
+    final stored =
+        await const FlutterSecureStorage().read(key: 'offline_mutation_queue');
+    final entries = (jsonDecode(stored!) as List<dynamic>)
+      ..[0] = {'id': 'a', 'kind': 'k', 'payload': 'not a map'}
+      ..[1] = {'id': 'b', 'kind': 'k', 'payload': {}, 'created_at': 'never'};
+    FlutterSecureStorage.setMockInitialValues(
+      {'offline_mutation_queue': jsonEncode(entries)},
+    );
+
+    final loaded = await store.loadAll();
+
+    expect(loaded.map((m) => m.id), ['c']);
   });
 
   test('a corrupt blob is kept under a corrupt-backup key', () async {

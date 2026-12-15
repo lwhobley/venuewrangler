@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -20,7 +22,7 @@ class _MfaChallengeScreenState extends ConsumerState<MfaChallengeScreen> {
   final _code = TextEditingController();
   bool _busy = false;
   String? _error;
-  late final Future<MfaFactor?> _factor = _loadFactor();
+  late Future<MfaFactor?> _factor = _loadFactor();
 
   Future<MfaFactor?> _loadFactor() async {
     final factors = await ref.read(mfaRepositoryProvider).listFactors();
@@ -28,6 +30,19 @@ class _MfaChallengeScreenState extends ConsumerState<MfaChallengeScreen> {
       if (factor.verified) return factor;
     }
     return null;
+  }
+
+  void _retry() {
+    // A password-recovery session is also held here when its factor check failed (see
+    // probeRecoveryMfaHold); re-running it releases an account that has no authenticator.
+    unawaited(
+      probeRecoveryMfaHold(
+        ProviderScope.containerOf(context, listen: false).read,
+      ),
+    );
+    setState(() {
+      _factor = _loadFactor();
+    });
   }
 
   @override
@@ -87,10 +102,21 @@ class _MfaChallengeScreenState extends ConsumerState<MfaChallengeScreen> {
             return Center(
               child: Padding(
                 padding: const EdgeInsets.all(24),
-                child: Text(
-                  'Could not load your authenticator. Sign out and try again.',
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.bodyLarge,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Could not load your authenticator. Try again, or sign '
+                      'out and back in.',
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.bodyLarge,
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton(
+                      onPressed: _retry,
+                      child: const Text('Try again'),
+                    ),
+                  ],
                 ),
               ),
             );

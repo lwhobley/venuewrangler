@@ -49,6 +49,7 @@ abstract class CrmRepository {
   Future<void> updateBeoStatus({required String beoId, required String status});
   Future<List<CrmBeoCharge>> getBeoCharges({required String beoId});
   Future<void> addBeoCharge({
+    String? requestId,
     required String beoId,
     required String venueId,
     required String description,
@@ -278,19 +279,25 @@ class SupabaseCrmRepository implements CrmRepository {
 
   @override
   Future<void> addBeoCharge({
+    String? requestId,
     required String beoId,
     required String venueId,
     required String description,
     required String category,
     required int amountCents,
   }) async {
-    await createVenueRow(_client, 'crm_beo_charges', {
-      'beo_id': beoId,
-      'venue_id': venueId,
-      'description': description,
-      'category': category,
-      'amount_cents': amountCents,
-    });
+    await createVenueRow(
+      _client,
+      'crm_beo_charges',
+      {
+        'beo_id': beoId,
+        'venue_id': venueId,
+        'description': description,
+        'category': category,
+        'amount_cents': amountCents,
+      },
+      requestId: requestId,
+    );
   }
 
   @override

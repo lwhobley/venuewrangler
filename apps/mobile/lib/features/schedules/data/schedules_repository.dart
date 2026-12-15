@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/network/paged_rows.dart';
 import '../../../core/network/retry_created_row.dart';
 import '../../../core/errors/unapplied_update.dart';
 
@@ -175,8 +176,8 @@ class SupabaseSchedulesRepository implements SchedulesRepository {
         'staff_id': null
       else if (staffId != null)
         'staff_id': staffId,
-      if (roleLabel != null) 'role_label': roleLabel,
-      // Empty string clears the section.
+      // Empty string clears the role or the section.
+      if (roleLabel != null) 'role_label': roleLabel.isEmpty ? null : roleLabel,
       if (section != null) 'section': section.isEmpty ? null : section,
       if (startTime != null) 'start_time': startTime.toUtc().toIso8601String(),
       if (endTime != null) 'end_time': endTime.toUtc().toIso8601String(),
@@ -207,11 +208,15 @@ class SupabaseSchedulesRepository implements SchedulesRepository {
 
   @override
   Future<List<ShiftSwap>> fetchSwapsForVenue(String venueId) async {
-    final rows = await _client
-        .from('shift_swaps')
-        .select()
-        .eq('venue_id', venueId)
-        .order('created_at', ascending: false);
+    final rows = await fetchAllRows(
+      (from, to) => _client
+          .from('shift_swaps')
+          .select()
+          .eq('venue_id', venueId)
+          .order('created_at', ascending: false)
+          .order('id')
+          .range(from, to),
+    );
 
     return rows.map(ShiftSwap.fromJson).toList(growable: false);
   }

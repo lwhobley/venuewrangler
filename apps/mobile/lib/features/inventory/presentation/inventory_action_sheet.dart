@@ -12,8 +12,9 @@ Future<void> showInventoryAction(
   InventoryScope scope,
   InventorySnapshot snapshot,
   InventoryStock stock,
-  String action,
-) =>
+  String action, {
+  DateTime Function() now = DateTime.now,
+}) =>
     showDialog<void>(
       context: context,
       builder: (_) => _ActionSheet(
@@ -21,6 +22,7 @@ Future<void> showInventoryAction(
         snapshot: snapshot,
         stock: stock,
         action: action,
+        now: now,
       ),
     );
 
@@ -30,17 +32,26 @@ class _ActionSheet extends ConsumerStatefulWidget {
     required this.snapshot,
     required this.stock,
     required this.action,
+    required this.now,
   });
   final InventoryScope scope;
   final InventorySnapshot snapshot;
   final InventoryStock stock;
   final String action;
+  final DateTime Function() now;
   @override
   ConsumerState<_ActionSheet> createState() => _ActionState();
 }
 
 class _ActionState extends ConsumerState<_ActionSheet> {
-  static final Map<String, String> _pendingOperationIds = {};
+  static final Map<String, ({String id, DateTime at})> _pendingOperationIds =
+      {};
+
+  /// How long an ID whose outcome is unknown is reused by a reopened sheet.
+  static const _retryWindow = Duration(minutes: 10);
+
+  /// IDs this sheet has already sent; they never expire while it stays open.
+  final _sentOperationIds = <String, String>{};
   final form = GlobalKey<FormState>();
   final quantity = TextEditingController(),
       reason = TextEditingController(),
@@ -208,13 +219,17 @@ class _ActionState extends ConsumerState<_ActionSheet> {
       wasteReason,
       notes.text.trim(),
     ].join('\u0000');
-    final operationId = _pendingOperationIds.putIfAbsent(
-      operationKey,
-      () => const Uuid().v4(),
-    );
     // Do not size-evict pending keys: every entry here is still in-flight for retry
     // idempotency (completed keys are removed on success below). Dropping the oldest
     // would mint a new UUID on retry and bypass server-side p_operation_id dedupe.
+    // They do expire: an ID whose response was lost may already be applied, and reusing it
+    // for a later identical action would make the server skip that action as a duplicate.
+    final now = widget.now();
+    _pendingOperationIds
+        .removeWhere((_, pending) => now.difference(pending.at) > _retryWindow);
+    final operationId = _sentOperationIds[operationKey] ??=
+        _pendingOperationIds[operationKey]?.id ?? const Uuid().v4();
+    _pendingOperationIds[operationKey] = (id: operationId, at: now);
     setState(() {
       busy = true;
       error = null;

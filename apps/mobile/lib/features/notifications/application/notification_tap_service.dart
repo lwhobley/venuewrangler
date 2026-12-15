@@ -12,6 +12,10 @@ import 'package:flutter/services.dart';
 ///   - Android: from `firebase_messaging` — `onMessageOpenedApp` for a running/backgrounded
 ///     app and `getInitialMessage()` for a cold launch. The `data` map is the same payload
 ///     `notifications-send` attaches on iOS (`kind` plus any custom fields).
+///
+/// On Android it also reports a push that arrives while the app is open (`onMessage`) to
+/// [start]'s `onForegroundMessage`. iOS has no such hook: `PushNotificationsPlugin.swift` shows
+/// the banner without telling Dart.
 class NotificationTapService {
   NotificationTapService({
     MethodChannel? iosChannel,
@@ -29,11 +33,17 @@ class NotificationTapService {
   final bool Function() _isAndroid;
   final FirebaseMessaging? _firebaseMessagingOverride;
   void Function(Map<String, dynamic> data)? _onTap;
+  void Function()? _onForegroundMessage;
   bool _started = false;
   StreamSubscription<RemoteMessage>? _androidOpenedSubscription;
+  StreamSubscription<RemoteMessage>? _androidForegroundSubscription;
 
-  Future<void> start(void Function(Map<String, dynamic> data) onTap) async {
+  Future<void> start(
+    void Function(Map<String, dynamic> data) onTap, {
+    void Function()? onForegroundMessage,
+  }) async {
     _onTap = onTap;
+    _onForegroundMessage = onForegroundMessage;
     if (_started) return;
     _started = true;
     if (_isIOS()) {
@@ -68,6 +78,8 @@ class NotificationTapService {
           _firebaseMessagingOverride ?? FirebaseMessaging.instance;
       _androidOpenedSubscription = FirebaseMessaging.onMessageOpenedApp
           .listen((message) => _onTap?.call(_asStringKeyedMap(message.data)));
+      _androidForegroundSubscription = FirebaseMessaging.onMessage
+          .listen((_) => _onForegroundMessage?.call());
       final initial = await messaging.getInitialMessage();
       if (initial != null) _onTap?.call(_asStringKeyedMap(initial.data));
     } catch (_) {
@@ -78,8 +90,10 @@ class NotificationTapService {
 
   Future<void> dispose() async {
     await _androidOpenedSubscription?.cancel();
+    await _androidForegroundSubscription?.cancel();
     _channel.setMethodCallHandler(null);
     _onTap = null;
+    _onForegroundMessage = null;
     _started = false;
   }
 

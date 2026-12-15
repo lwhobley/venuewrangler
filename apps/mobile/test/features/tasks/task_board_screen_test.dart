@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -51,7 +53,16 @@ class _Repo implements TasksRepository {
     DateTime? dueAt,
     String? assignedTo,
   }) async {
+    if (writeError != null) throw writeError!;
     createdTitle = title;
+  }
+
+  /// When set, creating or deleting a task fails with it.
+  Object? writeError;
+
+  @override
+  Future<void> deleteTask(String taskId) async {
+    if (writeError != null) throw writeError!;
   }
 
   @override
@@ -198,6 +209,41 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(repo.createdTitle, 'Polish glasses');
+    });
+
+    testWidgets('a network failure while creating a task is reported',
+        (tester) async {
+      final repo = await pump(tester, const []);
+      repo.writeError = const SocketException('network unreachable');
+
+      await tester.tap(find.text('New task'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'Polish glasses');
+      await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Something went wrong. Please try again.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a network failure while deleting a task is reported',
+        (tester) async {
+      final repo = await pump(tester, [
+        _task('t1', 'Restock ice', TaskStatus.open),
+      ]);
+      repo.writeError = const SocketException('network unreachable');
+
+      await tester.tap(find.text('Restock ice'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete task'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Something went wrong. Please try again.'),
+        findsOneWidget,
+      );
     });
   });
 }

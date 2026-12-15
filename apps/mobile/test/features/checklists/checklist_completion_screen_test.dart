@@ -54,11 +54,15 @@ class _FakeChecklistsRepository implements ChecklistsRepository {
     required List<ItemResult> itemResults,
     String? notes,
   }) async {
+    await submitGate?.future;
     if (simulateOffline) {
       throw const SocketException('network unreachable');
     }
     lastSubmittedResults = itemResults;
   }
+
+  /// When set, a submission waits for it, so a test can act while the request is in flight.
+  Completer<void>? submitGate;
 
   /// Today's checks, as the server holds them; every change is pushed to [streamChecks].
   final checks = <ChecklistItemCheck>[];
@@ -137,7 +141,10 @@ void main() {
     ),
   ];
 
-  Widget buildHarness(_FakeChecklistsRepository fakeRepo) {
+  Widget buildHarness(
+    _FakeChecklistsRepository fakeRepo, {
+    _InMemoryOfflineQueueStore? store,
+  }) {
     final router = GoRouter(
       initialLocation: '/list',
       routes: [
@@ -159,7 +166,7 @@ void main() {
         checklistsRepositoryProvider.overrideWithValue(fakeRepo),
         currentUserIdProvider.overrideWithValue('user-1'),
         offlineQueueStoreProvider
-            .overrideWithValue(_InMemoryOfflineQueueStore()),
+            .overrideWithValue(store ?? _InMemoryOfflineQueueStore()),
       ],
       child: MaterialApp.router(routerConfig: router),
     );
@@ -282,5 +289,35 @@ void main() {
     expect(fakeRepo.lastSubmittedResults, isNull);
     expect(find.textContaining('Saved offline'), findsOneWidget);
     expect(find.text('Back on list'), findsOneWidget);
+  });
+
+  testWidgets(
+      'closing the screen while a submission is in flight still queues it '
+      'when the network fails', (tester) async {
+    final store = _InMemoryOfflineQueueStore();
+    final fakeRepo = _FakeChecklistsRepository(items)
+      ..simulateOffline = true
+      ..submitGate = Completer<void>();
+
+    await tester.pumpWidget(buildHarness(fakeRepo, store: store));
+    await tester.pumpAndSettle();
+    final router = GoRouter.of(tester.element(find.byType(Scaffold)));
+    unawaited(router.push<void>('/detail'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Submit'));
+    await tester.pump();
+    router.pop();
+    await tester.pumpAndSettle();
+    expect(find.text('Back on list'), findsOneWidget);
+
+    fakeRepo.submitGate!.complete();
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(
+      store.saved.map((m) => m.kind),
+      [kChecklistCompletionSubmitMutationKind],
+    );
   });
 }

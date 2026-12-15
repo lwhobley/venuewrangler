@@ -142,21 +142,38 @@ Future<void> _cleanup(ProviderContainer container, String? userId) async {
 /// Takes a [ProviderContainer] rather than a widget ref, so a caller that awaits something
 /// first (and may be unmounted when it resumes) can capture the container before the await.
 /// Each cleanup step is isolated: a failure in one never prevents the others.
-Future<void> signOutAndClearScopedData(ProviderContainer container) async {
+///
+/// Queued offline writes get one last chance to sync first, for at most [flushTimeout]: the
+/// cleanup discards whatever is still queued for this user.
+Future<void> signOutAndClearScopedData(
+  ProviderContainer container, {
+  Duration flushTimeout = const Duration(seconds: 5),
+}) async {
   String? userId;
   try {
     userId = container.read(currentUserIdProvider);
   } catch (_) {
     // No auth wiring (some tests): the cleanup then has no owner to prune.
   }
+  try {
+    await container
+        .read(offlineQueueControllerProvider.notifier)
+        .flush(onlyUserId: userId)
+        .timeout(flushTimeout);
+  } catch (_) {
+    // Best effort: offline, slow, or failing, the sign-out goes ahead.
+  }
   // Revoke while the session can still authorize the RPC; after signOut() it would fail and
   // the previous account's notifications would keep reaching this device.
   await _revokePushToken(container);
+  final auth = container.read(authRepositoryProvider);
   try {
-    await container.read(authRepositoryProvider).signOut();
+    await auth.signOut();
   } catch (_) {
-    // Session still alive — do not wipe the queue or secure storage.
-    rethrow;
+    // The auth client drops the local session before it calls the server, so an unreachable
+    // server still leaves the person signed out here: finish the cleanup. Only when a session
+    // is really still alive is the queue and secure storage left untouched.
+    if (auth.currentSession != null) rethrow;
   }
   await runSignOutCleanup(container, userId: userId);
 }

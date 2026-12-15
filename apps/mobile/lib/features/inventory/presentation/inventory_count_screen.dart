@@ -1,6 +1,7 @@
 import 'package:uuid/uuid.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/auth/auth_providers.dart';
 import '../../../core/theme/ops_colors.dart';
 import '../../../core/widgets/status_chip.dart';
@@ -222,7 +223,12 @@ class InventoryCountScreen extends ConsumerStatefulWidget {
 
 class _CountState extends ConsumerState<InventoryCountScreen> {
   final controllers = <String, TextEditingController>{};
+
+  /// The server value each row's field was last synced to. A field whose text still matches
+  /// it has not been edited here, so it follows reloads and is never submitted.
+  final baselines = <String, String>{};
   final focus = <String, FocusNode>{};
+  late InventoryCount savedCount = widget.count;
   late final String? userId;
   @override
   void initState() {
@@ -243,14 +249,25 @@ class _CountState extends ConsumerState<InventoryCountScreen> {
     super.dispose();
   }
 
-  String get status => closed ?? widget.count.status;
+  String get status => closed ?? savedCount.status;
   bool get open => status == 'draft' || status == 'in_progress';
+
+  /// Whether two count entries are the same quantity ("5" and the server's "5.0").
+  bool _sameCount(String a, String b) {
+    if (a.isEmpty || b.isEmpty) return a == b;
+    try {
+      return inventoryDecimal(a) == inventoryDecimal(b);
+    } on FormatException {
+      return a == b;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final lines = ref.watch(inventoryCountLinesProvider(widget.count.id));
     final manager =
         ref.watch(canManageActiveVenueProvider).valueOrNull ?? false;
-    final savedCount = ref
+    savedCount = ref
             .watch(inventorySnapshotProvider(widget.scope))
             .valueOrNull
             ?.counts
@@ -258,7 +275,7 @@ class _CountState extends ConsumerState<InventoryCountScreen> {
             .firstOrNull ??
         widget.count;
     return PopScope(
-      canPop: !dirty && !busy,
+      canPop: !(dirty && open) && !busy,
       onPopInvokedWithResult: (didPop, result) async {
         if (didPop || busy) return;
         if (await confirmInventory(
@@ -296,14 +313,26 @@ class _CountState extends ConsumerState<InventoryCountScreen> {
           ),
           data: (rows) {
             for (final r in rows) {
-              controllers.putIfAbsent(
-                r.id,
-                () => TextEditingController(text: r.counted),
-              );
-              focus.putIfAbsent(r.id, FocusNode.new);
-              if (status == 'cancelled' &&
-                  controllers[r.id]!.text != (r.counted ?? '')) {
-                controllers[r.id]!.text = r.counted ?? '';
+              final saved = r.counted ?? '';
+              final controller = controllers.putIfAbsent(r.id, () {
+                baselines[r.id] = saved;
+                return TextEditingController(text: saved);
+              });
+              final node = focus.putIfAbsent(r.id, FocusNode.new);
+              // Follow the server for rows this device has not edited (and for every row once
+              // the count is closed), but never under the cursor or from rows that are still
+              // being reloaded.
+              if (!lines.isLoading &&
+                  (!open ||
+                      (!node.hasFocus &&
+                          _sameCount(
+                            controller.text.trim(),
+                            baselines[r.id]!,
+                          )))) {
+                if (!_sameCount(controller.text.trim(), saved)) {
+                  controller.text = saved;
+                }
+                baselines[r.id] = saved;
               }
             }
             final counted = rows
@@ -531,7 +560,7 @@ class _CountState extends ConsumerState<InventoryCountScreen> {
       }
       // Only submit values this device changed. The RPC keeps saved values for
       // omitted rows, so a stale screen cannot erase another manager's count.
-      if (text != (r.counted ?? '')) {
+      if (!_sameCount(text, baselines[r.id]!)) {
         values.add({'id': r.id, 'quantity': text.isEmpty ? null : text});
       }
     }
@@ -553,6 +582,9 @@ class _CountState extends ConsumerState<InventoryCountScreen> {
           .read(inventoryRepositoryProvider)
           .saveCount(widget.count.id, values, complete: complete);
       if (!mounted) return;
+      for (final value in values) {
+        baselines[value['id'] as String] = value['quantity'] as String? ?? '';
+      }
       setState(() {
         dirty = false;
         if (complete) closed = 'completed';
@@ -569,10 +601,21 @@ class _CountState extends ConsumerState<InventoryCountScreen> {
         ),
       );
     } catch (e) {
-      if (mounted) setState(() => error = inventoryError(e));
+      if (mounted) {
+        setState(() => error = inventoryError(e));
+        _reloadIfRefused(e);
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }
+  }
+
+  /// A save the server refused means this screen may be stale (for example the count was
+  /// closed on another device), so its status and rows are reloaded.
+  void _reloadIfRefused(Object error) {
+    if (error is! PostgrestException) return;
+    ref.invalidate(inventoryCountLinesProvider(widget.count.id));
+    refreshInventory(ref, widget.scope);
   }
 
   Future<void> _cancel() async {
@@ -596,7 +639,10 @@ class _CountState extends ConsumerState<InventoryCountScreen> {
       });
       refreshInventory(ref, widget.scope);
     } catch (e) {
-      if (mounted) setState(() => error = inventoryError(e));
+      if (mounted) {
+        setState(() => error = inventoryError(e));
+        _reloadIfRefused(e);
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }

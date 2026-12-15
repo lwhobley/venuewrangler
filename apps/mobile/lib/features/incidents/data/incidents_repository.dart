@@ -1,5 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/network/paged_rows.dart';
 import '../domain/incident.dart';
 
 /// As with the other Phase 2 repositories, RLS is the actual authority (see
@@ -38,11 +39,15 @@ class SupabaseIncidentsRepository implements IncidentsRepository {
 
   @override
   Future<List<Incident>> fetchIncidentsForVenue(String venueId) async {
-    final rows = await _client
-        .from('incidents')
-        .select()
-        .eq('venue_id', venueId)
-        .order('created_at', ascending: false);
+    final rows = await fetchAllRows(
+      (from, to) => _client
+          .from('incidents')
+          .select()
+          .eq('venue_id', venueId)
+          .order('created_at', ascending: false)
+          .order('id')
+          .range(from, to),
+    );
 
     return rows.map(Incident.fromJson).toList(growable: false);
   }

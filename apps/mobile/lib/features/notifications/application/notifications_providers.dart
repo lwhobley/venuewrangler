@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/network/supabase_providers.dart';
@@ -45,6 +46,9 @@ final notificationTapServiceProvider = Provider<NotificationTapService>((ref) {
 /// Fire-and-forget: registerForVenue() already never throws (see its own doc), and a failure
 /// here has no user-visible consequence beyond that venue not receiving push notifications
 /// until the next successful registration attempt (e.g. a later app launch).
+///
+/// Being alive for the whole session, it also reloads the inbox when the app comes back to the
+/// foreground: pushes that arrived meanwhile changed it.
 final pushRegistrationTriggerProvider = Provider<void>((ref) {
   ref.listen<Venue?>(
     activeVenueProvider,
@@ -55,7 +59,18 @@ final pushRegistrationTriggerProvider = Provider<void>((ref) {
     },
     fireImmediately: true,
   );
+  final lifecycle = AppLifecycleListener(
+    onResume: () => refreshNotifications(ref),
+  );
+  ref.onDispose(lifecycle.dispose);
 });
+
+/// Reloads the feed and the unread badge. Both change on the server only, so they are
+/// refreshed whenever a push is tapped or arrives, and when the app is resumed.
+void refreshNotifications(Ref<Object?> ref) {
+  ref.invalidate(notificationsFeedProvider);
+  ref.invalidate(venueUnreadCountProvider);
+}
 
 final notificationsFeedProvider =
     FutureProvider.autoDispose<List<NotificationEvent>>((ref) async {

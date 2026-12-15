@@ -62,15 +62,22 @@ InviteException inviteExceptionFrom(Object error) {
         'This invite was already used or withdrawn.',
       );
     }
-    if (error.code == '42501') {
+    // The person who sent it has since lost the right to grant this role.
+    if (text.contains('invite_inviter_not_authorized')) {
       return const InviteException(
-        'This invite was sent to a different email address, or your email is '
-        'not verified yet.',
+        'This invite is no longer valid. Ask the venue to send a new one.',
       );
     }
+    if (error.code == '42501') {
+      return const InviteException(
+        "This account can't accept the invite right now.",
+      );
+    }
+    // invite_not_found: deleted, or addressed to another email than this account's.
     if (error.code == 'P0002') {
       return const InviteException(
-        'This invite is no longer available. Ask the venue to send a new one.',
+        'This invite is no longer available, or it was sent to a different '
+        'email address. Ask the venue to send a new one.',
       );
     }
   }

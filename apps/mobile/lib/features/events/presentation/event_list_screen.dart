@@ -167,14 +167,17 @@ class EventListScreen extends ConsumerWidget {
                   ? 'Event name is required'
                   : !end.isAfter(start)
                       ? 'End must be after start'
-                      : null,
+                      : clock.instantOrNull(start) == null ||
+                              clock.instantOrNull(end) == null
+                          ? "That time doesn't exist on this date because clocks go forward. Choose another time."
+                          : null,
               save: () async {
                 await container.read(eventsRepositoryProvider).createEvent(
                       requestId: requestId,
                       venueId: venueId,
                       name: nameController.text.trim(),
-                      startTime: clock.instant(start),
-                      endTime: clock.instant(end),
+                      startTime: clock.instantOrNull(start)!,
+                      endTime: clock.instantOrNull(end)!,
                       notes: notesController.text.trim().isEmpty
                           ? null
                           : notesController.text.trim(),
