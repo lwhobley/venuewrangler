@@ -344,7 +344,9 @@ class _TimeClockScreenState extends ConsumerState<TimeClockScreen> {
                             ),
                             const SizedBox(height: 16),
                             Text(
-                              _formatClockFace(ref.watch(venueClockProvider).now),
+                              _formatClockFace(
+                                ref.watch(venueClockProvider).now,
+                              ),
                               style: Theme.of(context).textTheme.displayLarge,
                             ),
                             if (isClockedIn) ...[

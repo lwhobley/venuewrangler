@@ -1,9 +1,18 @@
+-- Chat attachment reads. Supersedes 20261013100200 (review fixes part 3, L9) and keeps its
+-- rules; the change is that every storage path reference is qualified as objects.name. Inside
+-- `from public.conversations c` an unqualified `name` bound to conversations.name, so the
+-- all_staff branch never matched and venue staff could not read all-staff attachments.
+--   * 4-segment paths ({org}/{venue}/{conversation_id}/{file}): conversation members, or venue
+--     staff for an all_staff conversation, and the path venue must be the conversation's venue.
+--   * Legacy 3-segment paths: only members of the conversation named in the third segment.
+--     Venue staff outside a DM must not read its legacy attachments, and a legacy object with
+--     no conversation id is not readable through this policy.
 alter policy "chat_select_conversation_members" on storage.objects
   using (
     bucket_id = 'chat'
     and (
       (
-        array_length(string_to_array(name, '/'), 1) = 4
+        array_length(string_to_array(objects.name, '/'), 1) = 4
         and (
           app_hidden.is_conversation_member(app_hidden.storage_path_conversation_id(objects.name))
           or exists (
@@ -16,20 +25,14 @@ alter policy "chat_select_conversation_members" on storage.objects
               )
           )
         )
-        -- Path venue must match the conversation's actual venue (no cross-venue aliasing).
-        and (
-          app_hidden.storage_path_venue_id(objects.name) = (
-            select c.venue_id from public.conversations c
-            where c.id = app_hidden.storage_path_conversation_id(objects.name)
-          )
-        )
+        -- Path venue must match the conversation's actual venue (no cross-venue aliasing). The
+        -- definer helper reads the venue regardless of the caller's own conversation visibility.
+        and app_hidden.storage_path_venue_id(objects.name)
+          = app_hidden.conversation_venue_id(app_hidden.storage_path_conversation_id(objects.name))
       )
       or (
-        array_length(string_to_array(name, '/'), 1) <= 3
-        and app_hidden.has_venue_role(
-          app_hidden.storage_path_venue_id(objects.name),
-          array['staff', 'supervisor', 'venue_manager', 'organization_owner', 'organization_admin']::public.app_role[]
-        )
+        array_length(string_to_array(objects.name, '/'), 1) = 3
+        and app_hidden.is_conversation_member(app_hidden.storage_path_conversation_id(objects.name))
       )
     )
   );
@@ -39,8 +42,8 @@ alter policy "chat_select_conversation_members" on storage.objects
 alter policy "chat_insert_conversation_members" on storage.objects
   with check (
     bucket_id = 'chat'
-    and array_length(string_to_array(name, '/'), 1) = 4
-    and name ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[a-zA-Z0-9_\-\.]+$'
+    and array_length(string_to_array(objects.name, '/'), 1) = 4
+    and objects.name ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[a-zA-Z0-9_\-\.]+$'
     and (
       app_hidden.is_conversation_member(app_hidden.storage_path_conversation_id(objects.name))
       or exists (
@@ -53,12 +56,8 @@ alter policy "chat_insert_conversation_members" on storage.objects
           )
       )
     )
-    and (
-      app_hidden.storage_path_venue_id(objects.name) = (
-        select c.venue_id from public.conversations c
-        where c.id = app_hidden.storage_path_conversation_id(objects.name)
-      )
-    )
+    and app_hidden.storage_path_venue_id(objects.name)
+      = app_hidden.conversation_venue_id(app_hidden.storage_path_conversation_id(objects.name))
   );
 
 create or replace function app_hidden.sync_shift_insight_update()
