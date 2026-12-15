@@ -7,6 +7,19 @@ import '../../core/auth/auth_providers.dart';
 import '../../core/auth/reauth_dialog.dart';
 import '../../core/privacy/screen_security.dart';
 
+/// How recent a sign-in must be to set a first app PIN without a password step-up.
+const kAppPinFreshSignIn = Duration(minutes: 10);
+
+/// True when [lastSignInAt] (Supabase's ISO-8601 `last_sign_in_at`) is within
+/// [kAppPinFreshSignIn] of [now]. Unparseable, missing or future values are not recent.
+bool signedInRecently(String? lastSignInAt, DateTime now) {
+  if (lastSignInAt == null) return false;
+  final at = DateTime.tryParse(lastSignInAt);
+  if (at == null) return false;
+  final age = now.toUtc().difference(at.toUtc());
+  return !age.isNegative && age <= kAppPinFreshSignIn;
+}
+
 /// `/pin`: set, change or remove the app PIN on this device (see core/auth/app_lock.dart).
 class PinSettingsScreen extends ConsumerStatefulWidget {
   const PinSettingsScreen({super.key});
@@ -56,16 +69,23 @@ class _PinSettingsScreenState extends ConsumerState<PinSettingsScreen> {
       setState(() => _error = "The PINs don't match.");
       return;
     }
-    // First-time set: require password (or TOTP) step-up so an unlocked borrowed
-    // phone cannot lock the owner out of the UI with a new PIN (M10).
+    // First-time set: require a step-up so an unlocked borrowed phone cannot lock the owner
+    // out of the UI with a new PIN (M10). A sign-in within the last few minutes is that
+    // step-up already; this is the only route for staff who sign in with their staff login
+    // PIN and do not know their account password.
     if (!replacing) {
-      final steppedUp = await confirmPasswordReauth(
-        context,
-        ref,
-        title: 'Confirm your password',
-        reason: 'Enter your current password before setting an app PIN.',
-      );
-      if (!steppedUp || !mounted) return;
+      final user = ref.read(authRepositoryProvider).currentSession?.user;
+      if (!signedInRecently(user?.lastSignInAt, DateTime.now())) {
+        final steppedUp = await confirmPasswordReauth(
+          context,
+          ref,
+          title: 'Confirm your password',
+          reason: 'Enter your current password before setting an app PIN. '
+              'If you sign in with a staff PIN, sign out and back in, then set it '
+              'within ${kAppPinFreshSignIn.inMinutes} minutes.',
+        );
+        if (!steppedUp || !mounted) return;
+      }
     }
     setState(() {
       _busy = true;

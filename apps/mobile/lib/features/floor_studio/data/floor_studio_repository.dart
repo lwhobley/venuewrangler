@@ -84,8 +84,11 @@ class SupabaseFloorStudioRepository implements FloorStudioRepository {
         code: '42501',
       );
     }
-    final existingAt = existing['updated_at'] as String?;
-    if (existingAt != expectedVersion) {
+    // Compare instants, not strings: PostgREST returns `+00:00` offsets and its own
+    // fractional-second width, so the text never matches Dart's `...Z` form.
+    final existingAt =
+        DateTime.tryParse(existing['updated_at'] as String? ?? '');
+    if (existingAt == null || !existingAt.isAtSameMomentAs(version)) {
       throw const FormatException(stale);
     }
     throw const PostgrestException(

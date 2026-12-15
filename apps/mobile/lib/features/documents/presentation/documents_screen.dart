@@ -243,6 +243,11 @@ class _DocumentTile extends ConsumerWidget {
           .deleteDocument(documentId: document.id);
       container.invalidate(documentsProvider(venueId));
     } on AppError catch (error) {
+      // Not found means the list is stale (someone else already deleted it): refresh so the
+      // row goes away instead of staying there to fail again.
+      if (error is NotFoundError) {
+        container.invalidate(documentsProvider(venueId));
+      }
       if (!context.mounted) return;
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(error.message)));

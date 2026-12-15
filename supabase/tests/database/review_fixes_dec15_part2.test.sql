@@ -90,8 +90,9 @@ select throws_ok(
   'assign_tables_to_reservation rejects cancelled reservations'
 );
 
--- 5. assign_tables_to_reservation rejects occupied tables (audit-3 M2); only available tables.
-select throws_ok(
+-- 5. A later booking may go on a table that is seated now (20261216100000); the overlap
+--    trigger, not the live status, guards clashing windows.
+select lives_ok(
   $$select public.assign_tables_to_reservation(
       '22222222-2222-4222-8222-222222222222'::uuid,
       array['77777777-7777-4777-8777-777777777777'::uuid],
@@ -100,16 +101,14 @@ select throws_ok(
       now() + interval '6 hours',
       now() + interval '7 hours'
     )$$,
-  '22023',
-  null,
-  'assign_tables_to_reservation rejects a seated table'
+  'assign_tables_to_reservation accepts a later booking on a seated table'
 );
 
 reset role;
 select is(
   (select status from public.floor_tables where id = '77777777-7777-4777-8777-777777777777'),
   'seated',
-  'rejected assign leaves the seated status unchanged'
+  'a later booking leaves the live seated status unchanged'
 );
 
 select * from finish();
