@@ -39,15 +39,18 @@ concurrency:
 jobs:
   restore-drill:
     name: Restore latest backup into an ephemeral database
+    # The job holds the backup decryption identity: only the reviewed workflow on main may run it.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     environment: backup-restore-drill
 
     services:
-      # Same image/tag as supabase-ci.yml (major_version 15 in supabase/config.toml). It already
+      # Same image as supabase-ci.yml (major_version 15 in supabase/config.toml). It already
       # provides the Supabase roles (anon, authenticated, service_role, ...) a restore expects.
+      # Pinned by digest: the decrypted production dump is restored into this container.
       postgres:
-        image: supabase/postgres:15.19.0.004
+        image: supabase/postgres:15.19.0.004@sha256:1d141ea194ba9c8d14c64cb93e72704887cd4b011732f122ace1576d29635c17
         env:
           POSTGRES_USER: supabase_admin
           POSTGRES_PASSWORD: postgres

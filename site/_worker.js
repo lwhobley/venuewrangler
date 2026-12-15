@@ -52,7 +52,9 @@ export default {
     // than *.supabase.co, so a script-injection bug cannot exfiltrate to an attacker's own
     // Supabase project (audit F-06). If the project is ever migrated, update the host in this
     // CSP and in tests/studio-headers.spec.ts together. sentry.io is crash reporting.
-    response.headers.set('Content-Security-Policy', "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://browser.sentry-cdn.com; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://puttwjwmwrzmhpsjykuj.supabase.co; connect-src 'self' https://puttwjwmwrzmhpsjykuj.supabase.co wss://puttwjwmwrzmhpsjykuj.supabase.co https://*.sentry.io https://fonts.gstatic.com; media-src 'self' blob: https://puttwjwmwrzmhpsjykuj.supabase.co; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'");
+    // connect-src blob: lets the app read a photo the browser's file picker returned as a
+    // blob: URL (image_picker on web fetches it); 'self' does not cover blob:.
+    response.headers.set('Content-Security-Policy', "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://browser.sentry-cdn.com; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://puttwjwmwrzmhpsjykuj.supabase.co; connect-src 'self' https://puttwjwmwrzmhpsjykuj.supabase.co wss://puttwjwmwrzmhpsjykuj.supabase.co https://*.sentry.io https://fonts.gstatic.com blob:; media-src 'self' blob: https://puttwjwmwrzmhpsjykuj.supabase.co; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'");
     return response;
   },
 };

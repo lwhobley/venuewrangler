@@ -2,5 +2,6 @@
   "SUPABASE_URL": "https://replace-me-prod.supabase.co",
   "SUPABASE_ANON_KEY": "replace-with-the-production-project-anon-key",
   "SENTRY_DSN": "replace-with-production-sentry-dsn",
-  "TIME_CLOCK_REQUIRE_ATTESTED": "true"
+  "TIME_CLOCK_REQUIRE_ATTESTED": "true",
+  "PLAY_INTEGRITY_PROJECT_NUMBER": "replace-with-the-google-cloud-project-number"
 }

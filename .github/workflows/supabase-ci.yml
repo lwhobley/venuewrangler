@@ -28,7 +28,7 @@ jobs:
       # filesystem, which is what this used to do here). Tag matches supabase/config.toml's
       # major_version (15).
       postgres:
-        image: supabase/postgres:15.19.0.004
+        image: supabase/postgres:15.19.0.004@sha256:1d141ea194ba9c8d14c64cb93e72704887cd4b011732f122ace1576d29635c17
         env:
           # This image's own bootstrap (/docker-entrypoint-initdb.d/migrate.sh, which sets up
           # pgtap/pg_net/pg_cron, the auth/storage schemas, etc.) is hardcoded to connect as

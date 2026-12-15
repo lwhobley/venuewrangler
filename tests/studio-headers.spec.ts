@@ -46,6 +46,8 @@ describe('3D scene embedding policy', () => {
     const host = 'puttwjwmwrzmhpsjykuj.supabase.co';
     expect(csp).not.toContain('*.supabase.co');
     expect(csp).toContain(`connect-src 'self' https://${host} wss://${host}`);
+    // The web photo picker hands back a blob: URL that the app then fetches.
+    expect(csp).toMatch(/connect-src[^;]* blob:/);
     expect(csp).toContain(`img-src 'self' data: blob: https://${host}`);
     expect(csp).toContain(`media-src 'self' blob: https://${host}`);
     expect(csp).not.toMatch(/script-src[^;]*'unsafe-inline'/);

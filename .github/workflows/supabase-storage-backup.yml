@@ -25,6 +25,8 @@ concurrency:
 
 jobs:
   backup:
+    # The job holds production storage credentials: only the reviewed workflow on main may run it.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     # The R2 and Supabase Storage credentials live in this environment (same as the database

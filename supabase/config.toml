@@ -36,12 +36,12 @@ enabled = true
 # Replace with the real local/staging/production site URL per environment; never commit a
 # real production URL that would also double as a valid OAuth/email redirect target.
 site_url = "http://localhost:3000"
-# venuewrangler://reset-password: the app's CURRENT password-reset deep link (see
-# apps/mobile/lib/core/auth/auth_repository.dart). A custom URL scheme can be claimed by
-# any other Android app (audit A-05); migrate to a verified https App Link / Universal
-# Link on venuewrangler.com and remove the custom scheme from this list. The hosted
-# project's Redirect URLs must be edited by hand: docs/security/hosted-auth-settings.md.
-additional_redirect_urls = ["http://localhost:3000", "http://localhost:3000/app/", "venuewrangler://reset-password"]
+# https://venuewrangler.com/reset-password: the password-reset link the iOS and Android apps
+# send (see apps/mobile/lib/core/auth/auth_repository.dart). venuewrangler://reset-password is
+# only the fallback for other native targets; a custom URL scheme can be claimed by any other
+# app (audit A-05), so remove it once no shipped build uses it. The hosted project's Redirect
+# URLs must be edited by hand: docs/security/hosted-auth-settings.md.
+additional_redirect_urls = ["http://localhost:3000", "http://localhost:3000/app/", "https://venuewrangler.com/reset-password", "venuewrangler://reset-password"]
 # Access-token lifetime in seconds (1 hour). Keep it short: a stolen JWT is valid until
 # it expires, and RLS here resolves membership live, not from claims.
 jwt_expiry = 3600

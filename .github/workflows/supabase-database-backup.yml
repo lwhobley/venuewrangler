@@ -27,6 +27,8 @@ concurrency:
 
 jobs:
   backup:
+    # The job holds production database credentials: only the reviewed workflow on main may run it.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: production-backups

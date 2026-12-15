@@ -100,6 +100,30 @@ describe('CI workflow security', () => {
     expect(drill).not.toMatch(/aws s3 cp\s+"?\$\{?[A-Za-z_]*dump/);
   });
 
+  it('runs the jobs that hold production data credentials only from main', () => {
+    // workflow_dispatch can be started from any branch, and that branch's copy of the workflow
+    // is what runs. Without this guard a pushed branch could rewrite the job around the secrets.
+    for (const file of [
+      'supabase-database-backup.yml',
+      'supabase-storage-backup.yml',
+      'supabase-restore-drill.yml',
+      'deploy-cloudflare-pages.yml',
+    ]) {
+      expect(read(file), file).toMatch(/^ {4}if: github\.ref == 'refs\/heads\/main'$/m);
+    }
+  });
+
+  it('pins every container image to a digest', () => {
+    // A tag can be moved; the restore drill loads the decrypted production dump into its image.
+    const offenders: string[] = [];
+    for (const f of files) {
+      for (const match of read(f).matchAll(/^\s*(?:image:|PG_CLIENT_IMAGE:)\s*(\S+)/gm)) {
+        if (!/@sha256:[0-9a-f]{64}$/.test(match[1])) offenders.push(`${f}: ${match[1]}`);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
   it('requires the production environment for the web deploy and watches no legacy Expo paths', () => {
     const deploy = read('deploy-cloudflare-pages.yml');
     expect(deploy).toMatch(/environment:\s*production/);
