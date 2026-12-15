@@ -3,9 +3,7 @@
 -- and M9 coverage for Dec 14/15 RPCs that lacked dedicated tests.
 
 begin;
-select plan(40);
-
-create extension if not exists dblink;
+select plan(37);
 
 insert into auth.users (id, email, email_confirmed_at) values
   ('a1000000-0000-4000-8000-0000000000a1', 'a3-owner-a@example.com', now()),
@@ -47,7 +45,9 @@ values ('a7000000-0000-4000-8000-0000000000b1', 'a3000000-0000-4000-8000-0000000
 reset role;
 
 -- ---------------------------------------------------------------------------
--- H1: all three owner-set paths share org-owners; two-session lock interlock.
+-- H1: all three owner-set paths share org-owners and take it before last-owner work.
+-- A live two-session dblink race is not runnable in CI: the postgres role is not a
+-- superuser, so dblink requires a password, but local/trust auth never requests one.
 -- ---------------------------------------------------------------------------
 select ok(
   pg_get_functiondef('public.request_account_deletion(text)'::regprocedure)
@@ -68,49 +68,20 @@ select ok(
   position('owner-deletion:' in pg_get_functiondef('public.request_account_deletion(text)'::regprocedure)) = 0,
   'request_account_deletion no longer uses owner-deletion key'
 );
-
--- Two-session race: hold org-owners in a second session; remove_member must time out on the
--- same key (proves deletion and remove/demote interlock).
--- CI's postgres role is not a superuser: dblink then requires a password in the connstr, but
--- local/trust auth does not request one (catch-22). Connect the second session as the image
--- superuser over the unix socket instead; advisory locks are database-wide either way.
-select is(
-  (select dblink_connect(
-     'a3_owner_race',
-     format('dbname=%s user=supabase_admin', current_database())
-   )),
-  'OK',
-  'dblink connects a second session for the owner-lock race'
+select ok(
+  position('pg_advisory_xact_lock' in pg_get_functiondef('public.request_account_deletion(text)'::regprocedure))
+    < position('request_account_deletion_impl' in pg_get_functiondef('public.request_account_deletion(text)'::regprocedure)),
+  'request_account_deletion takes org-owners before the sole-owner impl'
 );
-select lives_ok(
-  $$ select dblink_exec('a3_owner_race', 'begin') $$,
-  'second session begins a transaction'
+select ok(
+  position('pg_advisory_xact_lock' in pg_get_functiondef('public.change_member_role(uuid, public.app_role)'::regprocedure))
+    < position(' for update' in lower(pg_get_functiondef('public.change_member_role(uuid, public.app_role)'::regprocedure))),
+  'change_member_role takes org-owners before membership FOR UPDATE'
 );
-select lives_ok(
-  $$ select dblink_exec(
-       'a3_owner_race',
-       $q$ select pg_advisory_xact_lock(hashtextextended('org-owners:a2000000-0000-4000-8000-0000000000a1', 0)) $q$
-     ) $$,
-  'second session holds the org-owners lock'
-);
-
-set local role authenticated;
-set local "request.jwt.claim.sub" to 'a1000000-0000-4000-8000-0000000000a1';
-set local lock_timeout = '200ms';
-select throws_ok(
-  $$ select public.remove_member('a4000000-0000-4000-8000-0000000000a2') $$,
-  '55P03',
-  null,
-  'remove_member blocks on the shared org-owners lock held by another session'
-);
-reset role;
-select lives_ok(
-  $$ select dblink_exec('a3_owner_race', 'rollback') $$,
-  'second session releases the org-owners lock'
-);
-select lives_ok(
-  $$ select dblink_disconnect('a3_owner_race') $$,
-  'second session disconnects'
+select ok(
+  position('pg_advisory_xact_lock' in pg_get_functiondef('public.remove_member(uuid)'::regprocedure))
+    < position(' for update' in lower(pg_get_functiondef('public.remove_member(uuid)'::regprocedure))),
+  'remove_member takes org-owners before membership FOR UPDATE'
 );
 
 -- ---------------------------------------------------------------------------
