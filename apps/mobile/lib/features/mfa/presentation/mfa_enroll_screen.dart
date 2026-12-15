@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_providers.dart';
 import '../../../core/auth/auth_repository.dart';
+import '../../../core/privacy/screen_security.dart';
 import '../application/mfa_providers.dart';
 import '../domain/mfa_error.dart';
 
@@ -32,11 +35,29 @@ class _MfaEnrollScreenState extends ConsumerState<MfaEnrollScreen> {
     super.dispose();
   }
 
+  /// How long a copied setup key may stay on the clipboard before it is cleared.
+  static const _clipboardLifetime = Duration(seconds: 60);
+
+  /// Copies [value] and clears it from the clipboard after [_clipboardLifetime], unless
+  /// something else has been copied since. The setup key is a permanent second factor.
   Future<void> _copy(String label, String value) async {
     await Clipboard.setData(ClipboardData(text: value));
+    unawaited(
+      Future<void>.delayed(_clipboardLifetime, () async {
+        final current = await Clipboard.getData(Clipboard.kTextPlain);
+        if (current?.text == value) {
+          await Clipboard.setData(const ClipboardData(text: ''));
+        }
+      }).catchError((Object _) {}),
+    );
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text('$label copied')));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          '$label copied. It is cleared from the clipboard in 1 minute.',
+        ),
+      ),
+    );
   }
 
   Future<void> _verify(MfaEnrollment enrollment) async {
@@ -66,105 +87,112 @@ class _MfaEnrollScreenState extends ConsumerState<MfaEnrollScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Scaffold(
-      appBar: AppBar(title: const Text('Set up authenticator')),
-      body: FutureBuilder<MfaEnrollment>(
-        future: _enrollment,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState != ConnectionState.done) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          final enrollment = snapshot.data;
-          if (enrollment == null) {
-            return Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Text(
-                  mfaErrorMessage(snapshot.error ?? 'unknown'),
-                  textAlign: TextAlign.center,
-                ),
-              ),
-            );
-          }
-          return ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              Text(
-                '1. In an authenticator app (Google Authenticator, 1Password, '
-                'Authy...), add an account using this setup key.',
-                style: theme.textTheme.bodyMedium,
-              ),
-              const SizedBox(height: 12),
-              Card(
+    // The setup key is a permanent second factor: keep it out of screenshots, screen recordings
+    // and the app switcher.
+    return SecureScreen(
+      child: Scaffold(
+        appBar: AppBar(title: const Text('Set up authenticator')),
+        body: FutureBuilder<MfaEnrollment>(
+          future: _enrollment,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState != ConnectionState.done) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            final enrollment = snapshot.data;
+            if (enrollment == null) {
+              return Center(
                 child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Setup key', style: theme.textTheme.labelMedium),
-                      const SizedBox(height: 4),
-                      SelectableText(
-                        enrollment.secret,
-                        style: theme.textTheme.titleMedium
-                            ?.copyWith(fontFamily: 'monospace'),
-                      ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        children: [
-                          OutlinedButton.icon(
-                            onPressed: () =>
-                                _copy('Setup key', enrollment.secret),
-                            icon: const Icon(Icons.copy, size: 18),
-                            label: const Text('Copy key'),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed: () =>
-                                _copy('Setup link', enrollment.uri),
-                            icon: const Icon(Icons.link, size: 18),
-                            label: const Text('Copy link'),
-                          ),
-                        ],
-                      ),
-                    ],
+                  padding: const EdgeInsets.all(24),
+                  child: Text(
+                    mfaErrorMessage(snapshot.error ?? 'unknown'),
+                    textAlign: TextAlign.center,
                   ),
                 ),
-              ),
-              const SizedBox(height: 16),
-              Text(
-                '2. Enter the 6-digit code the app shows to finish.',
-                style: theme.textTheme.bodyMedium,
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: _code,
-                enabled: !_busy,
-                keyboardType: TextInputType.number,
-                maxLength: 6,
-                decoration: const InputDecoration(
-                  labelText: 'Authenticator code',
-                  counterText: '',
+              );
+            }
+            return ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                Text(
+                  '1. In an authenticator app (Google Authenticator, 1Password, '
+                  'Authy...), add an account using this setup key.',
+                  style: theme.textTheme.bodyMedium,
                 ),
-                onSubmitted: (_) => _verify(enrollment),
-              ),
-              if (_error != null) ...[
+                const SizedBox(height: 12),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Setup key', style: theme.textTheme.labelMedium),
+                        const SizedBox(height: 4),
+                        SelectableText(
+                          enrollment.secret,
+                          style: theme.textTheme.titleMedium
+                              ?.copyWith(fontFamily: 'monospace'),
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed: () =>
+                                  _copy('Setup key', enrollment.secret),
+                              icon: const Icon(Icons.copy, size: 18),
+                              label: const Text('Copy key'),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: () =>
+                                  _copy('Setup link', enrollment.uri),
+                              icon: const Icon(Icons.link, size: 18),
+                              label: const Text('Copy link'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  '2. Enter the 6-digit code the app shows to finish.',
+                  style: theme.textTheme.bodyMedium,
+                ),
                 const SizedBox(height: 8),
-                Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
+                TextField(
+                  controller: _code,
+                  enabled: !_busy,
+                  keyboardType: TextInputType.number,
+                  maxLength: 6,
+                  decoration: const InputDecoration(
+                    labelText: 'Authenticator code',
+                    counterText: '',
+                  ),
+                  onSubmitted: (_) => _verify(enrollment),
+                ),
+                if (_error != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    _error!,
+                    style: TextStyle(color: theme.colorScheme.error),
+                  ),
+                ],
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: _busy ? null : () => _verify(enrollment),
+                  child: _busy
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Text('Turn on two-factor authentication'),
+                ),
               ],
-              const SizedBox(height: 16),
-              FilledButton(
-                onPressed: _busy ? null : () => _verify(enrollment),
-                child: _busy
-                    ? const SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Text('Turn on two-factor authentication'),
-              ),
-            ],
-          );
-        },
+            );
+          },
+        ),
       ),
     );
   }
