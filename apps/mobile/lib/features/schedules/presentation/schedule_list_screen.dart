@@ -299,6 +299,9 @@ class ScheduleListScreen extends ConsumerWidget {
     );
 
     if (confirmed != true || !context.mounted) return;
+    // Read the dialog's field now: showDialogDisposing disposes the controller once the dialog
+    // finishes closing, and the availability check below awaits the network.
+    final roleLabel = roleLabelController.text.trim();
 
     final assignee = staffId;
     if (assignee != null) {
@@ -325,9 +328,7 @@ class ScheduleListScreen extends ConsumerWidget {
       await container.read(schedulesRepositoryProvider).createShift(
             venueId: venueId,
             staffId: staffId,
-            roleLabel: roleLabelController.text.trim().isEmpty
-                ? null
-                : roleLabelController.text.trim(),
+            roleLabel: roleLabel.isEmpty ? null : roleLabel,
             startTime: clock.instant(start),
             endTime: clock.instant(end),
           );

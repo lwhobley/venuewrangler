@@ -129,7 +129,7 @@ async function handleRequest(req: Request): Promise<Response> {
   const appEnv = (Deno.env.get("ENVIRONMENT") ?? Deno.env.get("APP_ENV") ?? "").toLowerCase();
   const stripeKey = Deno.env.get("STRIPE_SECRET_KEY") ?? "";
   const requirePortalConfig =
-    appEnv === "production" || appEnv === "prod" || stripeKey.startsWith("sk_live_");
+    appEnv === "production" || appEnv === "prod" || /^(?:sk|rk)_live_/.test(stripeKey);
   if (requirePortalConfig && !portalConfiguration) {
     console.error("STRIPE_PORTAL_CONFIGURATION_ID is required in production");
     return jsonResponse({ error: "billing_not_configured" }, 500);

@@ -27,6 +27,7 @@ import {
 } from "./crypto.ts";
 import { getCallerVenueRoles, isManager, isUuid } from "./venue-auth.ts";
 import { enforceRateLimit } from "./rate-limit.ts";
+import { requireCallerMfa } from "./mfa.ts";
 
 /** Timeout for every outbound provider call made during connect/disconnect/complete. */
 export const OAUTH_FETCH_TIMEOUT_MS = 10_000;
@@ -192,12 +193,19 @@ export async function handleCompleteRequest(args: {
   serviceClient: SupabaseClient;
   encryptionKey: string;
   revokePrevious: (venueId: string) => Promise<boolean>;
+  /** Test seams; default to the real implementations. */
+  requireMfa?: typeof requireCallerMfa;
+  createUserClient?: typeof createUserClient;
+  getCallerVenueRoles?: typeof getCallerVenueRoles;
 }): Promise<Response> {
   const { req, provider, serviceClient, encryptionKey, revokePrevious } = args;
+  const requireMfa = args.requireMfa ?? requireCallerMfa;
+  const makeUserClient = args.createUserClient ?? createUserClient;
+  const lookupRoles = args.getCallerVenueRoles ?? getCallerVenueRoles;
 
   const authHeader = req.headers.get("Authorization");
   if (!authHeader) return oauthJson({ error: "missing_authorization_header" }, 401);
-  const userClient = createUserClient(authHeader);
+  const userClient = makeUserClient(authHeader);
   const { data: userData, error: userError } = await userClient.auth.getUser();
   if (userError || !userData?.user) {
     return oauthJson({ error: "invalid_or_expired_session" }, 401);
@@ -238,10 +246,15 @@ export async function handleCompleteRequest(args: {
     return oauthJson({ error: "pending_connection_not_found" }, 404);
   }
 
-  const callerRoles = await getCallerVenueRoles(userClient, userId, pending.venue_id as string);
+  const callerRoles = await lookupRoles(userClient, userId, pending.venue_id as string);
   if (!callerRoles || !isManager(callerRoles.roles)) {
     return oauthJson({ error: "not_a_venue_manager" }, 403);
   }
+  // Same MFA step-up as /connect and /disconnect: activating the connection (and revoking the
+  // previous grant) is as sensitive as starting it. Checked before the nonce is consumed so a
+  // step-up and retry can still complete.
+  const mfaBlocked = await requireMfa(userClient);
+  if (mfaBlocked) return mfaBlocked;
 
   // Atomic single-statement consume: succeeds for exactly one caller, only while the row is
   // unconsumed, unexpired, and owned by the authenticated user.

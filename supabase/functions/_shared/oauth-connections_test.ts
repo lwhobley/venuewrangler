@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { decryptToken, encryptToken, signOAuthState, verifyOAuthState } from "./crypto.ts";
-import { storePendingConnection, withQuery } from "./oauth-connections.ts";
+import { handleCompleteRequest, storePendingConnection, withQuery } from "./oauth-connections.ts";
 import { isUuid } from "./venue-auth.ts";
 
 const encryptionKey = btoa("e".repeat(32));
@@ -168,4 +168,58 @@ Deno.test("storePendingConnection revokes abandoned pending grants before deleti
   }
   if (deletedIds.join() !== "stale-row-1") throw new Error("the abandoned row was not deleted");
   if (inserted.length !== 1) throw new Error("the new pending row was not stored");
+});
+
+// /complete: a service client whose only table read is the pending-connection lookup. Any update
+// (the atomic consume) is recorded so the test can prove the nonce was not spent.
+function completeServiceClient(calls: string[]): SupabaseClient {
+  const chain = (table: string): unknown => {
+    const builder: Record<string, unknown> = {
+      select: () => builder,
+      eq: () => builder,
+      is: () => builder,
+      gt: () => builder,
+      update: () => {
+        calls.push(`update:${table}`);
+        return builder;
+      },
+      maybeSingle: () =>
+        Promise.resolve({
+          data: { venue_id: VENUE, user_id: USER, provider: "square" },
+          error: null,
+        }),
+    };
+    return builder;
+  };
+  return {
+    from: (table: string) => chain(table),
+    rpc: () => Promise.resolve({ data: true, error: null }),
+  } as unknown as SupabaseClient;
+}
+
+Deno.test("oauth /complete requires the MFA step-up before consuming the nonce", async () => {
+  const calls: string[] = [];
+  const res = await handleCompleteRequest({
+    req: new Request("https://example.test/square-oauth/complete", {
+      method: "POST",
+      headers: { Authorization: "Bearer user-jwt", "Content-Type": "application/json" },
+      body: JSON.stringify({ nonce: "44444444-4444-4444-8444-444444444444" }),
+    }),
+    provider: "square",
+    serviceClient: completeServiceClient(calls),
+    encryptionKey,
+    revokePrevious: () => Promise.resolve(true),
+    createUserClient: () =>
+      ({
+        auth: { getUser: () => Promise.resolve({ data: { user: { id: USER } }, error: null }) },
+      }) as unknown as SupabaseClient,
+    getCallerVenueRoles: () => Promise.resolve({ organizationId: ORG, roles: ["venue_manager"] }),
+    requireMfa: () =>
+      Promise.resolve(new Response(JSON.stringify({ error: "mfa_required" }), { status: 403 })),
+  });
+  if (res.status !== 403) throw new Error(`expected 403, got ${res.status}`);
+  if ((await res.json()).error !== "mfa_required") throw new Error("wrong error body");
+  if (calls.includes("update:oauth_pending_connections")) {
+    throw new Error("the pending connection must not be consumed when MFA is required");
+  }
 });
