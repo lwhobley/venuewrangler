@@ -166,7 +166,10 @@ Future<void> probeRecoveryMfaHold(
     final hasVerified = factors.any((f) => f.verified);
     read(recoveryMfaHoldProvider.notifier).state = hasVerified && mfa.isAal1;
   } catch (_) {
-    // Leave hold unchanged on network failure; JWT / user.factors path may still apply.
+    // Fail closed (same posture as reauth_dialog): without a factor list we cannot prove
+    // MFA is absent, so hold recovery at AAL1 until listFactors succeeds or AAL2 restores.
+    if (!read(passwordRecoveryPendingProvider) || !mfa.isAal1) return;
+    read(recoveryMfaHoldProvider.notifier).state = true;
   }
 }
 

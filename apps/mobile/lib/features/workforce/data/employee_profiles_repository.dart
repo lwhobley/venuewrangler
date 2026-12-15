@@ -125,10 +125,32 @@ class SupabaseEmployeeProfilesRepository implements EmployeeProfilesRepository {
           fileOptions:
               FileOptions(upsert: true, contentType: mime, cacheControl: '0'),
         );
-    await client.from('staff_photos').upsert(
-      {'venue_id': key.venueId, 'user_id': key.userId, 'storage_path': path},
-      onConflict: 'venue_id,user_id',
-    );
+    final meta = await client
+        .from('staff_photos')
+        .upsert(
+          {
+            'venue_id': key.venueId,
+            'user_id': key.userId,
+            'storage_path': path,
+          },
+          onConflict: 'venue_id,user_id',
+        )
+        .select('user_id')
+        .maybeSingle();
+    if (meta == null) {
+      await throwForUnappliedUpdate(
+        rowExists: () async {
+          final existing = await client
+              .from('staff_photos')
+              .select('user_id')
+              .eq('venue_id', key.venueId)
+              .eq('user_id', key.userId)
+              .maybeSingle();
+          return existing != null;
+        },
+        denialMessage: 'Staff photo metadata save was not applied',
+      );
+    }
     await deleteTempImage(filePath);
   }
 }

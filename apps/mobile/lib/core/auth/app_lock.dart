@@ -346,32 +346,19 @@ class AppLockController extends Notifier<AppLockState> {
     switch (event) {
       case AuthChangeEvent.signedOut:
         unawaited(_forget());
-      // A fresh credential sign-in (password, email link) or a reset link proves more than the
-      // PIN does: open the app and reset the counter. Session restores and token refreshes
-      // arrive as initialSession / tokenRefreshed and leave the lock alone.
+      // Another account on this device must not inherit the previous user's PIN.
+      // Do not clear [locked] on signedIn / passwordRecovery: a recovery deep link or
+      // same-user signedIn while the UI is PIN-locked must not bypass App Lock (M10).
+      // Forgot-PIN still works via signedOut → password sign-in (PIN wiped with storage).
       case AuthChangeEvent.signedIn || AuthChangeEvent.passwordRecovery:
         final record = state.record;
         if (record != null &&
             session != null &&
             session.user.id != record.userId) {
           unawaited(_forget());
-          return;
-        }
-        if (state.locked || state.failures > 0) {
-          state = state.copyWith(locked: false, failures: 0);
-          unawaited(_resetFailuresAfterSignIn());
         }
       default:
         break;
-    }
-  }
-
-  Future<void> _resetFailuresAfterSignIn() async {
-    try {
-      await _store.saveFailures(0);
-    } catch (_) {
-      // Fresh credentials already unlocked this session. A later cold start
-      // still uses the last persisted counter and requires authentication.
     }
   }
 }

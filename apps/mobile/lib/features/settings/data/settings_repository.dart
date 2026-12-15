@@ -1,5 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/errors/unapplied_update.dart';
 import '../domain/profile.dart';
 
 /// Reads/writes the caller's own `profiles` row (see
@@ -39,9 +40,18 @@ class SupabaseSettingsRepository implements SettingsRepository {
 
   @override
   Future<void> updateDisplayName(String userId, String displayName) async {
-    await _client
+    final row = await _client
         .from('profiles')
-        .update({'display_name': displayName}).eq('id', userId);
+        .update({'display_name': displayName})
+        .eq('id', userId)
+        .select('id')
+        .maybeSingle();
+    if (row == null) {
+      await throwForUnappliedUpdate(
+        rowExists: () => rowExistsById(_client, 'profiles', userId),
+        denialMessage: 'Display name update was not applied',
+      );
+    }
   }
 
   @override
