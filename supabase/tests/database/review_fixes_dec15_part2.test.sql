@@ -90,8 +90,8 @@ select throws_ok(
   'assign_tables_to_reservation rejects cancelled reservations'
 );
 
--- 5. assign_tables_to_reservation does not clobber live seated table status for future reserved hold
-select lives_ok(
+-- 5. assign_tables_to_reservation rejects occupied tables (audit-3 M2); only available tables.
+select throws_ok(
   $$select public.assign_tables_to_reservation(
       '22222222-2222-4222-8222-222222222222'::uuid,
       array['77777777-7777-4777-8777-777777777777'::uuid],
@@ -100,14 +100,16 @@ select lives_ok(
       now() + interval '6 hours',
       now() + interval '7 hours'
     )$$,
-  'assign_tables_to_reservation allows future reservation on a seated table'
+  '22023',
+  null,
+  'assign_tables_to_reservation rejects a seated table'
 );
 
 reset role;
 select is(
   (select status from public.floor_tables where id = '77777777-7777-4777-8777-777777777777'),
   'seated',
-  'future reserved hold does not overwrite live seated status'
+  'rejected assign leaves the seated status unchanged'
 );
 
 select * from finish();

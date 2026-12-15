@@ -1,6 +1,6 @@
 -- pgTAP tests for supabase/migrations/20261215100000_owner_lock_pin_order_chat_org.sql
 begin;
-select plan(7);
+select plan(8);
 
 insert into auth.users (id, email) values
   ('00000000-0000-0000-0000-0000000005a1', 'olc-manager@example.com'),
@@ -32,14 +32,19 @@ select ok(
     ~ 'pg_advisory_xact_lock\(hashtextextended\(''org-owners:''',
   'remove_member serializes owner changes per organization'
 );
+select ok(
+  pg_get_functiondef('public.request_account_deletion(text)'::regprocedure)
+    ~ 'pg_advisory_xact_lock\(hashtextextended\(''org-owners:''',
+  'request_account_deletion shares the org-owners lock'
+);
 
--- 2. A multi-organization target gets the cross-organization reason, not owner_pin_forbidden.
+-- 2. A multi-organization target is uniformly forbidden (no distinct oracle message).
 set local role authenticated;
 set local "request.jwt.claim.sub" to '00000000-0000-0000-0000-0000000005a1';
 select throws_ok(
   $$ select public.reset_staff_login_pin('20000000-0000-0000-0000-0000000005a1', '00000000-0000-0000-0000-0000000005a2') $$,
-  '42501', 'cross_organization_pin_reset_forbidden',
-  'a PIN reset for someone in another organization reports the real reason'
+  '42501', 'forbidden',
+  'a PIN reset for someone in another organization is uniformly forbidden'
 );
 select ok(
   public.reset_staff_login_pin('20000000-0000-0000-0000-0000000005a1', '00000000-0000-0000-0000-0000000005a3') ~ '^[0-9]{4}$',

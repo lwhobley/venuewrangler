@@ -333,6 +333,8 @@ class SupabaseInventoryRepository implements InventoryRepository {
     String? subcategoryId,
     String? notes,
   }) async =>
+      // requestId is a venue-scoped idempotency token; the RPC returns a
+      // server-generated inventory_counts.id (not necessarily equal to requestId).
       await _client.rpc(
         'inventory_start_count_once',
         params: {

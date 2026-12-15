@@ -66,12 +66,12 @@ select ok(
 );
 select throws_ok(
   $$ select public.reset_staff_login_pin('20000000-0000-0000-0000-0000000000f1', '00000000-0000-0000-0000-0000000000f5') $$,
-  '42501', 'manager_pin_forbidden',
+  '42501', 'forbidden',
   'a venue manager cannot issue or reset a peer manager''s PIN'
 );
 select throws_ok(
   $$ select public.reset_staff_login_pin('20000000-0000-0000-0000-0000000000f1', '00000000-0000-0000-0000-0000000000f6') $$,
-  '42501', 'owner_pin_forbidden',
+  '42501', 'forbidden',
   'an organization admin never gets a PIN, even with a staff membership'
 );
 select throws_ok(

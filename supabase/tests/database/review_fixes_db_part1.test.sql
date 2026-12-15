@@ -60,8 +60,8 @@ select throws_ok(
        '20000000-0000-0000-0000-0000000001a1',
        array['40000000-0000-0000-0000-0000000001a1']::uuid[],
        '50000000-0000-0000-0000-0000000001a2', 'reserved') $$,
-  '23P01', null,
-  'F1: an overlapping seat of T1 without a release is still rejected'
+  '22023', null,
+  'F1: a reserved table cannot be assigned again without a release'
 );
 
 select is(
