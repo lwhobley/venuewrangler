@@ -68,10 +68,10 @@ class _ChecklistCompletionScreenState
     });
     try {
       await ref.read(checklistsRepositoryProvider).setItemChecked(
-        itemId: itemId,
-        businessDate: businessDate,
-        checked: checked,
-      );
+            itemId: itemId,
+            businessDate: businessDate,
+            checked: checked,
+          );
       if (!mounted) return;
       // The stream normally confirms within moments; if it already has, stop overriding.
       if (_live.containsKey(itemId) == checked) {
