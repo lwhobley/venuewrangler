@@ -38,6 +38,8 @@ abstract class FloorRepository {
     required List<String> tableIds,
     required String reservationId,
     String holdType = 'seated',
+    DateTime? startsAt,
+    DateTime? endsAt,
   });
 }
 
@@ -177,6 +179,8 @@ class SupabaseFloorRepository implements FloorRepository {
     required List<String> tableIds,
     required String reservationId,
     String holdType = 'seated',
+    DateTime? startsAt,
+    DateTime? endsAt,
   }) async {
     await _client.rpc(
       'assign_tables_to_reservation',
@@ -185,6 +189,11 @@ class SupabaseFloorRepository implements FloorRepository {
         'p_table_ids': tableIds,
         'p_reservation_id': reservationId,
         'p_hold_type': holdType,
+        // The hold's window should be the booking's, not "now": a later booking needs its own
+        // start time for the database to treat it as a later hold. Omitted = server default
+        // (starting now, 90 minutes).
+        if (startsAt != null) 'p_starts_at': startsAt.toUtc().toIso8601String(),
+        if (endsAt != null) 'p_ends_at': endsAt.toUtc().toIso8601String(),
       },
     );
   }

@@ -5,18 +5,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/auth/app_lock.dart';
 import '../../core/auth/auth_providers.dart';
 import '../../core/auth/reauth_dialog.dart';
+import '../../core/auth/recovery_session.dart';
 import '../../core/privacy/screen_security.dart';
 
 /// How recent a sign-in must be to set a first app PIN without a password step-up.
 const kAppPinFreshSignIn = Duration(minutes: 10);
 
-/// True when [lastSignInAt] (Supabase's ISO-8601 `last_sign_in_at`) is within
-/// [kAppPinFreshSignIn] of [now]. Unparseable, missing or future values are not recent.
-bool signedInRecently(String? lastSignInAt, DateTime now) {
-  if (lastSignInAt == null) return false;
-  final at = DateTime.tryParse(lastSignInAt);
-  if (at == null) return false;
-  final age = now.toUtc().difference(at.toUtc());
+/// True when this session was authenticated ([authenticatedAt], see
+/// [sessionAuthenticatedAt]) within [kAppPinFreshSignIn] of [now]. Missing or future values
+/// are not recent.
+bool signedInRecently(DateTime? authenticatedAt, DateTime now) {
+  if (authenticatedAt == null) return false;
+  final age = now.toUtc().difference(authenticatedAt.toUtc());
   return !age.isNegative && age <= kAppPinFreshSignIn;
 }
 
@@ -74,8 +74,8 @@ class _PinSettingsScreenState extends ConsumerState<PinSettingsScreen> {
     // step-up already; this is the only route for staff who sign in with their staff login
     // PIN and do not know their account password.
     if (!replacing) {
-      final user = ref.read(authRepositoryProvider).currentSession?.user;
-      if (!signedInRecently(user?.lastSignInAt, DateTime.now())) {
+      final session = ref.read(authRepositoryProvider).currentSession;
+      if (!signedInRecently(sessionAuthenticatedAt(session), DateTime.now())) {
         final steppedUp = await confirmPasswordReauth(
           context,
           ref,
