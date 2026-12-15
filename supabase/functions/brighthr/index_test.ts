@@ -31,10 +31,13 @@ function makeFixture(opts: {
   connectLease?: Array<{ connection_id: string; lease_until: string }>;
   claimLease?: Array<{ connection_id: string; lease_until: string }>;
   existingConnection?: { id: string; client_id: string } | null;
+  /** When set, fenced disconnect deletes nothing and a follow-up select finds this row. */
+  disconnectBlocked?: { id: string };
   mfaResponse?: Response | null;
 } = {}) {
   const rpcCalls: RpcCall[] = [];
   const updateCalls: UpdateCall[] = [];
+  const deleteCalls: Array<{ table: string; filters: Array<[string, unknown]> }> = [];
   const syncCalls: Array<{
     connectionId: string;
     trigger: string;
@@ -57,7 +60,9 @@ function makeFixture(opts: {
         eq: () => ({
           maybeSingle: () =>
             Promise.resolve({
-              data: opts.existingConnection === undefined
+              data: opts.disconnectBlocked
+                ? { id: opts.disconnectBlocked.id }
+                : opts.existingConnection === undefined
                 ? { id: CONNECTION_ID, client_id: "client-1" }
                 : opts.existingConnection,
               error: null,
@@ -74,6 +79,29 @@ function makeFixture(opts: {
             return builder;
           },
           then: (resolve: (value: { error: null }) => void) => resolve({ error: null }),
+        };
+        return builder;
+      },
+      delete: () => {
+        const filters: Array<[string, unknown]> = [];
+        deleteCalls.push({ table, filters });
+        const result = {
+          data: opts.disconnectBlocked ? [] : [{ id: CONNECTION_ID }],
+          error: null,
+        };
+        const builder = {
+          eq: (col: string, val: unknown) => {
+            filters.push([col, val]);
+            return builder;
+          },
+          or: (expr: string) => {
+            filters.push(["or", expr]);
+            return builder;
+          },
+          select: (_cols: string) => builder,
+          then: (
+            resolve: (value: { data: Array<{ id: string }>; error: null }) => void,
+          ) => resolve(result),
         };
         return builder;
       },
@@ -126,7 +154,7 @@ function makeFixture(opts: {
       body: JSON.stringify(body),
     });
 
-  return { deps, rpcCalls, updateCalls, syncCalls, request };
+  return { deps, rpcCalls, updateCalls, deleteCalls, syncCalls, request };
 }
 
 Deno.test("brighthr /connect returns 409 sync_in_progress without launching a concurrent sync when leased", async () => {
@@ -192,6 +220,33 @@ Deno.test("brighthr /sync claims lease via claim_brighthr_sync_lease and returns
   equal(claimed.syncCalls, [
     { connectionId: CONNECTION_ID, trigger: "manual", leaseUntil: LEASE_UNTIL },
   ], "manual sync leaseUntil");
+});
+
+Deno.test("brighthr /disconnect returns 409 when an active sync lease blocks the delete", async () => {
+  const f = makeFixture({ disconnectBlocked: { id: CONNECTION_ID } });
+  const res = await handleRequest(
+    f.request("/disconnect", { venue_id: VENUE_ID }),
+    f.deps,
+  );
+  equal(res.status, 409, "status");
+  equal((await res.json()).error, "sync_in_progress", "error");
+  equal(f.deleteCalls.length, 1, "attempted fenced delete");
+  equal(f.deleteCalls[0].table, "brighthr_connections", "table");
+  const orFilter = f.deleteCalls[0].filters.find(([col]) => col === "or");
+  if (!orFilter || typeof orFilter[1] !== "string" || !orFilter[1].includes("sync_lease_until")) {
+    throw new Error(`expected lease fence on delete, got ${JSON.stringify(f.deleteCalls[0].filters)}`);
+  }
+});
+
+Deno.test("brighthr /disconnect deletes when no active sync lease", async () => {
+  const f = makeFixture();
+  const res = await handleRequest(
+    f.request("/disconnect", { venue_id: VENUE_ID }),
+    f.deps,
+  );
+  equal(res.status, 200, "status");
+  equal((await res.json()).disconnected, true, "disconnected");
+  equal(f.deleteCalls.length, 1, "delete count");
 });
 
 Deno.test("brighthr /dispatch uses claim_brighthr_sync_lease and forwards leaseUntil", async () => {

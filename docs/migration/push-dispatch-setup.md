@@ -25,7 +25,11 @@ callers; both functions deliver through `supabase/functions/_shared/push-deliver
 `toast-pos` replaces the legacy API's POS webhook and uses a different contract. Any POS gateway
 posting to the old API must be reconfigured:
 
-- header `X-Venue-Webhook-Secret` (>= 32 chars) instead of `x-webhook-secret`
-- the venue's `pos_connections.webhook_secret_hash` must hold the lowercase SHA-256 of that secret
+- header `X-Venue-Webhook-Secret` (>= 32 chars) instead of `x-webhook-secret`, or signed
+  `X-Signature` / `X-Timestamp` (HMAC-SHA256 over `${timestamp}.${body}` with key =
+  lowercase hex SHA-256 of the secret)
+- Prefer storing that hex digest AES-GCM-encrypted in `pos_connections.webhook_secret_hash`
+  (`encryptToken` with provider `toast` and `PAYROLL_TOKEN_ENCRYPTION_KEY`) so a DB dump
+  cannot forge signatures. Plaintext 64-char hex rows still work until re-provisioned.
 - closed/paid checks are final: later events for them are acknowledged but ignored
 - amounts must be whole non-negative cents

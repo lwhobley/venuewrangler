@@ -5,8 +5,9 @@
 //   * Uses serveWithCors (strict origin allowlist, never '*').
 //   * Enforces per-IP (30/15m) and per-email (10/15m) rate limits via consume_rate_limit
 //     (fail-closed so a limiter outage cannot permit brute-force guessing). The client IP comes
-//     from the edge (Cloudflare sets cf-connecting-ip and rejects requests that supply their
-//     own); a request with no IP shares one "unknown" bucket instead of skipping the limit.
+//     only from platform-asserted headers (cf-connecting-ip, then x-real-ip). Client-supplied
+//     X-Forwarded-For is ignored so an attacker cannot rotate IP buckets. A request with no
+//     platform IP shares one "unknown" bucket instead of skipping the limit.
 //   * Delegates PIN verification to public.verify_staff_login_pin, which checks bcrypt hashes
 //     in Postgres, excludes organization owners and admins, locks an account for 15 minutes
 //     after 5 wrong PINs and until a manager reset after the third lock, pauses PIN sign-in for
@@ -30,15 +31,13 @@ function json(body: Record<string, unknown>, status = 200): Response {
 }
 
 function clientIp(req: Request): string | null {
+  // Prefer headers the edge sets and overwrites. Do not trust X-Forwarded-For: clients can
+  // append hops, and taking the last hop lets an attacker rotate per-IP rate-limit buckets.
   const cf = req.headers.get("cf-connecting-ip")?.trim();
   if (cf) return cf;
   const real = req.headers.get("x-real-ip")?.trim();
   if (real) return real;
-  const fwd = req.headers.get("x-forwarded-for")
-    ?.split(",")
-    .map((part) => part.trim())
-    .filter(Boolean);
-  return fwd && fwd.length > 0 ? fwd[fwd.length - 1] : null;
+  return null;
 }
 
 export interface PinSignInDeps {

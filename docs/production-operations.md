@@ -114,6 +114,8 @@ Details and verification queries: `docs/security/remediation-2026-10-17.md`, "Ro
 
 **`POS_WEBHOOK_ALLOW_LEGACY_SECRET`.** Toast webhooks are now accepted only when signed. If a gateway in front of a venue still sends only the legacy `X-Venue-Webhook-Secret` header, run `supabase secrets set POS_WEBHOOK_ALLOW_LEGACY_SECRET=true` **before** deploying the updated function, then migrate that gateway to signed delivery and unset the variable.
 
+**Toast webhook secret at rest.** Signed mode uses the lowercase hex SHA-256 of the provisioned gateway secret as the HMAC key (gateways keep that digest private). Prefer storing that digest AES-GCM-encrypted in `pos_connections.webhook_secret_hash` with `PAYROLL_TOKEN_ENCRYPTION_KEY` and provider `toast`, so a database dump cannot forge webhooks. Legacy plaintext 64-char hex values still verify until re-provisioned.
+
 **`CORS_ALLOWED_ORIGINS`.** Set this to the comma-separated list of origins that must call the Edge Functions from a browser (for example the production site origin). Check the function code for the default used when it is unset, and add any additional web origin before deploying, or browser calls from it fail.
 
 **APNs secrets.** iOS push needs `APNS_KEY`, `APNS_KEY_ID`, `APNS_TEAM_ID` and `APNS_BUNDLE_ID` set as Edge Function secrets (`APNS_SANDBOX` only for development builds; see `supabase/.env.example`). When they are missing, the push functions now report it to Sentry instead of silently skipping iOS devices; treat that Sentry event as a configuration alert.
