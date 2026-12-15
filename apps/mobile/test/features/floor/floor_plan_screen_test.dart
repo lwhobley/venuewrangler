@@ -102,6 +102,8 @@ class _FakeFloorRepository implements FloorRepository {
     required List<String> tableIds,
     required String reservationId,
     String holdType = 'seated',
+    DateTime? startsAt,
+    DateTime? endsAt,
   }) async {}
 }
 

@@ -56,3 +56,25 @@ Map<String, dynamic>? decodeJwtPayload(String token) {
     return null;
   }
 }
+
+/// When [session] itself was authenticated: the latest `amr` timestamp in its access token
+/// (password, otp/magic link, totp...). Unlike `user.lastSignInAt`, which is the account's most
+/// recent sign-in on any device, this belongs to this session and survives token refreshes.
+/// Null when the token carries no usable `amr` timestamp.
+DateTime? sessionAuthenticatedAt(Session? session) {
+  if (session == null) return null;
+  final amr = decodeJwtPayload(session.accessToken)?['amr'];
+  if (amr is! List) return null;
+  int? latest;
+  for (final entry in amr) {
+    if (entry is Map) {
+      final timestamp = entry['timestamp'];
+      if (timestamp is num && (latest == null || timestamp.toInt() > latest)) {
+        latest = timestamp.toInt();
+      }
+    }
+  }
+  return latest == null
+      ? null
+      : DateTime.fromMillisecondsSinceEpoch(latest * 1000, isUtc: true);
+}
