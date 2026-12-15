@@ -86,7 +86,12 @@ select ok(
 
 -- ---------------------------------------------------------------------------
 -- H2: venue-scoped inventory_start_count_once (no cross-tenant UUID claim/oracle).
+-- Capture venue A's server id while privileged so later cross-tenant asserts are not
+-- blinded by inventory_counts RLS (authenticated only sees its own venue).
 -- ---------------------------------------------------------------------------
+create temporary table audit3_h2 (venue_a_count_id uuid);
+grant all on table audit3_h2 to authenticated;
+
 set local role authenticated;
 set local "request.jwt.claim.sub" to 'a1000000-0000-4000-8000-0000000000a3';
 
@@ -98,6 +103,12 @@ select lives_ok(
      ) $$,
   'manager can start an idempotent count'
 );
+reset role;
+
+insert into audit3_h2 (venue_a_count_id)
+select id from public.inventory_counts
+ where venue_id = 'a3000000-0000-4000-8000-0000000000a1'
+   and client_request_id = 'a8000000-0000-4000-8000-0000000000a1';
 
 select is(
   (select client_request_id from public.inventory_counts
@@ -108,20 +119,20 @@ select is(
 );
 
 select is(
-  (select id = client_request_id from public.inventory_counts
-    where client_request_id = 'a8000000-0000-4000-8000-0000000000a1'),
+  (select venue_a_count_id = 'a8000000-0000-4000-8000-0000000000a1'::uuid from audit3_h2),
   false,
   'count id is server-generated and distinct from the client request id'
 );
 
+set local role authenticated;
+set local "request.jwt.claim.sub" to 'a1000000-0000-4000-8000-0000000000a3';
 select is(
   public.inventory_start_count_once(
     'a8000000-0000-4000-8000-0000000000a1',
     'a3000000-0000-4000-8000-0000000000a1',
     'partial'
   ),
-  (select id from public.inventory_counts
-    where client_request_id = 'a8000000-0000-4000-8000-0000000000a1'),
+  (select venue_a_count_id from audit3_h2),
   'retry with the same venue-scoped request returns the same count'
 );
 
@@ -135,6 +146,8 @@ select lives_ok(
      ) $$,
   'another venue can reuse the same client request id without cross-tenant collision'
 );
+reset role;
+
 select is(
   (select count(*)::int from public.inventory_counts
     where client_request_id = 'a8000000-0000-4000-8000-0000000000a1'),
@@ -143,6 +156,8 @@ select is(
 );
 
 -- Using another venue's count PK as a request id must not 23505-oracle; it starts a new count.
+set local role authenticated;
+set local "request.jwt.claim.sub" to 'a1000000-0000-4000-8000-0000000000b3';
 select lives_ok(
   format(
     $$ select public.inventory_start_count_once(
@@ -150,9 +165,7 @@ select lives_ok(
          'a3000000-0000-4000-8000-0000000000b1',
          'partial'
        ) $$,
-    (select id from public.inventory_counts
-      where venue_id = 'a3000000-0000-4000-8000-0000000000a1'
-        and client_request_id = 'a8000000-0000-4000-8000-0000000000a1')
+    (select venue_a_count_id from audit3_h2)
   ),
   'reusing a foreign venue count id as request id does not hijack or oracle'
 );
@@ -417,7 +430,7 @@ select lives_ok(
          true,
          %L::date
        ) $$,
-    app_hidden.checklist_business_date('a3000000-0000-4000-8000-0000000000a1')
+    public.checklist_business_date('ac000000-0000-4000-8000-0000000000c1')
   ),
   'set_checklist_item_check_for_date accepts the current business date'
 );
