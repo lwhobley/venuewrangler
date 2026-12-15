@@ -53,7 +53,7 @@ async function writeAll(conn: Deno.Conn, bytes: Uint8Array): Promise<void> {
 }
 
 async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
-  let timerId: number | undefined;
+  let timerId: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       promise,
