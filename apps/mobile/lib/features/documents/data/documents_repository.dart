@@ -133,7 +133,11 @@ class SupabaseDocumentsRepository implements DocumentsRepository {
           .select('id')
           .maybeSingle();
       if (deleted != null) return;
-      final stillVisible = await rowExistsById(_client, 'documents', documentId);
+      final stillVisible = await rowExistsById(
+        _client,
+        'documents',
+        documentId,
+      );
       if (stillVisible) {
         throw const PermissionDeniedError(
           'Only venue managers can delete documents.',
