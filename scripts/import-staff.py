@@ -40,13 +40,15 @@ def read_rows(path: str) -> list[dict]:
 
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
     try:
+        if not wb.worksheets:
+            sys.exit("The workbook has no worksheets.")
         ws = wb.worksheets[0]
         rows = list(ws.iter_rows(values_only=True))
     finally:
         wb.close()
     if not rows:
         sys.exit("The workbook has no employee rows or headers.")
-    header = [str(h or "").strip() for h in rows[0]]
+    header = [str(h or "").strip() for h in (rows[0] or ())]
     try:
         name_i = header.index("Name")
         email_i = header.index("Email (account)")
@@ -54,13 +56,20 @@ def read_rows(path: str) -> list[dict]:
         sys.exit(f"Expected 'Name' and 'Email (account)' columns, found: {header}")
     title_i = header.index("Job title") if "Job title" in header else None
 
-    def cell(row: tuple, idx: int | None) -> str:
-        if idx is None or idx >= len(row):
+    def cell(row, idx: int | None) -> str:
+        if idx is None or row is None:
             return ""
-        return str(row[idx] or "").strip()
+        try:
+            if idx >= len(row):
+                return ""
+            return str(row[idx] or "").strip()
+        except TypeError:
+            return ""
 
     out = []
     for r in rows[1:]:
+        if r is None:
+            continue
         email = cell(r, email_i).lower()
         if not email:
             continue
