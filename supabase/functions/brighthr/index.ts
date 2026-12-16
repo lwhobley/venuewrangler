@@ -378,11 +378,23 @@ async function handleDisconnect(venueId: string, admin: Admin): Promise<Response
   const { data: outcome, error } = await admin.rpc("disconnect_brighthr_if_idle", {
     p_venue_id: venueId,
   });
-  if (error) throw error;
+  if (error) {
+    // PGRST202: the RPC is not in the schema cache, i.e. this function was deployed before
+    // migration 20261216100000. Report it as a retryable outage, not an opaque 500.
+    if (error.code === "PGRST202") {
+      console.error("brighthr: disconnect_brighthr_if_idle is missing; apply migrations first");
+      return jsonResponse({ error: "service_unavailable" }, 503);
+    }
+    throw error;
+  }
   if (outcome === "busy") {
     return jsonResponse({ error: "sync_in_progress" }, 409);
   }
-  return jsonResponse({ disconnected: true });
+  // "none" means there was no connection to remove (already disconnected, or a retry).
+  return jsonResponse({
+    disconnected: outcome === "deleted",
+    already_disconnected: outcome === "none",
+  });
 }
 
 async function handleDispatch(

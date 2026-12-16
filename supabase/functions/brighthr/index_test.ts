@@ -33,6 +33,10 @@ function makeFixture(opts: {
   existingConnection?: { id: string; client_id: string } | null;
   /** When set, fenced disconnect deletes nothing and a follow-up select finds this row. */
   disconnectBlocked?: { id: string };
+  /** Outcome the disconnect RPC reports when not blocked (default "deleted"). */
+  disconnectOutcome?: "deleted" | "none";
+  /** The disconnect RPC is not in the schema cache (migration not applied). */
+  disconnectRpcMissing?: boolean;
   mfaResponse?: Response | null;
 } = {}) {
   const rpcCalls: RpcCall[] = [];
@@ -54,8 +58,11 @@ function makeFixture(opts: {
         return Promise.resolve({ data: opts.claimLease ?? [], error: null });
       }
       if (fn === "disconnect_brighthr_if_idle") {
+        if (opts.disconnectRpcMissing) {
+          return Promise.resolve({ data: null, error: { code: "PGRST202", message: "missing" } });
+        }
         return Promise.resolve({
-          data: opts.disconnectBlocked ? "busy" : "deleted",
+          data: opts.disconnectBlocked ? "busy" : (opts.disconnectOutcome ?? "deleted"),
           error: null,
         });
       }
@@ -257,6 +264,22 @@ Deno.test("brighthr /disconnect deletes when no active sync lease", async () => 
     1,
     "disconnect rpc count",
   );
+});
+
+Deno.test("brighthr /disconnect reports an already-disconnected venue", async () => {
+  const f = makeFixture({ disconnectOutcome: "none" });
+  const res = await handleRequest(f.request("/disconnect", { venue_id: VENUE_ID }), f.deps);
+  equal(res.status, 200, "status");
+  const body = await res.json();
+  equal(body.disconnected, false, "nothing was deleted");
+  equal(body.already_disconnected, true, "already disconnected");
+});
+
+Deno.test("brighthr /disconnect is a 503 when the migration is not applied yet", async () => {
+  const f = makeFixture({ disconnectRpcMissing: true });
+  const res = await handleRequest(f.request("/disconnect", { venue_id: VENUE_ID }), f.deps);
+  equal(res.status, 503, "status");
+  equal((await res.json()).error, "service_unavailable", "error");
 });
 
 Deno.test("brighthr /dispatch uses claim_brighthr_sync_lease and forwards leaseUntil", async () => {

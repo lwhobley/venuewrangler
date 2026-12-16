@@ -23,6 +23,10 @@ const DEFAULT_CLAMAV_PORT = 3310;
 const DEFAULT_CLAMAV_TIMEOUT_MS = 10_000;
 const CLAMAV_CHUNK_BYTES = 64 * 1024;
 const MAX_CLAMAV_RESPONSE_BYTES = 4096;
+// One scan, connect to verdict, may take at most this many multiples of the per-operation
+// timeout. Without it, a scanner that accepts each write just inside the timeout could keep a
+// large upload open for chunks x timeout.
+const CLAMAV_TOTAL_TIMEOUT_FACTOR = 3;
 
 export class DocumentScanUnavailableError extends Error {}
 export class DocumentScanRejectedError extends Error {}
@@ -80,6 +84,17 @@ async function scanClamAvStream(host: string, port: number, timeoutMs: number, d
     return c;
   });
 
+  const deadline = Date.now() + timeoutMs * CLAMAV_TOTAL_TIMEOUT_FACTOR;
+  // Each operation is bounded by the per-operation timeout and by what is left of the overall
+  // scan budget.
+  const budget = () => {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      throw new DocumentScanUnavailableError("Document malware scanning timed out.");
+    }
+    return Math.min(timeoutMs, remaining);
+  };
+
   let conn: Deno.Conn;
   try {
     conn = await withTimeout(
@@ -99,7 +114,7 @@ async function scanClamAvStream(host: string, port: number, timeoutMs: number, d
     // would otherwise block until the function's wall-clock limit. The finally below closes
     // the connection, which settles any write still pending after a timeout.
     const write = (bytes: Uint8Array) =>
-      withTimeout(writeAll(conn, bytes), timeoutMs, "Document malware scanning timed out.");
+      withTimeout(writeAll(conn, bytes), budget(), "Document malware scanning timed out.");
     await write(encoder.encode("zINSTREAM\0"));
 
     for (let offset = 0; offset < data.length; offset += CLAMAV_CHUNK_BYTES) {
@@ -120,7 +135,7 @@ async function scanClamAvStream(host: string, port: number, timeoutMs: number, d
       while (true) {
         const n = await withTimeout(
           conn.read(buf),
-          timeoutMs,
+          budget(),
           "Document malware scanning timed out.",
         );
         if (n === null) break;
