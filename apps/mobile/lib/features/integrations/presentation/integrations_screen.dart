@@ -63,6 +63,13 @@ class IntegrationsScreen extends ConsumerWidget {
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => context.push('/integrations/brighthr'),
                 ),
+                ListTile(
+                  leading: const Icon(Icons.receipt_long_outlined),
+                  title: const Text('Toast'),
+                  subtitle: const Text('Connect your Toast API credentials'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => context.push('/integrations/toast'),
+                ),
                 const Divider(),
                 for (final provider in PayrollProvider.values)
                   _ProviderTile(

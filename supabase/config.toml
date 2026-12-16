@@ -152,6 +152,9 @@ verify_jwt = false
 [functions.brighthr]
 verify_jwt = false
 
+[functions.toast]
+verify_jwt = true
+
 [functions.pin-sign-in]
 verify_jwt = false
 
