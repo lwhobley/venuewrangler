@@ -129,7 +129,10 @@ select is(
   'a blocked employee is not synced again even though they match'
 );
 
--- 7. Staff see nothing and cannot link.
+-- 7. Staff see nothing and cannot link. A row is stored first, so "nothing" is the policy
+-- hiding it and not an empty table.
+insert into public.toast_time_entries (connection_id, time_entry_guid, employee_guid, business_date, clock_in_at, clock_out_at, regular_hours)
+values ('d5000000-0000-4000-8000-0000000000d1', 't-hidden', 'emp-cy', '2026-12-11', '2026-12-11 17:00+00', '2026-12-11 21:00+00', 4);
 set local role authenticated;
 set local "request.jwt.claim.sub" to 'd1000000-0000-4000-8000-0000000000d2';
 select is((select count(*) from public.toast_time_entries), 0::bigint, 'staff cannot read synced hours');

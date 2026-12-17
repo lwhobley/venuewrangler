@@ -87,6 +87,11 @@ select ok((select status = 'available' from public.floor_tables where id = 'd600
 select ok(not exists(select 1 from public.floor_table_assignments
   where reservation_id = 'd7000000-0000-4000-8000-0000000000b1' and released_at is null),
   'cancellation immediately releases future holds');
+-- A hold that is still open for the cancelled booking: only the promoter's own check on the
+-- reservation's status keeps the table free.
+insert into public.floor_table_assignments(table_id,reservation_id,hold_type,starts_at,ends_at)
+values ('d6000000-0000-4000-8000-0000000000b1','d7000000-0000-4000-8000-0000000000b1','reserved',
+  now()+interval '10 minutes',now()+interval '100 minutes');
 select ok(app_hidden.promote_due_floor_holds('d6000000-0000-4000-8000-0000000000b1') = 0,
   'promotion cannot reinstate a cancelled booking');
 select * from finish();
