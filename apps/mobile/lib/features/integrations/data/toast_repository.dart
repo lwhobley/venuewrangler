@@ -59,7 +59,7 @@ class SupabaseToastRepository implements ToastRepository {
         .from('toast_connections')
         .select(
           'id, venue_id, status, api_hostname, client_id, user_access_type, '
-          'restaurant_guid, last_verified_at, last_error, last_sync_at, last_sync_status',
+          'restaurant_guid, last_verified_at, last_error, last_sync_at, last_sync_status, last_successful_sync_at',
         )
         .eq('venue_id', venueId)
         .maybeSingle();
@@ -233,6 +233,12 @@ AppError mapToastFunctionError(int status, Object? details) {
     'toast_sync_forbidden' =>
       const UnknownError(
         'Toast rejected the stored credentials. Reconnect Toast with new credentials.',
+      ),
+    'toast_sync_empty_snapshot' => const UnknownError(
+        'Toast returned no shifts. Previous data was kept.',
+      ),
+    'toast_sync_incomplete_snapshot' => const UnknownError(
+        'Toast returned incomplete data. Previous data was kept.',
       ),
     'toast_sync_upstream_error' ||
     'toast_sync_bad_response' =>

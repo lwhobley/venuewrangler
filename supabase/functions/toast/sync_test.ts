@@ -14,7 +14,7 @@ function equal(actual: unknown, expected: unknown, message: string) {
 }
 
 async function fixture(
-  opts: { storedLease?: string; readError?: unknown; snapshot?: { employees: number; entries: number } } = {},
+  opts: { storedLease?: string; readError?: unknown; snapshot?: { employees: number; entries: number; warning?: string } } = {},
 ) {
   const updates: Array<{ table: string; values: Record<string, unknown>; filters: Array<[string, unknown]> }> = [];
   const rpcs: Array<{ fn: string; params: Record<string, unknown> }> = [];
@@ -203,18 +203,19 @@ Deno.test("an archived employee keeps their hours while they have entries in the
           { ...person("e4", "e4@example.com"), deleted: true },
           { ...person("e5", "e5@example.com"), deleted: true },
         ]),
-      listTimeEntries: goodClient.listTimeEntries,
+      listTimeEntries: async (from, to) => (await goodClient.listTimeEntries(from, to))
+        .filter((e) => ["e1", "e4"].includes(e.employeeGuid)),
     }),
   });
   const sent = (f.rpcs[0].params.p_employees as Array<{ guid: string; deleted: boolean }>).map((e) => [e.guid, e.deleted]);
   equal(sent, [["e1", false], ["e4", true]], "archived state is sent; an archived employee with no entries is not");
   const entries = (f.rpcs[0].params.p_entries as Array<{ time_entry_guid: string }>).map((e) => e.time_entry_guid);
-  equal(entries, ["t1", "t4"], "the archived employee's entries are sent");
+  equal(entries, ["t1", "t4"], "archived employee entries are sent");
 });
 
 Deno.test("an empty snapshot is passed through and the database's counts are reported", async () => {
   // The database leaves the stored roster alone on an empty snapshot and reports what it kept.
-  const f = await fixture({ snapshot: { employees: 2, entries: 0 } });
+  const f = await fixture({ snapshot: { employees: 2, entries: 0, warning: "empty_snapshot" } });
   const result = await syncToastConnection(f.admin as never, "c1", {
     encryptionKey: KEY,
     leaseUntil: LEASE,
@@ -227,7 +228,7 @@ Deno.test("an empty snapshot is passed through and the database's counts are rep
   equal(f.rpcs.map((r) => r.fn), ["toast_apply_snapshot"], "the snapshot is still applied");
   equal([f.rpcs[0].params.p_employees, f.rpcs[0].params.p_entries], [[], []], "empty arrays are sent");
   equal(f.rpcs[0].params.p_lease_until, LEASE, "lease fenced");
-  equal(result, { status: "succeeded", employees: 2, unmatched: 0, timeEntries: 0, errorCode: null }, "result");
+  equal(result, { status: "partial", employees: 2, unmatched: 0, timeEntries: 0, errorCode: "empty_snapshot" }, "result");
   equal(f.updates.length, 0, "no separate success write");
 });
 
@@ -289,4 +290,15 @@ Deno.test("a transient failure keeps the connection connected", async () => {
   equal(f.updates[0].values.status, "connected", "still connected");
   equal(f.updates[0].values.last_sync_status, "failed", "failed");
   equal(f.rpcs.length, 0, "no prune after a failure");
+});
+
+Deno.test("a missing directory employee is not silently dropped before validation", async () => {
+  const f = await fixture({ snapshot: { employees: 2, entries: 0, warning: "incomplete_snapshot" } });
+  const result = await syncToastConnection(f.admin as never, "c1", {
+    encryptionKey: KEY, leaseUntil: LEASE, now: () => NOW,
+    makeClient: () => ({ ...goodClient, listEmployees: () => Promise.resolve([person("e1", "e1@example.com")]) }),
+  });
+  equal((f.rpcs[0].params.p_entries as unknown[]).length, 4, "all entries checked");
+  equal(result.status, "partial", "no false success");
+  equal(result.errorCode, "incomplete_snapshot", "warning");
 });

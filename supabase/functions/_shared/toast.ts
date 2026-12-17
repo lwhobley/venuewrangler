@@ -200,15 +200,23 @@ export class ToastClient {
     return parseToastSnapshot(raw, parseToastEmployee);
   }
 
-  /** Time entries whose clock-in falls in [from, to] (labor:read). Toast allows at most 30 days. */
-  async listTimeEntries(from: Date, to: Date): Promise<ToastTimeEntry[]> {
+  /** Time entries whose clock-in falls in [from, to). Collect explicit deletions separately from missing rows. */
+  async listTimeEntries(from: Date, to: Date, deletedIds?: Set<string>): Promise<ToastTimeEntry[]> {
     const query = new URLSearchParams({
       startDate: toToastDate(from),
       endDate: toToastDate(to),
     });
     const raw = await this.getJson(`/labor/v1/timeEntries?${query}`);
     if (!Array.isArray(raw)) throw new ToastError("bad_response");
-    return parseToastSnapshot(raw, parseToastTimeEntry).filter((entry): entry is ToastTimeEntry => entry !== null);
+    const parsed = parseToastSnapshot(raw, parseToastTimeEntry);
+    for (const [index, entry] of parsed.entries()) {
+      if (entry !== null || !deletedIds) continue;
+      // parseToastSnapshot has already validated the GUID and rejected duplicates.
+      const id = str(raw[index].guid, 100)!;
+      if (deletedIds.has(id)) throw new ToastError("bad_response");
+      deletedIds.add(id);
+    }
+    return parsed.filter((entry): entry is ToastTimeEntry => entry !== null);
   }
 }
 

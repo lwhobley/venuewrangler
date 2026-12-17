@@ -9,8 +9,8 @@
 //    count); the database keeps only those who match a member (names and email only). An empty
 //    snapshot is sent as it is: the database leaves the stored roster alone in that case.
 // 3. Time entries (hours, plus the wage, tips and sales Toast attributes to each entry, which are
-//    managers-only) for the kept employees: upserted; rows in the window that Toast no
-//    longer returns (deleted or edited out) are removed.
+//    managers-only) are replaced only when the snapshot accounts for every previously
+//    synced entry in the window, including explicit deletions.
 // The connection's lease fences every write to the connection row, so a slow worker whose lease
 // expired cannot overwrite a newer worker's result.
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -22,7 +22,7 @@ const WINDOW_DAYS = 30;
 const DAY = 86_400_000;
 
 export interface ToastSyncResult {
-  status: "succeeded" | "failed";
+  status: "succeeded" | "partial" | "failed";
   /** People kept: recently active and already in the app. */
   employees: number;
   /** Recently active Toast employees dropped because nobody in the app matches them. */
@@ -86,9 +86,10 @@ export async function syncToastConnection(
     // and reject inconsistent snapshots before allowing any destructive writes.
     const allEntries = [];
     const seen = new Set<string>();
+    const deletedIds = new Set<string>();
     for (let from = start; from < end; from += 15 * DAY) {
       const to = Math.min(end, from + 15 * DAY);
-      const page = await client.listTimeEntries(new Date(from), new Date(to));
+      const page = await client.listTimeEntries(new Date(from), new Date(to), deletedIds);
       for (const entry of page) {
         const time = Date.parse(entry.clockInAt);
         if (!(time >= from && time < to) || seen.has(entry.guid)) throw new ToastError("bad_response");
@@ -97,10 +98,15 @@ export async function syncToastConnection(
       }
     }
 
+    for (const id of deletedIds) {
+      if (seen.has(id)) throw new ToastError("bad_response");
+    }
+
     // 2. Only people who worked in the window are candidates; the database keeps those already in the app.
     const activeGuids = new Set(allEntries.map((e) => e.employeeGuid));
     const candidates = directory.filter((e) => activeGuids.has(e.guid));
-    const eligible = new Set(candidates.map((e) => e.guid));
+    // Never silently discard a time entry just because Toast omitted its employee.
+    // The RPC checks both sets before applying any roster changes.
     const { data, error } = await admin.rpc("toast_apply_snapshot", {
       p_lease_until: opts.leaseUntil,
       p_from: new Date(start).toISOString(),
@@ -114,27 +120,34 @@ export async function syncToastConnection(
         email: e.email,
         deleted: e.deleted,
       })),
-      p_entries: allEntries.filter((e) => eligible.has(e.employeeGuid)).map((e) => ({
-        time_entry_guid: e.guid,
-        employee_guid: e.employeeGuid,
-        business_date: e.businessDate,
-        clock_in_at: e.clockInAt,
-        clock_out_at: e.clockOutAt,
-        regular_hours: e.regularHours,
-        overtime_hours: e.overtimeHours,
-        break_minutes: e.breakMinutes,
-        auto_clocked_out: e.autoClockedOut,
-        hourly_wage: e.hourlyWage,
-        cash_sales: e.cashSales,
-        non_cash_sales: e.nonCashSales,
-        non_cash_tips: e.nonCashTips,
-        declared_cash_tips: e.declaredCashTips,
-        cash_gratuity: e.cashGratuity,
-        non_cash_gratuity: e.nonCashGratuity,
-        tips_withheld: e.tipsWithheld,
-      })),
+      p_entries: [
+        ...allEntries.map((e) => ({
+          time_entry_guid: e.guid,
+          employee_guid: e.employeeGuid,
+          business_date: e.businessDate,
+          clock_in_at: e.clockInAt,
+          clock_out_at: e.clockOutAt,
+          regular_hours: e.regularHours,
+          overtime_hours: e.overtimeHours,
+          break_minutes: e.breakMinutes,
+          auto_clocked_out: e.autoClockedOut,
+          hourly_wage: e.hourlyWage,
+          cash_sales: e.cashSales,
+          non_cash_sales: e.nonCashSales,
+          non_cash_tips: e.nonCashTips,
+          declared_cash_tips: e.declaredCashTips,
+          cash_gratuity: e.cashGratuity,
+          non_cash_gratuity: e.nonCashGratuity,
+          tips_withheld: e.tipsWithheld,
+        })),
+        ...Array.from(deletedIds, (time_entry_guid) => ({ time_entry_guid, deleted: true })),
+      ],
     });
     if (error) throw error;
+    if (data.warning) {
+      result.status = "partial";
+      result.errorCode = data.warning;
+    }
     result.employees = data.employees;
     // After an empty snapshot the database reports the roster it left in place, which nobody was unmatched from.
     result.unmatched = Math.max(0, candidates.length - result.employees);

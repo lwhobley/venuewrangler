@@ -318,7 +318,7 @@ class _ScheduleTimelineScreenState
   }) async {
     if (!ensureSupported(context, _clock)) return;
     final requestId = const Uuid().v4();
-    final result = await _showShiftForm(
+    await _showShiftForm(
       title: 'Add shift',
       confirmLabel: 'Add',
       rows: rows,
@@ -329,34 +329,43 @@ class _ScheduleTimelineScreenState
         start: start,
         end: start.add(const Duration(hours: 4)),
       ),
+      create: (result) async {
+        if (!mounted || ref.read(activeVenueProvider)?.id != venueId) {
+          return 'Venue changed. Close this form and try again.';
+        }
+        if ([result.start, result.end]
+            .any((wall) => _clock.instantOrNull(wall) == null)) {
+          return "That time doesn't exist on this date because clocks go forward. Choose another time.";
+        }
+        if (!await _availabilityAllows(
+          venueId: venueId,
+          staffId: result.staffId,
+          start: result.start,
+          end: result.end,
+          rows: rows,
+        )) {
+          return 'Choose another time or team member.';
+        }
+        if (!mounted || ref.read(activeVenueProvider)?.id != venueId) {
+          return 'Venue changed. Close this form and try again.';
+        }
+        try {
+          await ref.read(schedulesRepositoryProvider).createShift(
+                requestId: requestId,
+                venueId: venueId,
+                staffId: result.staffId,
+                roleLabel: result.role.isEmpty ? null : result.role,
+                section: result.section.isEmpty ? null : result.section,
+                startTime: _clock.instant(result.start),
+                endTime: _clock.instant(result.end),
+              );
+          if (mounted) ref.invalidate(shiftsForVenueProvider(venueId));
+          return null;
+        } catch (e) {
+          return _errorMessage(e);
+        }
+      },
     );
-    if (result == null || !mounted) return;
-    if (!_timesExist([result.start, result.end])) return;
-    if (!await _availabilityAllows(
-      venueId: venueId,
-      staffId: result.staffId,
-      start: result.start,
-      end: result.end,
-      rows: rows,
-    )) {
-      return;
-    }
-    if (!mounted) return;
-    try {
-      await ref.read(schedulesRepositoryProvider).createShift(
-            requestId: requestId,
-            venueId: venueId,
-            staffId: result.staffId,
-            roleLabel: result.role.isEmpty ? null : result.role,
-            section: result.section.isEmpty ? null : result.section,
-            startTime: _clock.instant(result.start),
-            endTime: _clock.instant(result.end),
-          );
-      if (!mounted) return;
-      ref.invalidate(shiftsForVenueProvider(venueId));
-    } catch (e) {
-      _toast(_errorMessage(e), error: true);
-    }
   }
 
   Future<void> _edit(Shift shift, List<_Row> rows) async {
@@ -439,6 +448,7 @@ class _ScheduleTimelineScreenState
       DateTime end
     }) initial,
     bool allowDelete = false,
+    Future<String?> Function(_ShiftFormResult)? create,
   }) {
     return showModalBottomSheet<_ShiftFormResult>(
       context: context,
@@ -454,6 +464,7 @@ class _ScheduleTimelineScreenState
           rows: rows,
           initial: initial,
           allowDelete: allowDelete,
+          create: create,
           nowWall: _clock.now,
         ),
       ),
@@ -1167,6 +1178,7 @@ class _ShiftForm extends StatefulWidget {
     required this.rows,
     required this.initial,
     required this.allowDelete,
+    this.create,
     required this.nowWall,
   });
 
@@ -1183,6 +1195,7 @@ class _ShiftForm extends StatefulWidget {
     DateTime end
   }) initial;
   final bool allowDelete;
+  final Future<String?> Function(_ShiftFormResult)? create;
 
   @override
   State<_ShiftForm> createState() => _ShiftFormState();
@@ -1213,21 +1226,38 @@ class _ShiftFormState extends State<_ShiftForm> {
   String _fmt(DateTime t) =>
       '${_weekdays[t.weekday - 1]} ${_months[t.month - 1]} ${t.day}, ${clockLabel(t)}';
 
-  void _submit() {
+  bool _saving = false;
+
+  Future<void> _submit() async {
+    if (_saving) return;
     if (!_end.isAfter(_start)) {
       setState(() => _error = 'The end time must be after the start.');
       return;
     }
-    Navigator.pop(
-      context,
-      _ShiftFormResult(
-        staffId: _staffId,
-        role: _role.text.trim(),
-        section: _section.text.trim(),
-        start: _start,
-        end: _end,
-      ),
+    final result = _ShiftFormResult(
+      staffId: _staffId,
+      role: _role.text.trim(),
+      section: _section.text.trim(),
+      start: _start,
+      end: _end,
     );
+    final create = widget.create;
+    if (create == null) {
+      Navigator.pop(context, result);
+      return;
+    }
+    setState(() => _saving = true);
+    try {
+      final error = await create(result);
+      if (!mounted) return;
+      if (error == null) {
+        Navigator.pop(context);
+      } else {
+        setState(() => _error = error);
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   @override
@@ -1301,7 +1331,10 @@ class _ShiftFormState extends State<_ShiftForm> {
                 ),
               ),
             const SizedBox(height: 16),
-            FilledButton(onPressed: _submit, child: Text(widget.confirmLabel)),
+            FilledButton(
+              onPressed: _saving ? null : _submit,
+              child: Text(widget.confirmLabel),
+            ),
             if (widget.allowDelete) ...[
               const SizedBox(height: 8),
               TextButton.icon(

@@ -148,6 +148,27 @@ Future<void> _pump(WidgetTester tester, _FakeToastRepository repository) async {
 }
 
 void main() {
+  testWidgets('a retained snapshot shows the prior successful refresh',
+      (tester) async {
+    final saved = ToastConnection.fromJson({
+      'id': 'conn-1',
+      'venue_id': _venueId,
+      'status': 'connected',
+      'api_hostname': 'ws-api.toasttab.com',
+      'client_id': 'client',
+      'user_access_type': kToastMachineClient,
+      'restaurant_guid': _guid,
+      'last_sync_status': 'partial',
+      'last_sync_at': '2026-12-20T12:00:00Z',
+      'last_successful_sync_at': '2026-12-10T12:00:00Z',
+    });
+    await _pump(tester, _FakeToastRepository(connection: saved));
+    expect(find.text('Refresh incomplete'), findsOneWidget);
+    expect(find.textContaining('Last successful refresh'), findsOneWidget);
+    expect(saved.lastSuccessfulSyncAt, DateTime.utc(2026, 12, 10, 12));
+    expect(find.textContaining('up to date'), findsNothing);
+  });
+
   testWidgets('the connect form says what syncing stores', (tester) async {
     await _pump(tester, _FakeToastRepository());
 

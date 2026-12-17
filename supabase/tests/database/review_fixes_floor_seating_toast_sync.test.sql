@@ -4,7 +4,7 @@
 -- removes their Toast record.
 
 begin;
-select plan(19);
+select plan(29);
 
 insert into auth.users (id, email, email_confirmed_at) values
   ('f1000000-0000-4000-8000-0000000000f1', 'seatfix-mgr@example.com', now()),
@@ -94,6 +94,18 @@ select throws_ok(
   'a booking that is already seated cannot be seated again'
 );
 
+-- Even after an assignment expires, seating requires a genuinely open booking.
+reset role;
+update public.floor_table_assignments set starts_at = now() - interval '2 hours',
+  ends_at = now() - interval '1 hour'
+where reservation_id = 'f7000000-0000-4000-8000-000000000001' and released_at is null;
+set local role authenticated;
+select throws_ok(
+  $$ select public.assign_tables_to_reservation(
+    'f3000000-0000-4000-8000-0000000000f1', array['f6000000-0000-4000-8000-000000000003']::uuid[],
+    'f7000000-0000-4000-8000-000000000001','seated') $$,
+  '23505',null,'an expired seating does not reopen the booking');
+
 -- 3. Assigning a later booking to another table moves its hold.
 select public.assign_tables_to_reservation(
   'f3000000-0000-4000-8000-0000000000f1', array['f6000000-0000-4000-8000-000000000003']::uuid[],
@@ -148,6 +160,43 @@ select is(
 );
 
 -- ---------------------------------------------------------------------------------------------
+-- Simulate a merge of T1 and T3 after a table picker has opened.
+update public.floor_tables set merge_group_id = 'f9000000-0000-4000-8000-000000000001'
+where id in ('f6000000-0000-4000-8000-000000000001','f6000000-0000-4000-8000-000000000003');
+set local role authenticated;
+select throws_ok(
+  $$ select public.assign_tables_to_reservation(
+    'f3000000-0000-4000-8000-0000000000f1',array['f6000000-0000-4000-8000-000000000001']::uuid[],
+    'f7000000-0000-4000-8000-000000000003','seated') $$,
+  '22023',null,'a stale single-table selection cannot seat half a merged group');
+select public.assign_tables_to_reservation(
+  'f3000000-0000-4000-8000-0000000000f1',
+  array['f6000000-0000-4000-8000-000000000001','f6000000-0000-4000-8000-000000000003']::uuid[],
+  'f7000000-0000-4000-8000-000000000003','seated');
+select public.update_floor_table_status(
+  'f3000000-0000-4000-8000-0000000000f1','f6000000-0000-4000-8000-000000000001','dirty');
+select is((select count(*) from public.floor_tables where merge_group_id =
+  'f9000000-0000-4000-8000-000000000001' and status='dirty'),2::bigint,'both tables are dirty');
+select is((select count(*) from public.floor_table_assignments where reservation_id =
+  'f7000000-0000-4000-8000-000000000003' and released_at is null),0::bigint,'both seatings released');
+select public.update_floor_table_status(
+  'f3000000-0000-4000-8000-0000000000f1','f6000000-0000-4000-8000-000000000003','available');
+select is((select count(*) from public.floor_tables where merge_group_id =
+  'f9000000-0000-4000-8000-000000000001' and status='available'),2::bigint,'both tables available');
+reset role;
+
+-- A pre-merge booking may only have one physical assignment row.
+update public.floor_table_assignments
+set starts_at = now() + interval '5 minutes', ends_at = now() + interval '95 minutes'
+where reservation_id = 'f7000000-0000-4000-8000-000000000002' and released_at is null;
+update public.floor_tables set merge_group_id = 'f9000000-0000-4000-8000-000000000002'
+where id in ('f6000000-0000-4000-8000-000000000004','f6000000-0000-4000-8000-000000000005');
+select is(app_hidden.promote_due_floor_holds('f6000000-0000-4000-8000-000000000004'),
+  2,'a due booking marks both group members reserved');
+update public.reservations set status='cancelled' where id='f7000000-0000-4000-8000-000000000002';
+select is((select count(*) from public.floor_tables where merge_group_id =
+  'f9000000-0000-4000-8000-000000000002' and status='available'),2::bigint,'cancellation frees the whole group');
+
 -- Toast
 -- ---------------------------------------------------------------------------------------------
 insert into public.toast_connections (id, venue_id, api_hostname, client_id, user_access_type, restaurant_guid, encrypted_client_secret)
@@ -183,7 +232,7 @@ select is(
   public.toast_apply_snapshot(
     'f8000000-0000-4000-8000-0000000000f1', now() + interval '10 minutes',
     now() - interval '30 days', now(), '[]'::jsonb, '[]'::jsonb),
-  '{"employees": 2, "entries": 0}'::jsonb,
+  '{"employees": 2, "entries": 0, "warning":"empty_snapshot"}'::jsonb,
   'an empty snapshot reports the people already stored'
 );
 select is(
@@ -197,10 +246,23 @@ select is(
   'an empty snapshot keeps the stored hours'
 );
 select ok(
-  (select last_sync_status = 'succeeded' and sync_lease_until is null
+  (select last_sync_status = 'partial' and sync_lease_until is null
    from public.toast_connections where id = 'f8000000-0000-4000-8000-0000000000f1'),
   'an empty snapshot still records the sync and releases the lease'
 );
+
+-- A partial result must preserve both the missing worker and the previous refresh time.
+update public.toast_connections set sync_lease_until = now() + interval '10 minutes',
+  last_successful_sync_at = now() - interval '1 day' where id = 'f8000000-0000-4000-8000-0000000000f1';
+select is(public.toast_apply_snapshot(
+  'f8000000-0000-4000-8000-0000000000f1',now()+interval '10 minutes',now()-interval '30 days',now(),
+  '[{"guid":"emp-ada"}]','[{"employee_guid":"emp-ada","time_entry_guid":"t-ada"}]')->>'warning',
+  'incomplete_snapshot','missing in-window entry prevents replacement');
+select ok((select last_sync_status='partial' and sync_lease_until is null
+  and last_successful_sync_at=now()-interval '1 day' from public.toast_connections
+  where id='f8000000-0000-4000-8000-0000000000f1'),'partial sync retains the last refresh');
+select is((select count(*) from public.toast_time_entries where connection_id =
+  'f8000000-0000-4000-8000-0000000000f1'),2::bigint,'missing worker hours retained');
 
 -- 8. Removing a team member removes their Toast record and hours straight away.
 delete from public.memberships where id = 'f4000000-0000-4000-8000-0000000000f3';

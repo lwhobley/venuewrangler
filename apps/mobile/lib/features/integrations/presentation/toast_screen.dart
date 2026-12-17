@@ -10,6 +10,7 @@ import '../../workforce/application/workforce_providers.dart';
 import '../../workforce/domain/workforce_models.dart';
 import '../application/toast_providers.dart';
 import '../domain/toast_models.dart';
+import 'toast_sync_status.dart';
 
 /// Toast API connection: credentials in, verified against Toast, stored encrypted. Syncing reads
 /// hours, wages, tips and sales for people already in the app; nothing is written to Toast.
@@ -371,16 +372,6 @@ class _ConnectedViewState extends ConsumerState<_ConnectedView> {
     }
   }
 
-  String _statusText(ToastConnection connection) {
-    if (connection.lastError != null) return connection.lastError!;
-    final synced = connection.lastSyncAt;
-    if (synced != null) {
-      return 'Last synced ${MaterialLocalizations.of(context).formatShortDate(synced.toLocal())} '
-          '${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(synced.toLocal()))}';
-    }
-    return 'Connected. Tap Sync to pull hours from Toast.';
-  }
-
   @override
   Widget build(BuildContext context) {
     final connection = widget.connection;
@@ -435,14 +426,19 @@ class _ConnectedViewState extends ConsumerState<_ConnectedView> {
             ListTile(
               dense: true,
               leading: Icon(
-                connection.hasCredentialError
+                connection.hasCredentialError ||
+                        connection.lastSyncStatus == 'partial'
                     ? Icons.error_outline
                     : Icons.check_circle_outline,
               ),
               title: Text(
-                connection.hasCredentialError ? 'Needs attention' : 'Connected',
+                connection.hasCredentialError
+                    ? 'Needs attention'
+                    : connection.lastSyncStatus == 'partial'
+                        ? 'Refresh incomplete'
+                        : 'Connected',
               ),
-              subtitle: Text(_statusText(connection)),
+              subtitle: Text(toastSyncStatus(context, connection)),
               trailing: connection.hasCredentialError
                   ? TextButton(
                       onPressed: _updateCredentials,

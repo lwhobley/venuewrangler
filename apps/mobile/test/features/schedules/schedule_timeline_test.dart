@@ -49,6 +49,7 @@ class _FakeRepo implements SchedulesRepository {
     required DateTime endTime,
   }) async {
     createRequestIds.add(requestId);
+    if (failWith != null) throw failWith!;
     created.add(startTime);
   }
 
@@ -386,6 +387,25 @@ void main() {
 
       expect(repo.created, hasLength(1));
       expect(repo.createRequestIds.single, isNotNull);
+    });
+
+    testWidgets('retry keeps the shift draft and its request id',
+        (tester) async {
+      final repo = await pumpBoard(tester, 'UTC', []);
+      repo.failWith = Exception('lost reply');
+      await tester.tapAt(Offset(600, tester.getCenter(find.text('Bob')).dy));
+      await tester.pumpAndSettle();
+      for (var i = 0; i < 2; i++) {
+        await tester.tap(find.widgetWithText(FilledButton, 'Add'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Schedule anyway'));
+        await tester.pumpAndSettle();
+        repo.failWith = null;
+      }
+      expect(repo.createRequestIds, hasLength(2));
+      expect(repo.createRequestIds.first, isNotNull);
+      expect(repo.createRequestIds.last, repo.createRequestIds.first);
+      expect(repo.created, hasLength(1));
     });
 
     testWidgets('an overlapping-shift refusal says why', (tester) async {

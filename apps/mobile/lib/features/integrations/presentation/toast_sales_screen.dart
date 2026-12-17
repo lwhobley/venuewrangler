@@ -6,6 +6,7 @@ import '../../../core/privacy/screen_security.dart';
 import '../../venues/application/venues_providers.dart';
 import '../application/toast_providers.dart';
 import '../domain/toast_models.dart';
+import 'toast_sync_status.dart';
 
 /// Sales, tips and wages per employee from Toast. Venue managers only: the page refuses anyone
 /// else, and the server refuses them too (`toast_sales_summary`). Routed at
@@ -43,6 +44,8 @@ class _ToastSalesScreenState extends ConsumerState<ToastSalesScreen> {
     } else {
       final args = (venueId: venue.id, days: _days);
       final reportAsync = ref.watch(toastSalesReportProvider(args));
+      final connection =
+          ref.watch(toastConnectionProvider(venue.id)).valueOrNull;
       body = Column(
         children: [
           Padding(
@@ -58,6 +61,13 @@ class _ToastSalesScreenState extends ConsumerState<ToastSalesScreen> {
                   setState(() => _days = value.first),
             ),
           ),
+          if (connection != null &&
+              (connection.lastSyncStatus == 'partial' ||
+                  connection.lastSyncStatus == 'failed'))
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Text(toastSyncStatus(context, connection)),
+            ),
           Expanded(
             child: reportAsync.when(
               loading: () => const Center(child: CircularProgressIndicator()),
@@ -84,6 +94,7 @@ class _ToastSalesScreenState extends ConsumerState<ToastSalesScreen> {
               ),
               data: (report) => RefreshIndicator(
                 onRefresh: () async {
+                  ref.invalidate(toastConnectionProvider(venue.id));
                   ref.invalidate(toastSalesReportProvider(args));
                   await ref.read(toastSalesReportProvider(args).future);
                 },

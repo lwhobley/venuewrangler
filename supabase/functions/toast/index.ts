@@ -226,6 +226,9 @@ async function handleSync(
     encryptionKey,
     leaseUntil: row.lease_until,
   });
+  if (result.status === "partial") {
+    return jsonResponse({ synced: false, error: `toast_sync_${result.errorCode}` }, 409);
+  }
   if (result.status === "failed") {
     return jsonResponse({ synced: false, error: `toast_sync_${result.errorCode ?? "failed"}` }, 502);
   }

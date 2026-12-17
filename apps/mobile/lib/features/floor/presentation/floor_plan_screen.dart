@@ -380,6 +380,12 @@ class _FloorPlanScreenState extends ConsumerState<FloorPlanScreen> {
                 'Status: ${table.status.toUpperCase()} | Capacity: ${table.capacity}p',
               ),
             ),
+            if (table.isMerged)
+              const ListTile(
+                leading: Icon(Icons.table_restaurant_outlined),
+                title:
+                    Text('Status changes apply to every table in this group.'),
+              ),
             const Divider(height: 1),
             if (table.isReservable && table.status != 'out_of_service')
               ListTile(

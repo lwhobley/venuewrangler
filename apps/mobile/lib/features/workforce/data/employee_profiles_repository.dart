@@ -3,6 +3,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/errors/unapplied_update.dart';
+import '../../../core/network/fetch_all_pages.dart';
 import '../../media/application/image_sanitizer.dart';
 import '../domain/employee_hr_profile.dart';
 
@@ -11,7 +12,7 @@ abstract interface class EmployeeProfilesRepository {
   Future<void> saveHr(StaffProfileKey key, Map<String, dynamic> fields);
   Future<StaffPhoto?> fetchPhoto(StaffProfileKey key);
 
-  /// Every photo at [venueId], keyed by user id, loaded in one query and one signing call.
+  /// Every photo at [venueId], keyed by user id, read in pages and signed in batches.
   /// People without a photo, or whose photo could not be signed, are absent.
   Future<Map<String, StaffPhoto>> fetchVenuePhotos(String venueId);
   Future<void> uploadPhoto(
@@ -115,20 +116,29 @@ class SupabaseEmployeeProfilesRepository implements EmployeeProfilesRepository {
 
   @override
   Future<Map<String, StaffPhoto>> fetchVenuePhotos(String venueId) async {
-    final rows = await client
-        .from('staff_photos')
-        .select('user_id, storage_path, updated_at')
-        .eq('venue_id', venueId);
-    if (rows.isEmpty) return const {};
-    final results =
-        await client.storage.from('profile-photos').createSignedUrlsResult(
-      [for (final row in rows) row['storage_path'] as String],
-      3600,
+    final rows = await fetchAllPages<Map<String, dynamic>>(
+      (from, to) async => client
+          .from('staff_photos')
+          .select('user_id, storage_path, updated_at')
+          .eq('venue_id', venueId)
+          .order('user_id', ascending: true)
+          .range(from, to),
     );
-    final urls = {
-      for (final result in results)
-        if (result is SignedUrlSuccess) result.path: result.signedUrl,
-    };
+    final urls = <String, String>{};
+    const batchSize = 100;
+    for (var offset = 0; offset < rows.length; offset += batchSize) {
+      final results =
+          await client.storage.from('profile-photos').createSignedUrlsResult(
+        [
+          for (final row in rows.skip(offset).take(batchSize))
+            row['storage_path'] as String,
+        ],
+        3600,
+      );
+      for (final result in results.whereType<SignedUrlSuccess>()) {
+        urls[result.path] = result.signedUrl;
+      }
+    }
     final photos = <String, StaffPhoto>{};
     for (final row in rows) {
       final url = urls[row['storage_path']];

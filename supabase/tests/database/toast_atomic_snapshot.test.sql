@@ -1,5 +1,5 @@
 begin;
-select plan(6);
+select plan(7);
 
 insert into auth.users (id, email, email_confirmed_at) values
   ('d1000000-0000-4000-8000-0000000000d1', 'labor-mgr@example.com', now()),
@@ -65,6 +65,15 @@ select ok((select regular_hours = 4 from public.toast_time_entries
   where connection_id = 'd5000000-0000-4000-8000-0000000000d1' and time_entry_guid = 't1'),
   'a failed replacement restores the prior hours');
 
+-- A confirmed deletion plus a replacement is a complete nonempty snapshot.
+select ok((public.toast_apply_snapshot(
+  'd5000000-0000-4000-8000-0000000000d1',now()+interval '10 minutes','2026-12-01','2026-12-15',
+  '[{"guid":"e1","email":"ada@example.com","first_name":"Ada"}]',
+  (select jsonb_build_array(jsonb_build_object('time_entry_guid','t1','deleted',true),
+     to_jsonb(t) || '{"time_entry_guid":"t2"}'::jsonb) from public.toast_time_entries t
+     where connection_id='d5000000-0000-4000-8000-0000000000d1' and time_entry_guid='t1')
+)->>'entries')::int=1,'confirmed deletion is distinct from an omitted entry');
+
 update public.toast_connections set client_id = 'rotated' where id = 'd5000000-0000-4000-8000-0000000000d1';
 select ok(exists(select 1 from public.toast_employee_mappings where connection_id = 'd5000000-0000-4000-8000-0000000000d1'),
   'same restaurant keeps its links');
@@ -73,7 +82,7 @@ where id = 'd5000000-0000-4000-8000-0000000000d1';
 select ok(not exists(select 1 from public.toast_time_entries where connection_id = 'd5000000-0000-4000-8000-0000000000d1')
   and not exists(select 1 from public.toast_employee_mappings where connection_id = 'd5000000-0000-4000-8000-0000000000d1'),
   'switching restaurant removes the old payroll and links');
-select ok((select last_sync_at is null and last_sync_status is null and sync_lease_until is null
+select ok((select last_sync_at is null and last_successful_sync_at is null and last_sync_status is null and sync_lease_until is null
   from public.toast_connections where id = 'd5000000-0000-4000-8000-0000000000d1'), 'old sync state reset');
 select * from finish();
 rollback;

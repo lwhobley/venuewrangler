@@ -266,7 +266,9 @@ Deno.test("ToastClient lists employees and time entries with the restaurant head
     ]), { status: 200 }));
   });
   equal((await c.listEmployees()).length, 1, "employees");
-  const entries = await c.listTimeEntries(new Date("2026-11-17T00:00:00Z"), new Date("2026-12-17T00:00:00Z"));
+  const deleted = new Set<string>();
+  const entries = await c.listTimeEntries(new Date("2026-11-17T00:00:00Z"), new Date("2026-12-17T00:00:00Z"), deleted);
+  equal([...deleted], ["t2"], "only explicit deletions are reported");
   equal(entries.length, 1, "deleted entry dropped");
   const dataCalls = seen.filter((x) => !x.url.includes("/authentication/"));
   equal(dataCalls.every((x) => x.header === GUID), true, "restaurant header on every data call");

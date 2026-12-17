@@ -14,7 +14,7 @@ function equal(actual: unknown, expected: unknown, message: string) {
 function makeFixture(opts: {
   connected?: boolean;
   claim?: unknown;
-  syncResult?: { status: "succeeded" | "failed"; employees: number; unmatched: number; timeEntries: number; errorCode: string | null };
+  syncResult?: { status: "succeeded" | "partial" | "failed"; employees: number; unmatched: number; timeEntries: number; errorCode: string | null };
   linkError?: { code: string } | null;
   roles?: string[] | null;
   verify?: ToastDeps["verifyToastAccess"];
@@ -222,4 +222,13 @@ Deno.test("toast /link validates input and maps database errors", async () => {
     equal(res.status, status, `${code} status`);
     equal((await res.json()).error, error, `${code} error`);
   }
+});
+
+Deno.test("toast /sync warns when existing data was retained", async () => {
+  const f = makeFixture({ syncResult: {
+    status: "partial", employees: 2, unmatched: 0, timeEntries: 0, errorCode: "empty_snapshot",
+  } });
+  const res = await handleRequest(f.request("/sync", { venue_id: VENUE_ID }), f.deps);
+  equal(res.status, 409, "not a successful refresh");
+  equal(await res.json(), { synced: false, error: "toast_sync_empty_snapshot" }, "actionable warning");
 });

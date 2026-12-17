@@ -13,6 +13,7 @@ class ToastConnection {
     this.lastVerifiedAt,
     this.lastError,
     this.lastSyncAt,
+    this.lastSuccessfulSyncAt,
     this.lastSyncStatus,
   });
 
@@ -28,8 +29,9 @@ class ToastConnection {
   final DateTime? lastVerifiedAt;
   final String? lastError;
   final DateTime? lastSyncAt;
+  final DateTime? lastSuccessfulSyncAt;
 
-  /// `succeeded` or `failed`; null before the first sync finishes.
+  /// `succeeded`, `partial` or `failed`; null before the first sync finishes.
   final String? lastSyncStatus;
 
   bool get hasCredentialError => status == 'error';
@@ -55,6 +57,9 @@ class ToastConnection {
         lastSyncAt: json['last_sync_at'] == null
             ? null
             : DateTime.tryParse(json['last_sync_at'] as String),
+        lastSuccessfulSyncAt: DateTime.tryParse(
+          json['last_successful_sync_at'] as String? ?? '',
+        ),
         lastSyncStatus: json['last_sync_status'] as String?,
       );
 }

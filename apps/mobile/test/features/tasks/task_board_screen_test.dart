@@ -54,9 +54,9 @@ class _Repo implements TasksRepository {
     DateTime? dueAt,
     String? assignedTo,
   }) async {
+    createdRequestId = requestId;
     if (writeError != null) throw writeError!;
     createdTitle = title;
-    createdRequestId = requestId;
   }
 
   String? createdRequestId;
@@ -232,6 +232,13 @@ void main() {
         find.text('Something went wrong. Please try again.'),
         findsOneWidget,
       );
+      final firstId = repo.createdRequestId;
+      expect(firstId, isNotNull);
+      repo.writeError = null;
+      await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+      await tester.pumpAndSettle();
+      expect(repo.createdRequestId, firstId);
+      expect(repo.createdTitle, 'Polish glasses');
     });
 
     testWidgets('a network failure while deleting a task is reported',

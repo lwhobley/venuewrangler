@@ -72,7 +72,7 @@ class _TaskBoardScreenState extends ConsumerState<TaskBoardScreen> {
   Future<void> _create(String venueId) async {
     final container = ProviderScope.containerOf(context, listen: false);
     final requestId = const Uuid().v4();
-    final result = await showModalBottomSheet<_NewTask>(
+    await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
@@ -80,33 +80,30 @@ class _TaskBoardScreenState extends ConsumerState<TaskBoardScreen> {
         padding: EdgeInsets.only(
           bottom: MediaQuery.of(context).viewInsets.bottom,
         ),
-        child: const _NewTaskForm(),
+        child: _NewTaskForm(
+          save: (result) async {
+            if (!mounted || ref.read(activeVenueProvider)?.id != venueId) {
+              return 'Venue changed. Close this form and try again.';
+            }
+            try {
+              await container.read(tasksRepositoryProvider).createTask(
+                    requestId: requestId,
+                    venueId: venueId,
+                    title: result.title,
+                    description: result.description,
+                    dueAt: result.dueAt,
+                  );
+              container.invalidate(tasksForVenueProvider(venueId));
+              return null;
+            } catch (e) {
+              return e is PostgrestException && e.code == '42501'
+                  ? "You don't have permission to create tasks."
+                  : 'Something went wrong. Please try again.';
+            }
+          },
+        ),
       ),
     );
-    if (result == null || !mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      await container.read(tasksRepositoryProvider).createTask(
-            requestId: requestId,
-            venueId: venueId,
-            title: result.title,
-            description: result.description,
-            dueAt: result.dueAt,
-          );
-      container.invalidate(tasksForVenueProvider(venueId));
-    } catch (e) {
-      // Any failure (permission, constraint, or network) must surface, or the button would
-      // seem to do nothing.
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            e is PostgrestException && e.code == '42501'
-                ? "You don't have permission to create tasks."
-                : 'Something went wrong. Please try again.',
-          ),
-        ),
-      );
-    }
   }
 
   Future<void> _details(
@@ -596,7 +593,8 @@ class _NewTask {
 }
 
 class _NewTaskForm extends StatefulWidget {
-  const _NewTaskForm();
+  const _NewTaskForm({required this.save});
+  final Future<String?> Function(_NewTask) save;
 
   @override
   State<_NewTaskForm> createState() => _NewTaskFormState();
@@ -635,16 +633,26 @@ class _NewTaskFormState extends State<_NewTaskForm> {
     );
   }
 
-  void _submit() {
+  bool _saving = false;
+  Future<void> _submit() async {
+    if (_saving) return;
     final title = _title.text.trim();
     if (title.isEmpty) {
       setState(() => _error = 'Give the task a title');
       return;
     }
-    Navigator.pop(
-      context,
-      _NewTask(title, _description.text.trim(), _due),
-    );
+    setState(() => _saving = true);
+    final error =
+        await widget.save(_NewTask(title, _description.text.trim(), _due));
+    if (!mounted) return;
+    if (error == null) {
+      Navigator.pop(context);
+    } else {
+      setState(() {
+        _saving = false;
+        _error = error;
+      });
+    }
   }
 
   @override
@@ -691,7 +699,10 @@ class _NewTaskFormState extends State<_NewTaskForm> {
               onTap: _pickDue,
             ),
             const SizedBox(height: 12),
-            FilledButton(onPressed: _submit, child: const Text('Create')),
+            FilledButton(
+              onPressed: _saving ? null : _submit,
+              child: const Text('Create'),
+            ),
           ],
         ),
       ),
