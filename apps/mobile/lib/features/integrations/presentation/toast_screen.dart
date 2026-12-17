@@ -571,7 +571,8 @@ class _EmployeesTab extends ConsumerWidget {
                 Padding(
                   padding: EdgeInsets.all(24),
                   child: Text(
-                    'No Toast employees yet. Tap the sync button to pull them.',
+                    'Nobody synced yet. Tap the sync button. Only people already in the app '
+                    'who worked in the last 3 weeks are included.',
                   ),
                 ),
               ],
@@ -580,8 +581,6 @@ class _EmployeesTab extends ConsumerWidget {
         }
         final roster = rosterAsync.valueOrNull ?? const <RosterMember>[];
         final rosterById = {for (final m in roster) m.userId: m};
-        final linkedCount =
-            employees.where((e) => e.linkedStaffId != null).length;
         return RefreshIndicator(
           onRefresh: onRefresh,
           child: ListView.builder(
@@ -591,8 +590,8 @@ class _EmployeesTab extends ConsumerWidget {
                 return Padding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
                   child: Text(
-                    '$linkedCount of ${employees.length} linked to team members. '
-                    'People with the same email in Toast and the app are linked automatically.',
+                    '${employees.length} people synced. Only people already in the app who '
+                    'worked in the last 3 weeks are included; everyone else is left out.',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 );
@@ -663,7 +662,10 @@ class _EmployeesTab extends ConsumerWidget {
               if (employee.linkedStaffId != null)
                 ListTile(
                   leading: const Icon(Icons.link_off),
-                  title: const Text('Unlink'),
+                  title: const Text('Remove and block from syncing'),
+                  subtitle: const Text(
+                    'Deletes their synced hours. They will not sync again.',
+                  ),
                   onTap: () => Navigator.of(context).pop(''),
                 ),
               if (roster.isEmpty)

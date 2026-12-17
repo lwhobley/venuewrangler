@@ -14,7 +14,7 @@ function equal(actual: unknown, expected: unknown, message: string) {
 function makeFixture(opts: {
   connected?: boolean;
   claim?: unknown;
-  syncResult?: { status: "succeeded" | "failed"; employees: number; timeEntries: number; autoLinked: number; errorCode: string | null };
+  syncResult?: { status: "succeeded" | "failed"; employees: number; unmatched: number; timeEntries: number; errorCode: string | null };
   linkError?: { code: string } | null;
   roles?: string[] | null;
   verify?: ToastDeps["verifyToastAccess"];
@@ -52,7 +52,7 @@ function makeFixture(opts: {
   const deps = {
     syncToastConnection: (_admin: unknown, id: string, o: unknown) => {
       syncCalls.push({ id, o });
-      return Promise.resolve(opts.syncResult ?? { status: "succeeded", employees: 3, timeEntries: 5, autoLinked: 1, errorCode: null });
+      return Promise.resolve(opts.syncResult ?? { status: "succeeded", employees: 3, unmatched: 4, timeEntries: 5, errorCode: null });
     },
     env: (name: string) => name === "PAYROLL_TOKEN_ENCRYPTION_KEY" ? btoa("k".repeat(32)) : undefined,
     createServiceClient: () => admin,
@@ -169,7 +169,7 @@ Deno.test("toast /sync claims the lease, syncs and reports counts", async () => 
   const f = makeFixture();
   const res = await handleRequest(f.request("/sync", { venue_id: VENUE_ID }), f.deps);
   equal(res.status, 200, "status");
-  equal(await res.json(), { synced: true, employees: 3, time_entries: 5, auto_linked: 1 }, "body");
+  equal(await res.json(), { synced: true, employees: 3, unmatched: 4, time_entries: 5 }, "body");
   equal(f.rpcCalls[0], { fn: "claim_toast_sync", params: { p_venue_id: VENUE_ID } }, "claims by venue");
   equal((f.syncCalls[0] as { o: { leaseUntil: string } }).o.leaseUntil, "2026-12-17T10:10:00Z", "lease passed through");
 });
@@ -182,7 +182,7 @@ Deno.test("toast /sync: not connected is 404, a held lease is 409, a failed sync
   equal(busyRes.status, 409, "busy status");
   equal((await busyRes.json()).error, "sync_in_progress", "busy error");
   equal(busy.syncCalls.length, 0, "no sync without a lease");
-  const failed = makeFixture({ syncResult: { status: "failed", employees: 0, timeEntries: 0, autoLinked: 0, errorCode: "invalid_credentials" } });
+  const failed = makeFixture({ syncResult: { status: "failed", employees: 0, unmatched: 0, timeEntries: 0, errorCode: "invalid_credentials" } });
   const failedRes = await handleRequest(failed.request("/sync", { venue_id: VENUE_ID }), failed.deps);
   equal(failedRes.status, 502, "failed status");
   equal((await failedRes.json()).error, "toast_sync_invalid_credentials", "failed error");

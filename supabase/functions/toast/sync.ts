@@ -1,9 +1,14 @@
 // One Toast labor sync pass for one venue connection. Runs with the service client only.
 //
-// 1. Employees: upsert the full directory (names and email only).
-// 2. Auto-link: exact, unambiguous email matches between unlinked Toast employees and venue members.
-// 3. Time entries (hours only): clock-ins from the last 30 days up to tomorrow, upserted; rows in
-//    that window that Toast no longer returns (deleted or edited out) are removed.
+// The sync never creates people. Only Toast employees who worked in the last 21 days AND match
+// someone already in the app are kept (public.toast_apply_roster decides the match: an existing
+// link, or a unique exact email or full-name match). Everyone else is dropped, and anyone stored
+// earlier who stopped working or stopped matching is removed with their hours.
+// 1. Read the Toast directory and the last 30 days of clock-ins (in memory only).
+// 2. Keep the employees who worked in the last 21 days; the database keeps only those who match a
+//    member (names and email only).
+// 3. Time entries (hours only) for the kept employees: upserted; rows in the window that Toast no
+//    longer returns (deleted or edited out) are removed.
 // The connection's lease fences every write to the connection row, so a slow worker whose lease
 // expired cannot overwrite a newer worker's result.
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -11,13 +16,17 @@ import { decryptToken } from "../_shared/crypto.ts";
 import { ToastClient, ToastError, type ToastUserAccessType } from "../_shared/toast.ts";
 
 const WINDOW_DAYS = 30;
+/** An employee with no clock-in in this many days is dropped from the app. */
+export const ACTIVE_DAYS = 21;
 const UPSERT_CHUNK = 500;
 
 export interface ToastSyncResult {
   status: "succeeded" | "failed";
+  /** People kept: recently active and already in the app. */
   employees: number;
+  /** Recently active Toast employees dropped because nobody in the app matches them. */
+  unmatched: number;
   timeEntries: number;
-  autoLinked: number;
   errorCode: string | null;
 }
 
@@ -55,7 +64,7 @@ export async function syncToastConnection(
   },
 ): Promise<ToastSyncResult> {
   const now = opts.now ?? Date.now;
-  const result: ToastSyncResult = { status: "succeeded", employees: 0, timeEntries: 0, autoLinked: 0, errorCode: null };
+  const result: ToastSyncResult = { status: "succeeded", employees: 0, unmatched: 0, timeEntries: 0, errorCode: null };
 
   const { data: connection, error: connectionError } = await admin
     .from("toast_connections")
@@ -80,38 +89,35 @@ export async function syncToastConnection(
     };
     const client = opts.makeClient ? opts.makeClient(clientOptions) : new ToastClient(clientOptions);
 
-    // 1. Employee directory.
-    const employees = await client.listEmployees();
-    const employeesSyncedAt = new Date(now()).toISOString();
-    await upsertChunks(
-      admin,
-      "toast_employees",
-      employees.map((e) => ({
-        connection_id: connectionId,
-        employee_guid: e.guid,
+    // 1. Directory and clock-ins, in memory only.
+    const directory = await client.listEmployees();
+    const windowEnd = new Date(now() + 86_400_000);
+    const windowStart = new Date(now() - WINDOW_DAYS * 86_400_000);
+    const allEntries = await client.listTimeEntries(windowStart, windowEnd);
+
+    // 2. Only people who worked recently are candidates; the database keeps those already in the app.
+    const activeSince = now() - ACTIVE_DAYS * 86_400_000;
+    const activeGuids = new Set(
+      allEntries.filter((e) => Date.parse(e.clockInAt) >= activeSince).map((e) => e.employeeGuid),
+    );
+    const candidates = directory.filter((e) => !e.deleted && activeGuids.has(e.guid));
+    const { data: keptData, error: rosterError } = await admin.rpc("toast_apply_roster", {
+      p_connection_id: connectionId,
+      p_employees: candidates.map((e) => ({
+        guid: e.guid,
         first_name: e.firstName,
         last_name: e.lastName,
         chosen_name: e.chosenName,
         email: e.email,
-        deleted: e.deleted,
-        synced_at: employeesSyncedAt,
       })),
-      "connection_id,employee_guid",
-    );
-    result.employees = employees.length;
+    });
+    if (rosterError) throw rosterError;
+    const kept = new Set(Array.isArray(keptData) ? keptData as string[] : []);
+    result.employees = kept.size;
+    result.unmatched = candidates.length - kept.size;
 
-    // 2. Exact-email auto links. Best effort: a failure here never fails the sync.
-    const { data: linked, error: linkError } = await admin.rpc("toast_auto_link", { p_connection_id: connectionId });
-    if (linkError) {
-      console.error("toast: auto-link failed", linkError.code);
-    } else if (typeof linked === "number") {
-      result.autoLinked = linked;
-    }
-
-    // 3. Time entries.
-    const windowEnd = new Date(now() + 86_400_000);
-    const windowStart = new Date(now() - WINDOW_DAYS * 86_400_000);
-    const entries = await client.listTimeEntries(windowStart, windowEnd);
+    // 3. Hours for the kept people only.
+    const entries = allEntries.filter((e) => kept.has(e.employeeGuid));
     const entriesSyncedAt = new Date(now()).toISOString();
     await upsertChunks(
       admin,

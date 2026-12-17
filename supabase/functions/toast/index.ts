@@ -7,10 +7,12 @@
 //   /disconnect {venue_id}        Deletes the venue's stored credentials and every synced row.
 //               Toast has no revoke endpoint for machine clients, so the app tells the manager to
 //               rotate or delete the API credentials in Toast Web as well.
-//   /sync       {venue_id}        Pulls the employee directory and the last 30 days of clock-in
-//               hours from Toast (409 sync_in_progress while another sync holds the lease).
-//   /link       {venue_id, employee_guid, staff_id|null}  Links or unlinks a Toast employee and a
-//               team member (public.link_toast_employee enforces the rules).
+//   /sync       {venue_id}        Pulls the last 30 days of clock-in hours from Toast for people who
+//               are already in the app and worked in the last 21 days (409 sync_in_progress while
+//               another sync holds the lease). It never creates people.
+//   /link       {venue_id, employee_guid, staff_id|null}  Moves a Toast employee's link to a team
+//               member, or (null) removes the employee and blocks them from syncing again
+//               (public.link_toast_employee enforces the rules).
 //
 // /connect and /disconnect need the caller's MFA step-up (like BrightHR and the payroll
 // providers); /sync and /link are routine and stay ungated.
@@ -230,8 +232,8 @@ async function handleSync(
   return jsonResponse({
     synced: true,
     employees: result.employees,
+    unmatched: result.unmatched,
     time_entries: result.timeEntries,
-    auto_linked: result.autoLinked,
   });
 }
 
