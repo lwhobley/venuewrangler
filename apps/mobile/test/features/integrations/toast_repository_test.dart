@@ -1,9 +1,61 @@
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:venuewrangler_mobile/features/integrations/application/toast_providers.dart';
+import 'package:venuewrangler_mobile/features/venues/domain/venue_clock.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:venuewrangler_mobile/core/errors/app_error.dart';
 import 'package:venuewrangler_mobile/features/integrations/data/toast_repository.dart';
 import 'package:venuewrangler_mobile/features/integrations/domain/toast_models.dart';
 
 void main() {
+  test('report dates follow the venue across midnight and spring DST', () {
+    final wall =
+        const VenueClock('America/Chicago').wall(DateTime.utc(2026, 3, 11, 3));
+    final range = toastReportDates(wall, 7);
+    expect(range.to, DateTime.utc(2026, 3, 10));
+    expect(range.from, DateTime.utc(2026, 3, 4));
+  });
+
+  test('hours include all 1001 entries with tied clock-in times', () async {
+    final offsets = <int>[];
+    final client = SupabaseClient(
+      'https://example.test',
+      'key',
+      httpClient: MockClient((request) async {
+        final query = request.url.queryParameters;
+        final offset = int.parse(query['offset']!);
+        offsets.add(offset);
+        expect(query['order'], contains('time_entry_guid.asc'));
+        return http.Response(
+          jsonEncode(
+            List.generate(
+              offset < 1000 ? 500 : 1,
+              (i) => {
+                'time_entry_guid': 't${offset + i}',
+                'employee_guid': 'e1',
+                'business_date': '2026-12-01',
+                'clock_in_at': '2026-12-01T10:00:00Z',
+                'regular_hours': 1,
+                'overtime_hours': 0,
+                'break_minutes': 0,
+              },
+            ),
+          ),
+          200,
+          request: request,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+    addTearDown(client.dispose);
+    final entries =
+        await SupabaseToastRepository(client).fetchRecentTimeEntries('c1');
+    expect(offsets, [0, 500, 1000]);
+    expect(entries.map((e) => e.guid).toSet(), hasLength(1001));
+  });
+
   test('maps Toast function errors to user-facing messages', () {
     expect(
       mapToastFunctionError(400, {'error': 'toast_invalid_credentials'}),

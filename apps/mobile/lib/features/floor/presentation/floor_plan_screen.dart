@@ -6,6 +6,10 @@ import '../../../core/theme/ops_colors.dart';
 import '../../../core/widgets/state_views.dart';
 import '../../../core/widgets/status_chip.dart';
 import '../../../core/widgets/tab_shortcuts.dart';
+import '../../guests_reservations/application/guests_reservations_providers.dart';
+import '../../guests_reservations/domain/reservation.dart';
+import '../../venues/application/venue_clock.dart';
+import '../../venues/domain/venue_timezone.dart';
 import '../../employee/application/employee_providers.dart';
 import '../../venues/application/venues_providers.dart';
 import '../application/floor_providers.dart';
@@ -30,6 +34,7 @@ class _FloorPlanScreenState extends ConsumerState<FloorPlanScreen> {
   Future<void> _runAction(
     Future<void> Function() action, {
     bool mergeOrSplit = false,
+    bool assignment = false,
   }) async {
     if (_busy || !mounted) return;
     setState(() => _busy = true);
@@ -40,7 +45,11 @@ class _FloorPlanScreenState extends ConsumerState<FloorPlanScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              floorActionErrorMessage(error, mergeOrSplit: mergeOrSplit),
+              floorActionErrorMessage(
+                error,
+                mergeOrSplit: mergeOrSplit,
+                assignment: assignment,
+              ),
             ),
           ),
         );
@@ -212,15 +221,130 @@ class _FloorPlanScreenState extends ConsumerState<FloorPlanScreen> {
     );
   }
 
+  Future<void> _assignReservation(
+    FloorTable table, {
+    required bool seat,
+  }) async {
+    final clock = ref.read(venueClockProvider);
+    if (!ensureSupported(context, clock)) return;
+    final picked = await showModalBottomSheet<Reservation>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheet) => SafeArea(
+        child: FractionallySizedBox(
+          heightFactor: .7,
+          child: Column(
+            children: [
+              ListTile(
+                title: Text(
+                  seat ? 'Seat at ${table.label}' : 'Reserve ${table.label}',
+                ),
+                subtitle: Text(
+                  'Up to ${table.capacity} guests · ${clock.timezoneId}',
+                ),
+              ),
+              Expanded(
+                child: Consumer(
+                  builder: (context, ref, _) {
+                    final reservations = ref.watch(reservationsListProvider);
+                    return reservations.when(
+                      loading: () =>
+                          const Center(child: CircularProgressIndicator()),
+                      error: (_, __) => ErrorState(
+                        message: 'Could not load reservations.',
+                        onRetry: () => ref.invalidate(reservationsListProvider),
+                      ),
+                      data: (all) {
+                        final now = DateTime.now();
+                        final eligible = all
+                            .where(
+                              (r) =>
+                                  r.venueId == table.venueId &&
+                                  r.partySize <= table.capacity &&
+                                  (r.status == 'confirmed' ||
+                                      r.status == 'pending') &&
+                                  r.reservationTime
+                                      .add(Duration(minutes: r.durationMinutes))
+                                      .isAfter(now) &&
+                                  (seat || r.reservationTime.isAfter(now)),
+                            )
+                            .toList();
+                        if (eligible.isEmpty) {
+                          return const Center(
+                            child: Text('No open reservations fit this table.'),
+                          );
+                        }
+                        return ListView.builder(
+                          itemCount: eligible.length,
+                          itemBuilder: (_, i) {
+                            final r = eligible[i];
+                            final wall = clock.wall(r.reservationTime);
+                            return ListTile(
+                              title: Text(
+                                '${r.guestName} · ${r.partySize} guests',
+                              ),
+                              subtitle: Text(
+                                '${VenueTimezone.formatWallDate(wall)} · ${VenueTimezone.formatWallTime(wall)}',
+                              ),
+                              onTap: () => Navigator.pop(sheet, r),
+                            );
+                          },
+                        );
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted ||
+        picked == null ||
+        ref.read(activeVenueProvider)?.id != table.venueId) {
+      return;
+    }
+    await _runAction(
+      () async {
+        final start =
+            seat ? DateTime.now().toUtc() : picked.reservationTime.toUtc();
+        await ref.read(floorRepositoryProvider).assignTables(
+              venueId: table.venueId,
+              tableIds: [table.id],
+              reservationId: picked.id,
+              holdType: seat ? 'seated' : 'reserved',
+              startsAt: start,
+              endsAt: start.add(Duration(minutes: picked.durationMinutes)),
+            );
+        if (!mounted || ref.read(activeVenueProvider)?.id != table.venueId) {
+          return;
+        }
+        ref.invalidate(reservationsListProvider);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              seat
+                  ? 'Seated ${picked.guestName} at ${table.label}.'
+                  : 'Reserved ${table.label} for ${picked.guestName}.',
+            ),
+          ),
+        );
+      },
+      assignment: true,
+    );
+  }
+
   void _showTableActionSheet(BuildContext context, FloorTable table) {
     final activeVenue = ref.read(activeVenueProvider);
-    if (activeVenue == null) return;
+    if (activeVenue == null || activeVenue.id != table.venueId) return;
 
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       builder: (sheetCtx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+        child: ListView(
+          shrinkWrap: true,
           children: [
             ListTile(
               title: Text(
@@ -232,6 +356,24 @@ class _FloorPlanScreenState extends ConsumerState<FloorPlanScreen> {
               ),
             ),
             const Divider(height: 1),
+            if (table.isReservable && table.status != 'out_of_service')
+              ListTile(
+                leading: const Icon(Icons.event_outlined),
+                title: const Text('Assign future reservation'),
+                onTap: () async {
+                  Navigator.pop(sheetCtx);
+                  await _assignReservation(table, seat: false);
+                },
+              ),
+            if (const {'available', 'reserved', 'held'}.contains(table.status))
+              ListTile(
+                leading: const Icon(Icons.people_outline),
+                title: const Text('Seat reservation now'),
+                onTap: () async {
+                  Navigator.pop(sheetCtx);
+                  await _assignReservation(table, seat: true);
+                },
+              ),
             ListTile(
               leading: Icon(
                 Icons.check_circle_outline,

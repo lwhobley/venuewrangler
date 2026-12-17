@@ -2,6 +2,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/errors/app_error.dart';
 import '../../../core/errors/server_denials.dart';
+import '../../../core/network/fetch_all_pages.dart';
 import '../domain/toast_models.dart';
 
 /// Reads the venue's Toast connection directly (manager-tier RLS; the encrypted client secret is
@@ -89,14 +90,17 @@ class SupabaseToastRepository implements ToastRepository {
 
   @override
   Future<List<ToastEmployee>> fetchEmployees(String connectionId) async {
-    final rows = await _client
-        .from('toast_employees')
-        .select(
-          'employee_guid, first_name, last_name, chosen_name, email, deleted, '
-          'mapping:toast_employee_mappings(staff_id, auto_linked)',
-        )
-        .eq('connection_id', connectionId)
-        .limit(2000);
+    final rows = await fetchAllPages<Map<String, dynamic>>(
+      (from, to) async => _client
+          .from('toast_employees')
+          .select(
+            'employee_guid, first_name, last_name, chosen_name, email, deleted, '
+            'mapping:toast_employee_mappings(staff_id, auto_linked)',
+          )
+          .eq('connection_id', connectionId)
+          .order('employee_guid', ascending: true)
+          .range(from, to),
+    );
     final employees = [
       for (final row in rows)
         ToastEmployee.fromJson(
@@ -118,16 +122,19 @@ class SupabaseToastRepository implements ToastRepository {
   }) async {
     final since =
         DateTime.now().toUtc().subtract(Duration(days: days)).toIso8601String();
-    final rows = await _client
-        .from('toast_time_entries')
-        .select(
-          'time_entry_guid, employee_guid, business_date, clock_in_at, clock_out_at, '
-          'regular_hours, overtime_hours, break_minutes',
-        )
-        .eq('connection_id', connectionId)
-        .gte('clock_in_at', since)
-        .order('clock_in_at', ascending: false)
-        .limit(5000);
+    final rows = await fetchAllPages<Map<String, dynamic>>(
+      (from, to) async => _client
+          .from('toast_time_entries')
+          .select(
+            'time_entry_guid, employee_guid, business_date, clock_in_at, clock_out_at, '
+            'regular_hours, overtime_hours, break_minutes',
+          )
+          .eq('connection_id', connectionId)
+          .gte('clock_in_at', since)
+          .order('clock_in_at', ascending: false)
+          .order('time_entry_guid', ascending: true)
+          .range(from, to),
+    );
     return rows.map(ToastTimeEntry.fromJson).toList(growable: false);
   }
 

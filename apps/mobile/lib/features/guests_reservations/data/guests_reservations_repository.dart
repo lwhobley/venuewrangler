@@ -1,10 +1,13 @@
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/network/fetch_all_pages.dart';
 import '../../../core/network/retry_created_row.dart';
 import '../../../core/errors/unapplied_update.dart';
 import '../domain/guest.dart';
 import '../domain/reservation.dart';
+
+export '../../../core/network/fetch_all_pages.dart';
 
 /// The reservation window used when no explicit bounds are given: 30 days back through a year
 /// ahead, which covers the "All Dates" default of the reservations screen.
@@ -15,25 +18,6 @@ import '../domain/reservation.dart';
     from: utc.subtract(const Duration(days: 30)),
     to: utc.add(const Duration(days: 365)),
   );
-}
-
-/// Collects every page of a range-paged query. Requests pages of [pageSize] rows through
-/// `fetchPage(from, to)` (inclusive offsets, as `.range()` takes them) and stops at the first
-/// short page, so nothing is silently cut off at a single page's size.
-@visibleForTesting
-Future<List<T>> fetchAllPages<T>(
-  Future<List<T>> Function(int from, int to) fetchPage, {
-  int pageSize = 500,
-}) async {
-  assert(pageSize > 0);
-  final all = <T>[];
-  var offset = 0;
-  while (true) {
-    final page = await fetchPage(offset, offset + pageSize - 1);
-    all.addAll(page);
-    if (page.length < pageSize) return all;
-    offset += pageSize;
-  }
 }
 
 abstract class GuestsReservationsRepository {

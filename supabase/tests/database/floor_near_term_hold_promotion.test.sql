@@ -2,7 +2,7 @@
 -- its table reserved, and clearing a table keeps that marker.
 
 begin;
-select plan(6);
+select plan(11);
 
 insert into auth.users (id, email, email_confirmed_at) values
   ('d1000000-0000-4000-8000-0000000000b1', 'promote-mgr@example.com', now());
@@ -68,5 +68,26 @@ select lives_ok(
   'clearing a table with only a distant booking works'
 );
 
+-- Convert a promoted hold and update the booking in one transaction.
+select public.assign_tables_to_reservation(
+  'd3000000-0000-4000-8000-0000000000b1',array['d6000000-0000-4000-8000-0000000000b2']::uuid[],
+  'd7000000-0000-4000-8000-0000000000b2','seated');
+reset role;
+select ok((select status = 'seated' from public.reservations where id = 'd7000000-0000-4000-8000-0000000000b2'),
+  'seating a held table also seats the reservation');
+update public.reservations set status = 'completed' where id = 'd7000000-0000-4000-8000-0000000000b2';
+select ok((select status = 'available' from public.floor_tables where id = 'd6000000-0000-4000-8000-0000000000b2'),
+  'completing a seating frees the table');
+
+insert into public.floor_table_assignments(table_id,hold_type,starts_at,ends_at)
+values ('d6000000-0000-4000-8000-0000000000b1','held',now()-interval '2 hours',now()-interval '1 hour');
+update public.reservations set status = 'cancelled' where id = 'd7000000-0000-4000-8000-0000000000b1';
+select ok((select status = 'available' from public.floor_tables where id = 'd6000000-0000-4000-8000-0000000000b1'),
+  'an expired hold does not keep a cancelled booking reserved');
+select ok(not exists(select 1 from public.floor_table_assignments
+  where reservation_id = 'd7000000-0000-4000-8000-0000000000b1' and released_at is null),
+  'cancellation immediately releases future holds');
+select ok(app_hidden.promote_due_floor_holds('d6000000-0000-4000-8000-0000000000b1') = 0,
+  'promotion cannot reinstate a cancelled booking');
 select * from finish();
 rollback;

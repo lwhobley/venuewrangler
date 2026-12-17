@@ -12,6 +12,8 @@ import 'package:venuewrangler_mobile/features/floor/domain/floor_table.dart';
 import 'package:venuewrangler_mobile/features/floor/presentation/floor_plan_screen.dart';
 import 'package:venuewrangler_mobile/features/venues/application/venues_providers.dart';
 import 'package:venuewrangler_mobile/features/venues/domain/venue.dart';
+import 'package:venuewrangler_mobile/features/guests_reservations/application/guests_reservations_providers.dart';
+import 'package:venuewrangler_mobile/features/guests_reservations/domain/reservation.dart';
 
 class _FakeFloorRepository implements FloorRepository {
   _FakeFloorRepository({List<FloorTable>? initialTables})
@@ -96,6 +98,8 @@ class _FakeFloorRepository implements FloorRepository {
     required String mergeGroupId,
   }) async {}
 
+  (String, String, String, DateTime?, DateTime?)? assignment;
+
   @override
   Future<void> assignTables({
     required String venueId,
@@ -104,7 +108,9 @@ class _FakeFloorRepository implements FloorRepository {
     String holdType = 'seated',
     DateTime? startsAt,
     DateTime? endsAt,
-  }) async {}
+  }) async {
+    assignment = (tableIds.single, reservationId, holdType, startsAt, endsAt);
+  }
 }
 
 void main() {
@@ -183,6 +189,78 @@ void main() {
     expect(fakeRepo.updateStatusCalled, isTrue);
     expect(fakeRepo.lastUpdatedStatus, 'seated');
   });
+
+  for (final seat in [true, false]) {
+    testWidgets('assigns a reservation with its duration (seat now = $seat)',
+        (tester) async {
+      final booking = DateTime.now().toUtc().add(const Duration(hours: 4));
+      final fakeRepo = _FakeFloorRepository(
+        initialTables: [
+          FloorTable(
+            id: 'tbl-1',
+            organizationId: 'org-1',
+            venueId: 'venue-1',
+            floorPlanId: 'fp-1',
+            label: 'T10',
+            capacity: 4,
+            status: 'available',
+            lastActivityAt: DateTime.now(),
+            createdAt: DateTime.now(),
+            updatedAt: DateTime.now(),
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            reservationsListProvider.overrideWith(
+              (ref) async => [
+                Reservation(
+                  id: 'r1',
+                  organizationId: 'org-1',
+                  venueId: 'venue-1',
+                  guestName: 'Jordan',
+                  partySize: 3,
+                  reservationTime: booking,
+                  durationMinutes: 75,
+                  createdAt: booking,
+                  updatedAt: booking,
+                ),
+              ],
+            ),
+            activeVenueProvider.overrideWith((ref) => testVenue),
+            floorRepositoryProvider.overrideWithValue(fakeRepo),
+            canManageActiveVenueProvider.overrideWith((ref) async => false),
+          ],
+          child: const MaterialApp(home: FloorPlanScreen()),
+        ),
+      );
+
+      await tester.pumpAndSettle();
+
+      expect(find.text('T10'), findsOneWidget);
+      expect(find.text('AVAILABLE'), findsOneWidget);
+
+      // Tap table to open action sheet
+      await tester.tap(find.text('T10'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.text(seat ? 'Seat reservation now' : 'Assign future reservation'),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('Jordan'));
+      await tester.pumpAndSettle();
+      final a = fakeRepo.assignment!;
+      expect(a.$1, 'tbl-1');
+      expect(a.$2, 'r1');
+      expect(a.$3, seat ? 'seated' : 'reserved');
+      expect(a.$5!.difference(a.$4!), const Duration(minutes: 75));
+      if (!seat) expect(a.$4, booking);
+      expect(fakeRepo.updateStatusCalled, isFalse);
+    });
+  }
 
   group('merge and split are supervisor and above', () {
     test('role check fails closed', () {

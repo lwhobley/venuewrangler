@@ -19,7 +19,7 @@ import { ToastClient, ToastError, type ToastUserAccessType } from "../_shared/to
 const WINDOW_DAYS = 30;
 /** An employee with no clock-in in this many days is dropped from the app. */
 export const ACTIVE_DAYS = 21;
-const UPSERT_CHUNK = 500;
+const DAY = 86_400_000;
 
 export interface ToastSyncResult {
   status: "succeeded" | "failed";
@@ -39,18 +39,6 @@ function userFacingError(code: string): string {
       return "The Toast API client does not have access to labor data.";
     default:
       return "Could not read from Toast. Sync will retry.";
-  }
-}
-
-async function upsertChunks(
-  admin: SupabaseClient,
-  table: string,
-  rows: Record<string, unknown>[],
-  onConflict: string,
-): Promise<void> {
-  for (let i = 0; i < rows.length; i += UPSERT_CHUNK) {
-    const { error } = await admin.from(table).upsert(rows.slice(i, i + UPSERT_CHUNK), { onConflict });
-    if (error) throw error;
   }
 }
 
@@ -92,17 +80,34 @@ export async function syncToastConnection(
 
     // 1. Directory and clock-ins, in memory only.
     const directory = await client.listEmployees();
-    const windowEnd = new Date(now() + 86_400_000);
-    const windowStart = new Date(now() - WINDOW_DAYS * 86_400_000);
-    const allEntries = await client.listTimeEntries(windowStart, windowEnd);
+    const end = now();
+    const start = end - WINDOW_DAYS * DAY;
+    // Toast's end is exclusive. Fetch two adjacent intervals under one month,
+    // and reject inconsistent snapshots before allowing any destructive writes.
+    const allEntries = [];
+    const seen = new Set<string>();
+    for (let from = start; from < end; from += 15 * DAY) {
+      const to = Math.min(end, from + 15 * DAY);
+      const page = await client.listTimeEntries(new Date(from), new Date(to));
+      for (const entry of page) {
+        const time = Date.parse(entry.clockInAt);
+        if (!(time >= from && time < to) || seen.has(entry.guid)) throw new ToastError("bad_response");
+        seen.add(entry.guid);
+        allEntries.push(entry);
+      }
+    }
 
     // 2. Only people who worked recently are candidates; the database keeps those already in the app.
-    const activeSince = now() - ACTIVE_DAYS * 86_400_000;
+    const activeSince = end - ACTIVE_DAYS * DAY;
     const activeGuids = new Set(
       allEntries.filter((e) => Date.parse(e.clockInAt) >= activeSince).map((e) => e.employeeGuid),
     );
     const candidates = directory.filter((e) => !e.deleted && activeGuids.has(e.guid));
-    const { data: keptData, error: rosterError } = await admin.rpc("toast_apply_roster", {
+    const eligible = new Set(candidates.map((e) => e.guid));
+    const { data, error } = await admin.rpc("toast_apply_snapshot", {
+      p_lease_until: opts.leaseUntil,
+      p_from: new Date(start).toISOString(),
+      p_to: new Date(end).toISOString(),
       p_connection_id: connectionId,
       p_employees: candidates.map((e) => ({
         guid: e.guid,
@@ -111,20 +116,7 @@ export async function syncToastConnection(
         chosen_name: e.chosenName,
         email: e.email,
       })),
-    });
-    if (rosterError) throw rosterError;
-    const kept = new Set(Array.isArray(keptData) ? keptData as string[] : []);
-    result.employees = kept.size;
-    result.unmatched = candidates.length - kept.size;
-
-    // 3. Hours for the kept people only.
-    const entries = allEntries.filter((e) => kept.has(e.employeeGuid));
-    const entriesSyncedAt = new Date(now()).toISOString();
-    await upsertChunks(
-      admin,
-      "toast_time_entries",
-      entries.map((e) => ({
-        connection_id: connectionId,
+      p_entries: allEntries.filter((e) => eligible.has(e.employeeGuid)).map((e) => ({
         time_entry_guid: e.guid,
         employee_guid: e.employeeGuid,
         business_date: e.businessDate,
@@ -142,19 +134,14 @@ export async function syncToastConnection(
         cash_gratuity: e.cashGratuity,
         non_cash_gratuity: e.nonCashGratuity,
         tips_withheld: e.tipsWithheld,
-        synced_at: entriesSyncedAt,
       })),
-      "connection_id,time_entry_guid",
-    );
-    result.timeEntries = entries.length;
-
-    // Anything in the fetched window that Toast did not return again was deleted or edited out.
-    const { error: pruneError } = await admin.from("toast_time_entries").delete()
-      .eq("connection_id", connectionId)
-      .gte("clock_in_at", windowStart.toISOString())
-      .lte("clock_in_at", windowEnd.toISOString())
-      .lt("synced_at", entriesSyncedAt);
-    if (pruneError) throw pruneError;
+    });
+    if (error) throw error;
+    result.employees = data.employees;
+    result.unmatched = candidates.length - result.employees;
+    result.timeEntries = data.entries;
+    // The RPC publishes the successful status and clears the lease atomically.
+    return result;
   } catch (error) {
     result.status = "failed";
     result.errorCode = error instanceof ToastError ? error.code : "internal_error";
@@ -168,7 +155,7 @@ export async function syncToastConnection(
     status: credentialFailure ? "error" : "connected",
     last_sync_at: finishedAt,
     last_sync_status: result.status,
-    last_error: result.status === "succeeded" || !result.errorCode ? null : userFacingError(result.errorCode),
+    last_error: userFacingError(result.errorCode),
     sync_lease_until: null,
   })
     .eq("id", connectionId)

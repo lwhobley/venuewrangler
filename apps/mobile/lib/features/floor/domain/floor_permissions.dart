@@ -11,7 +11,11 @@ bool canMergeOrSplitTables(String? role) => managerShellRoles.contains(role);
 /// Message for a failed floor action. [mergeOrSplit] marks the merge/split calls, whose 42501
 /// means the role is below supervisor, or (`invalid_table_selection`) that a selected table
 /// is no longer in this venue, and whose 22023 means the selection breaks the merge rule.
-String floorActionErrorMessage(Object error, {bool mergeOrSplit = false}) {
+String floorActionErrorMessage(
+  Object error, {
+  bool mergeOrSplit = false,
+  bool assignment = false,
+}) {
   if (error is PostgrestException && error.code == '42501') {
     if (!mergeOrSplit) return "You don't have permission to change this table.";
     return error.message.contains('invalid_table_selection')
@@ -21,6 +25,15 @@ String floorActionErrorMessage(Object error, {bool mergeOrSplit = false}) {
   }
   if (mergeOrSplit && error is PostgrestException && error.code == '22023') {
     return 'Only available, unmerged tables on the same floor plan can be merged.';
+  }
+  if (assignment && error is PostgrestException) {
+    if (error.code == '23P01' || error.code == '22023') {
+      return 'This table is unavailable for that time. Choose another table.';
+    }
+    if (error.code == '23505') return 'This reservation already has a table.';
+    if (error.code == '23514') {
+      return 'Check the reservation status and table capacity.';
+    }
   }
   return 'Could not update the floor. Please try again.';
 }

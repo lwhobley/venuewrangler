@@ -14,8 +14,6 @@ function equal(actual: unknown, expected: unknown, message: string) {
 }
 
 async function fixture(opts: { missing?: boolean; client?: unknown } = {}) {
-  const upserts: Array<{ table: string; rows: Record<string, unknown>[] }> = [];
-  const deletes: Array<{ table: string; filters: Array<[string, string, unknown]> }> = [];
   const updates: Array<{ table: string; values: Record<string, unknown>; filters: Array<[string, unknown]> }> = [];
   const rpcs: Array<{ fn: string; params: Record<string, unknown> }> = [];
   const encrypted = await encryptToken("the-secret", KEY, { venueId: VENUE, provider: "toast" });
@@ -23,7 +21,7 @@ async function fixture(opts: { missing?: boolean; client?: unknown } = {}) {
     rpc: (fn: string, params: Record<string, unknown>) => {
       rpcs.push({ fn, params });
       // The database keeps only people who match someone already in the app: here, just e1.
-      return Promise.resolve({ data: ["e1"], error: null });
+      return Promise.resolve({ data: { employees: 1, entries: 1 }, error: null });
     },
     from: (table: string) => ({
       select: () => ({
@@ -45,24 +43,6 @@ async function fixture(opts: { missing?: boolean; client?: unknown } = {}) {
           }),
         }),
       }),
-      upsert: (rows: Record<string, unknown>[]) => {
-        upserts.push({ table, rows });
-        return Promise.resolve({ error: null });
-      },
-      delete: () => {
-        const filters: Array<[string, string, unknown]> = [];
-        const chain = {
-          eq: (c: string, v: unknown) => (filters.push(["eq", c, v]), chain),
-          gte: (c: string, v: unknown) => (filters.push(["gte", c, v]), chain),
-          lte: (c: string, v: unknown) => (filters.push(["lte", c, v]), chain),
-          lt: (c: string, v: unknown) => {
-            filters.push(["lt", c, v]);
-            deletes.push({ table, filters });
-            return Promise.resolve({ error: null });
-          },
-        };
-        return chain;
-      },
       update: (values: Record<string, unknown>) => {
         const filters: Array<[string, unknown]> = [];
         const chain = {
@@ -79,7 +59,7 @@ async function fixture(opts: { missing?: boolean; client?: unknown } = {}) {
       },
     }),
   };
-  return { admin, upserts, deletes, updates, rpcs };
+  return { admin, updates, rpcs };
 }
 
 const entry = (guid: string, employeeGuid: string, clockIn: string) => ({
@@ -114,13 +94,13 @@ const goodClient = {
       person("e3", "e3@example.com"),
       { ...person("e4", "e4@example.com"), deleted: true },
     ]),
-  listTimeEntries: () =>
+  listTimeEntries: (from: Date, to: Date) =>
     Promise.resolve([
       entry("t1", "e1", "2026-12-10T17:00:00.000Z"),
       entry("t2", "e2", "2026-11-20T17:00:00.000Z"),
       entry("t3", "e3", "2026-12-12T17:00:00.000Z"),
       entry("t4", "e4", "2026-12-12T17:00:00.000Z"),
-    ]),
+    ].filter((e) => Date.parse(e.clockInAt) >= +from && Date.parse(e.clockInAt) < +to)),
 };
 
 Deno.test("sync keeps only recently active people who are already in the app", async () => {
@@ -132,11 +112,11 @@ Deno.test("sync keeps only recently active people who are already in the app", a
     makeClient: () => goodClient,
   });
   equal(result, { status: "succeeded", employees: 1, unmatched: 1, timeEntries: 1, errorCode: null }, "result");
-  equal(f.rpcs.map((r) => r.fn), ["toast_apply_roster"], "roster applied");
+  equal(f.rpcs.map((r) => r.fn), ["toast_apply_snapshot"], "roster applied");
   const sent = (f.rpcs[0].params.p_employees as Array<{ guid: string }>).map((e) => e.guid);
   equal(sent, ["e1", "e3"], "only recently active, non-deleted people are even offered");
-  equal(f.upserts.map((u) => u.table), ["toast_time_entries"], "no employee directory is stored from here");
-  equal(f.upserts[0].rows.map((r) => r.employee_guid), ["e1"], "entries only for kept people");
+  equal(f.rpcs.length, 1, "one transaction");
+  equal(f.updates.length, 0, "no separate success write");
 });
 
 Deno.test("sync stores hours, wage, tips and sales, prunes the window and releases the lease", async () => {
@@ -147,7 +127,7 @@ Deno.test("sync stores hours, wage, tips and sales, prunes the window and releas
     now: () => NOW,
     makeClient: () => goodClient,
   });
-  const row = f.upserts[0].rows[0];
+  const row = (f.rpcs[0].params.p_entries as Record<string, unknown>[])[0];
   equal(row.regular_hours, 4, "hours stored");
   equal(
     [row.hourly_wage, row.cash_sales, row.non_cash_sales, row.non_cash_tips, row.non_cash_gratuity],
@@ -155,13 +135,29 @@ Deno.test("sync stores hours, wage, tips and sales, prunes the window and releas
     "wage, sales, tips and gratuity stored",
   );
   equal(Object.keys(row).some((k) => /phone|email|name/i.test(k)), false, "no personal fields on hours rows");
-  const prune = f.deletes[0];
-  equal(prune.table, "toast_time_entries", "prune table");
-  equal(prune.filters.map((x) => x.slice(0, 2).join(":")), ["eq:connection_id", "gte:clock_in_at", "lte:clock_in_at", "lt:synced_at"], "prune window");
-  const finish = f.updates[0];
-  equal(finish.values.last_sync_status, "succeeded", "status");
-  equal(finish.values.sync_lease_until, null, "lease released");
-  equal(finish.filters, [["id", "c1"], ["sync_lease_until", LEASE]], "fenced on our lease");
+  equal(f.rpcs[0].params.p_lease_until, LEASE, "lease fenced");
+  equal(f.rpcs[0].params.p_to, new Date(NOW).toISOString(), "exclusive end");
+  equal(f.rpcs[0].params.p_from, new Date(NOW - 30 * 86400000).toISOString(), "start");
+});
+
+Deno.test("second interval failure cannot publish a partial snapshot", async () => {
+  const f = await fixture();
+  const windows: number[][] = [];
+  const result = await syncToastConnection(f.admin as never, "c1", {
+    encryptionKey: KEY, leaseUntil: LEASE, now: () => NOW,
+    makeClient: () => ({
+      ...goodClient,
+      listTimeEntries: async (from, to) => {
+        windows.push([+from, +to]);
+        if (windows.length === 2) throw new ToastError("upstream_error");
+        return await goodClient.listTimeEntries(from, to);
+      },
+    }),
+  });
+  const mid = NOW - 15 * 86400000;
+  equal(windows, [[NOW - 30 * 86400000, mid], [mid, NOW]], "adjacent ranges");
+  equal(result.status, "failed", "failure");
+  equal(f.rpcs.length, 0, "no partial snapshot");
 });
 
 Deno.test("someone who stopped working is dropped: the roster call no longer includes them", async () => {
@@ -169,11 +165,11 @@ Deno.test("someone who stopped working is dropped: the roster call no longer inc
   await syncToastConnection(f.admin as never, "c1", {
     encryptionKey: KEY,
     leaseUntil: LEASE,
-    now: () => NOW + 30 * 86_400_000,
+    now: () => NOW + 20 * 86_400_000,
     makeClient: () => ({
       listEmployees: goodClient.listEmployees,
       // Everyone's last shift is now more than 21 days old.
-      listTimeEntries: () => Promise.resolve([entry("t1", "e1", "2026-12-10T17:00:00.000Z")]),
+      listTimeEntries: goodClient.listTimeEntries,
     }),
   });
   equal(f.rpcs[0].params.p_employees, [], "nobody is offered, so the database removes them all");
@@ -183,7 +179,7 @@ Deno.test("sync fails without a matching lease and writes nothing", async () => 
   const f = await fixture({ missing: true });
   const result = await syncToastConnection(f.admin as never, "c1", { encryptionKey: KEY, leaseUntil: LEASE, now: () => NOW, makeClient: () => goodClient });
   equal(result.errorCode, "not_found", "not found");
-  equal(f.upserts.length + f.updates.length, 0, "nothing written");
+  equal(f.rpcs.length + f.updates.length, 0, "nothing written");
 });
 
 Deno.test("a credential failure marks the connection as needing attention and skips the prune", async () => {
@@ -199,7 +195,7 @@ Deno.test("a credential failure marks the connection as needing attention and sk
   });
   equal(result.status, "failed", "failed");
   equal(result.errorCode, "invalid_credentials", "code");
-  equal(f.deletes.length, 0, "no prune after a failure");
+  equal(f.rpcs.length, 0, "no prune after a failure");
   equal(f.updates[0].values.status, "error", "needs attention");
   equal(typeof f.updates[0].values.last_error, "string", "message for the manager");
   equal(f.updates[0].values.sync_lease_until, null, "lease released");
@@ -218,5 +214,5 @@ Deno.test("a transient failure keeps the connection connected", async () => {
   });
   equal(f.updates[0].values.status, "connected", "still connected");
   equal(f.updates[0].values.last_sync_status, "failed", "failed");
-  equal(f.deletes.length, 0, "no prune after a failure");
+  equal(f.rpcs.length, 0, "no prune after a failure");
 });
