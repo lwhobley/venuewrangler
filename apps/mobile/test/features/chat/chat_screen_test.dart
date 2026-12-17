@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:venuewrangler_mobile/core/auth/auth_providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -27,6 +29,10 @@ class _FakeChatRepository implements ChatRepository {
   String? dmStartedWith;
   bool sendMessageCalled = false;
   String? lastSentText;
+  final sentRequestIds = <String?>[];
+
+  /// Thrown by [sendMessage] when set, after the attempt is recorded.
+  Object? sendError;
   final List<String> markedReadConversationIds = [];
 
   @override
@@ -47,12 +53,15 @@ class _FakeChatRepository implements ChatRepository {
 
   @override
   Future<ChatMessage> sendMessage({
+    String? requestId,
     required String conversationId,
     required String text,
     String? attachmentPath,
   }) async {
     sendMessageCalled = true;
     lastSentText = text;
+    sentRequestIds.add(requestId);
+    if (sendError != null) throw sendError!;
     final msg = ChatMessage(
       id: 'msg-new-1',
       organizationId: 'org-1',
@@ -260,6 +269,83 @@ void main() {
 
     expect(find.text('Mia Manager'), findsOneWidget);
     expect(find.text('Direct Message'), findsNothing);
+  });
+
+  testWidgets(
+      'resending a draft after a failure reuses its request ID; the next '
+      'message gets a new one', (tester) async {
+    final fakeRepo = _FakeChatRepository(
+      initialConversations: [
+        Conversation(
+          id: 'conv-1',
+          organizationId: 'org-1',
+          venueId: 'venue-1',
+          type: 'all_staff',
+          name: 'All Staff',
+          createdAt: DateTime(2026),
+          updatedAt: DateTime(2026),
+        ),
+      ],
+    )..sendError = TimeoutException('Response lost');
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          currentUserIdProvider.overrideWithValue('user-1'),
+          activeVenueProvider.overrideWith((ref) => testVenue),
+          chatRepositoryProvider.overrideWithValue(fakeRepo),
+        ],
+        child: const MaterialApp(home: ChatScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('All Staff'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), 'On my way');
+    await tester.tap(find.byIcon(Icons.send));
+    await tester.pumpAndSettle();
+    // The draft is kept, so sending it again is the same request.
+    expect(find.text('Message not sent. Please try again.'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'On my way'), findsOneWidget);
+
+    // The error message covers the send button until it is dismissed.
+    Future<void> clearSnackBars() async {
+      tester
+          .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger))
+          .clearSnackBars();
+      await tester.pumpAndSettle();
+    }
+
+    await clearSnackBars();
+    fakeRepo.sendError = null;
+    await tester.tap(find.byIcon(Icons.send));
+    await tester.pumpAndSettle();
+    expect(fakeRepo.sentRequestIds, hasLength(2));
+    expect(fakeRepo.sentRequestIds.first, isNotNull);
+    expect(fakeRepo.sentRequestIds.last, fakeRepo.sentRequestIds.first);
+
+    // Sent: the same words typed again are a new message.
+    await tester.enterText(find.byType(TextField), 'On my way');
+    await tester.tap(find.byIcon(Icons.send));
+    await tester.pumpAndSettle();
+    expect(fakeRepo.sentRequestIds, hasLength(3));
+    expect(fakeRepo.sentRequestIds.last, isNotNull);
+    expect(
+      fakeRepo.sentRequestIds.last,
+      isNot(fakeRepo.sentRequestIds.first),
+    );
+
+    // A draft rewritten after a failure is a different message too.
+    fakeRepo.sendError = TimeoutException('Response lost');
+    await tester.enterText(find.byType(TextField), 'Running late');
+    await tester.tap(find.byIcon(Icons.send));
+    await tester.pumpAndSettle();
+    await clearSnackBars();
+    await tester.enterText(find.byType(TextField), 'Running very late');
+    await tester.tap(find.byIcon(Icons.send));
+    await tester.pumpAndSettle();
+    expect(fakeRepo.sentRequestIds, hasLength(5));
+    expect(fakeRepo.sentRequestIds[4], isNot(fakeRepo.sentRequestIds[3]));
   });
   testWidgets('a long thread opens on its newest message', (tester) async {
     final fakeRepo = _FakeChatRepository(

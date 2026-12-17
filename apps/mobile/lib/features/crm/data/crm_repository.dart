@@ -16,6 +16,7 @@ abstract class CrmRepository {
     int limit = 100,
   });
   Future<CrmLead> createLead({
+    String? requestId,
     required String venueId,
     required String fullName,
     String? email,
@@ -30,7 +31,12 @@ abstract class CrmRepository {
   });
 
   Future<List<CrmNote>> getNotes({required String leadId});
-  Future<void> addNote({required String leadId, required String text});
+  Future<void> addNote({
+    String? requestId,
+    required String venueId,
+    required String leadId,
+    required String text,
+  });
 
   Future<List<CrmActivityLogEntry>> getActivity({
     required String leadId,
@@ -39,6 +45,7 @@ abstract class CrmRepository {
 
   Future<List<CrmBeo>> getBeos({required String venueId, int limit = 100});
   Future<CrmBeo> createBeo({
+    String? requestId,
     required String venueId,
     String? leadId,
     required String eventName,
@@ -127,6 +134,7 @@ class SupabaseCrmRepository implements CrmRepository {
 
   @override
   Future<CrmLead> createLead({
+    String? requestId,
     required String venueId,
     required String fullName,
     String? email,
@@ -135,20 +143,21 @@ class SupabaseCrmRepository implements CrmRepository {
     String? source,
     int? estimatedValueCents,
   }) async {
-    final response = await _client
-        .from('crm_leads')
-        .insert({
-          'venue_id': venueId,
-          'full_name': fullName,
-          if (email != null) 'email': email,
-          if (phone != null) 'phone': phone,
-          if (company != null) 'company': company,
-          if (source != null) 'source': source,
-          if (estimatedValueCents != null)
-            'estimated_value_cents': estimatedValueCents,
-        })
-        .select()
-        .single();
+    final response = await createVenueRow(
+      _client,
+      'crm_leads',
+      {
+        'venue_id': venueId,
+        'full_name': fullName,
+        if (email != null) 'email': email,
+        if (phone != null) 'phone': phone,
+        if (company != null) 'company': company,
+        if (source != null) 'source': source,
+        if (estimatedValueCents != null)
+          'estimated_value_cents': estimatedValueCents,
+      },
+      requestId: requestId,
+    );
     return CrmLead.fromJson(response);
   }
 
@@ -185,8 +194,18 @@ class SupabaseCrmRepository implements CrmRepository {
   }
 
   @override
-  Future<void> addNote({required String leadId, required String text}) async {
-    await _client.from('crm_notes').insert({'lead_id': leadId, 'text': text});
+  Future<void> addNote({
+    String? requestId,
+    required String venueId,
+    required String leadId,
+    required String text,
+  }) async {
+    await createVenueRow(
+      _client,
+      'crm_notes',
+      {'venue_id': venueId, 'lead_id': leadId, 'text': text},
+      requestId: requestId,
+    );
   }
 
   @override
@@ -223,6 +242,7 @@ class SupabaseCrmRepository implements CrmRepository {
 
   @override
   Future<CrmBeo> createBeo({
+    String? requestId,
     required String venueId,
     String? leadId,
     required String eventName,
@@ -230,19 +250,20 @@ class SupabaseCrmRepository implements CrmRepository {
     int? guestCount,
     String? venueSpace,
   }) async {
-    final response = await _client
-        .from('crm_beos')
-        .insert({
-          'venue_id': venueId,
-          if (leadId != null) 'lead_id': leadId,
-          'event_name': eventName,
-          if (eventDate != null)
-            'event_date': eventDate.toUtc().toIso8601String(),
-          if (guestCount != null) 'guest_count': guestCount,
-          if (venueSpace != null) 'venue_space': venueSpace,
-        })
-        .select()
-        .single();
+    final response = await createVenueRow(
+      _client,
+      'crm_beos',
+      {
+        'venue_id': venueId,
+        if (leadId != null) 'lead_id': leadId,
+        'event_name': eventName,
+        if (eventDate != null)
+          'event_date': eventDate.toUtc().toIso8601String(),
+        if (guestCount != null) 'guest_count': guestCount,
+        if (venueSpace != null) 'venue_space': venueSpace,
+      },
+      requestId: requestId,
+    );
     return CrmBeo.fromJson(response);
   }
 

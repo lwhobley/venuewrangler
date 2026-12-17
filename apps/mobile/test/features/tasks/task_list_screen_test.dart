@@ -44,14 +44,22 @@ class _FakeTasksRepository implements TasksRepository {
 
   @override
   Future<void> createTask({
+    String? requestId,
     required String venueId,
     required String title,
     String? description,
     DateTime? dueAt,
     String? assignedTo,
   }) async {
+    createRequestIds.add(requestId);
+    if (createError != null) throw createError!;
     lastCreatedTitle = title;
   }
+
+  final createRequestIds = <String?>[];
+
+  /// Thrown by [createTask] when set, after the attempt is recorded.
+  Object? createError;
 
   @override
   Future<void> updateStatus(String taskId, TaskStatus status) async {
@@ -231,6 +239,36 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(fakeRepo.lastCreatedTitle, 'New task title');
+  });
+
+  testWidgets('retrying a failed task reuses its request ID', (tester) async {
+    final fakeRepo = _FakeTasksRepository([])
+      ..createError = const SocketException('network unreachable');
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: baseOverrides(fakeRepo),
+        child: const MaterialApp(home: TaskListScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(FloatingActionButton));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'New task title');
+    await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+    await tester.pumpAndSettle();
+    // The dialog stays open with what was typed, so the retry is the same request.
+    expect(find.text('New task'), findsOneWidget);
+    fakeRepo.createError = null;
+    await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('New task'), findsNothing);
+    expect(fakeRepo.lastCreatedTitle, 'New task title');
+    expect(fakeRepo.createRequestIds, hasLength(2));
+    expect(fakeRepo.createRequestIds.first, isNotNull);
+    expect(fakeRepo.createRequestIds.last, fakeRepo.createRequestIds.first);
   });
 
   group('offline queue is scoped to the signed-in user', () {

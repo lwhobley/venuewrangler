@@ -6,6 +6,7 @@ import '../../venues/application/venue_clock.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../../core/theme/app_radii.dart';
 import '../application/chat_providers.dart';
@@ -206,6 +207,11 @@ class _ChatThreadView extends ConsumerStatefulWidget {
 class _ChatThreadViewState extends ConsumerState<_ChatThreadView> {
   final _textCtrl = TextEditingController();
   bool _sending = false;
+
+  /// The text last sent and the row id it went under, kept until a send succeeds. Sending
+  /// the same text again reuses the id, so a message whose reply was lost is not posted twice.
+  String? _draftText;
+  String? _draftRequestId;
   StreamSubscription<void>? _messageChanges;
 
   @override
@@ -325,11 +331,18 @@ class _ChatThreadViewState extends ConsumerState<_ChatThreadView> {
     if (_sending) return;
     final text = _textCtrl.text.trim();
     if (text.isEmpty) return;
+    if (text != _draftText) {
+      _draftText = text;
+      _draftRequestId = const Uuid().v4();
+    }
     setState(() => _sending = true);
     try {
-      await ref
-          .read(chatRepositoryProvider)
-          .sendMessage(conversationId: widget.conversationId, text: text);
+      await ref.read(chatRepositoryProvider).sendMessage(
+            requestId: _draftRequestId,
+            conversationId: widget.conversationId,
+            text: text,
+          );
+      _draftText = null;
       if (!mounted) return;
       _textCtrl.clear();
       ref.invalidate(conversationMessagesProvider(widget.conversationId));

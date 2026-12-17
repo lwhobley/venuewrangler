@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../../core/auth/auth_providers.dart';
 import '../../../core/theme/ops_colors.dart';
@@ -316,6 +317,7 @@ class _ScheduleTimelineScreenState
     required DateTime start,
   }) async {
     if (!ensureSupported(context, _clock)) return;
+    final requestId = const Uuid().v4();
     final result = await _showShiftForm(
       title: 'Add shift',
       confirmLabel: 'Add',
@@ -342,6 +344,7 @@ class _ScheduleTimelineScreenState
     if (!mounted) return;
     try {
       await ref.read(schedulesRepositoryProvider).createShift(
+            requestId: requestId,
             venueId: venueId,
             staffId: result.staffId,
             roleLabel: result.role.isEmpty ? null : result.role,

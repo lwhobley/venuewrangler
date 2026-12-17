@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../../core/errors/app_error.dart';
 import '../../../core/widgets/tab_shortcuts.dart';
@@ -182,6 +183,7 @@ class ScheduleListScreen extends ConsumerWidget {
       );
 
     final roleLabelController = TextEditingController(text: prefillRoleLabel);
+    final requestId = const Uuid().v4();
     final matches = people
         .where(
           (m) =>
@@ -326,6 +328,7 @@ class ScheduleListScreen extends ConsumerWidget {
 
     try {
       await container.read(schedulesRepositoryProvider).createShift(
+            requestId: requestId,
             venueId: venueId,
             staffId: staffId,
             roleLabel: roleLabel.isEmpty ? null : roleLabel,
@@ -505,6 +508,9 @@ Map<String, String> _rosterNames(WidgetRef ref, String venueId) {
   };
 }
 
+/// Shifts with a swap request being sent, so a second tap does not request another.
+final _requestingSwapShiftIds = <String>{};
+
 class _ShiftTile extends ConsumerWidget {
   const _ShiftTile({
     required this.shift,
@@ -553,6 +559,7 @@ class _ShiftTile extends ConsumerWidget {
 
   Future<void> _requestSwap(BuildContext context, WidgetRef ref) async {
     final container = ProviderScope.containerOf(context, listen: false);
+    if (!_requestingSwapShiftIds.add(shift.id)) return;
     try {
       await container
           .read(schedulesRepositoryProvider)
@@ -580,6 +587,8 @@ class _ShiftTile extends ConsumerWidget {
           content: Text('Something went wrong. Please try again.'),
         ),
       );
+    } finally {
+      _requestingSwapShiftIds.remove(shift.id);
     }
   }
 
@@ -635,7 +644,8 @@ bool coversRole(
   );
 }
 
-/// Swaps with an approve or take request in flight, so a second tap does not send it again.
+/// Swaps with an approve, take, reject, withdraw or cancel request in flight, so a second tap
+/// does not send it again.
 final _busySwapIds = <String>{};
 
 class _SwapTile extends ConsumerWidget {
@@ -816,6 +826,7 @@ class _SwapTile extends ConsumerWidget {
     required bool withdraw,
   }) async {
     final container = ProviderScope.containerOf(context, listen: false);
+    if (!_busySwapIds.add(swap.id)) return;
     try {
       await container.read(schedulesRepositoryProvider).reopenSwap(swap.id);
       container.invalidate(shiftSwapsForVenueProvider(swap.venueId));
@@ -836,6 +847,8 @@ class _SwapTile extends ConsumerWidget {
           content: Text('Something went wrong. Please try again.'),
         ),
       );
+    } finally {
+      _busySwapIds.remove(swap.id);
     }
   }
 
@@ -897,6 +910,7 @@ class _SwapTile extends ConsumerWidget {
 
   Future<void> _cancel(BuildContext context, WidgetRef ref) async {
     final container = ProviderScope.containerOf(context, listen: false);
+    if (!_busySwapIds.add(swap.id)) return;
     try {
       await container.read(schedulesRepositoryProvider).cancelSwap(swap.id);
       container.invalidate(shiftSwapsForVenueProvider(swap.venueId));
@@ -907,6 +921,8 @@ class _SwapTile extends ConsumerWidget {
           content: Text('Something went wrong. Please try again.'),
         ),
       );
+    } finally {
+      _busySwapIds.remove(swap.id);
     }
   }
 }

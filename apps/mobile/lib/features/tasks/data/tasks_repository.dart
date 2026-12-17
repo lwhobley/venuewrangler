@@ -1,6 +1,7 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/network/paged_rows.dart';
+import '../../../core/network/retry_created_row.dart';
 import '../domain/operational_task.dart';
 
 /// As with the other Phase 2 repositories, authorization is enforced entirely by Postgres
@@ -13,6 +14,7 @@ abstract interface class TasksRepository {
   Future<List<OperationalTask>> fetchTasksForVenue(String venueId);
 
   Future<void> createTask({
+    String? requestId,
     required String venueId,
     required String title,
     String? description,
@@ -54,25 +56,35 @@ class SupabaseTasksRepository implements TasksRepository {
           .range(from, to),
     );
 
-    return rows.map(OperationalTask.fromJson).toList(growable: false);
+    // Skip unknown-status rows instead of failing the entire list.
+    return rows
+        .map(OperationalTask.tryFromJson)
+        .whereType<OperationalTask>()
+        .toList(growable: false);
   }
 
   @override
   Future<void> createTask({
+    String? requestId,
     required String venueId,
     required String title,
     String? description,
     DateTime? dueAt,
     String? assignedTo,
   }) async {
-    await _client.from('operational_tasks').insert({
-      'venue_id': venueId,
-      'title': title,
-      if (description != null && description.isNotEmpty)
-        'description': description,
-      if (dueAt != null) 'due_at': dueAt.toUtc().toIso8601String(),
-      if (assignedTo != null) 'assigned_to': assignedTo,
-    });
+    await createVenueRow(
+      _client,
+      'operational_tasks',
+      {
+        'venue_id': venueId,
+        'title': title,
+        if (description != null && description.isNotEmpty)
+          'description': description,
+        if (dueAt != null) 'due_at': dueAt.toUtc().toIso8601String(),
+        if (assignedTo != null) 'assigned_to': assignedTo,
+      },
+      requestId: requestId,
+    );
   }
 
   @override

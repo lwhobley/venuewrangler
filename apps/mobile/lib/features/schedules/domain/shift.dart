@@ -73,6 +73,16 @@ class Shift {
         status: ShiftStatus.fromDb(json['status'] as String),
       );
 
+  /// Parses a shift row, or returns null when its status is unknown so one row from a newer
+  /// server cannot fail the whole schedule.
+  static Shift? tryFromJson(Map<String, dynamic> json) {
+    try {
+      return Shift.fromJson(json);
+    } on ArgumentError {
+      return null;
+    }
+  }
+
   @override
   bool operator ==(Object other) => other is Shift && other.id == id;
 
@@ -137,4 +147,14 @@ class ShiftSwap {
         status: ShiftSwapStatus.fromDb(json['status'] as String),
         acceptedBy: json['accepted_by'] as String?,
       );
+
+  /// Parses a swap row, or returns null when its status is unknown so one row from a newer
+  /// server cannot fail the whole list.
+  static ShiftSwap? tryFromJson(Map<String, dynamic> json) {
+    try {
+      return ShiftSwap.fromJson(json);
+    } on ArgumentError {
+      return null;
+    }
+  }
 }

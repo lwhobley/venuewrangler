@@ -140,4 +140,14 @@ class StaffRequest {
         createdAt: DateTime.parse(json['created_at'] as String),
         updatedAt: DateTime.parse(json['updated_at'] as String),
       );
+
+  /// Parses a request row, or returns null when its kind or status is unknown so one row
+  /// from a newer server cannot fail the whole list.
+  static StaffRequest? tryFromJson(Map<String, dynamic> json) {
+    try {
+      return StaffRequest.fromJson(json);
+    } on ArgumentError {
+      return null;
+    }
+  }
 }

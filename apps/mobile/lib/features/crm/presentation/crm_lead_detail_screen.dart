@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:uuid/uuid.dart';
 
+import '../../../core/widgets/dialog_save_button.dart';
 import '../../../core/widgets/show_dialog_disposing.dart';
 import '../../venues/application/venue_clock.dart';
 import '../application/crm_providers.dart';
@@ -108,7 +110,8 @@ class CrmLeadDetailScreen extends ConsumerWidget {
   Future<void> _showAddNoteDialog(BuildContext context, WidgetRef ref) async {
     final container = ProviderScope.containerOf(context, listen: false);
     final controller = TextEditingController();
-    final text = await showDialogDisposing<String>(
+    final requestId = const Uuid().v4();
+    await showDialogDisposing<bool>(
       disposables: [controller],
       context: context,
       builder: (context) => AlertDialog(
@@ -120,31 +123,24 @@ class CrmLeadDetailScreen extends ConsumerWidget {
             onPressed: () => Navigator.of(context).pop(),
             child: const Text('Cancel'),
           ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(controller.text.trim()),
-            child: const Text('Add'),
+          DialogSaveButton(
+            label: 'Add',
+            validate: () =>
+                controller.text.trim().isEmpty ? 'Note is required' : null,
+            save: () async {
+              await container.read(crmRepositoryProvider).addNote(
+                    requestId: requestId,
+                    venueId: lead.venueId,
+                    leadId: lead.id,
+                    text: controller.text.trim(),
+                  );
+              container.invalidate(crmNotesProvider(lead.id));
+              container.invalidate(crmActivityProvider(lead.id));
+            },
           ),
         ],
       ),
     );
-
-    if (text == null || text.isEmpty || !context.mounted) return;
-
-    try {
-      await container
-          .read(crmRepositoryProvider)
-          .addNote(leadId: lead.id, text: text);
-      container.invalidate(crmNotesProvider(lead.id));
-      container.invalidate(crmActivityProvider(lead.id));
-    } catch (_) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Could not add note. Please try again.'),
-          ),
-        );
-      }
-    }
   }
 }
 

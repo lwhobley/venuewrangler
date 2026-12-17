@@ -76,6 +76,16 @@ class OperationalTask {
         updatedAt: DateTime.parse(json['updated_at'] as String),
       );
 
+  /// Parses a task row, or returns null when its status is unknown so one row from a newer
+  /// server cannot fail the whole list.
+  static OperationalTask? tryFromJson(Map<String, dynamic> json) {
+    try {
+      return OperationalTask.fromJson(json);
+    } on ArgumentError {
+      return null;
+    }
+  }
+
   @override
   bool operator ==(Object other) => other is OperationalTask && other.id == id;
 

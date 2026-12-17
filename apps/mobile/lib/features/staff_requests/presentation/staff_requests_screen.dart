@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../../core/auth/auth_providers.dart';
 import '../../../core/theme/ops_colors.dart';
@@ -328,6 +329,7 @@ class _CreateStaffRequestDialogState
   StaffRequestKind _kind = StaffRequestKind.timeOff;
   final _titleController = TextEditingController();
   final _detailsController = TextEditingController();
+  final _requestId = const Uuid().v4();
   DateTime? _startDate;
   DateTime? _endDate;
   String? _selectedShiftId;
@@ -373,6 +375,7 @@ class _CreateStaffRequestDialogState
     setState(() => _submitting = true);
     try {
       await ref.read(staffRequestsRepositoryProvider).createRequest(
+            requestId: _requestId,
             venueId: widget.venueId,
             kind: _kind,
             title: _titleController.text.trim(),

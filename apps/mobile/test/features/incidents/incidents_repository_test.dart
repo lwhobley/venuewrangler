@@ -56,4 +56,32 @@ void main() {
       );
     }
   });
+
+  test(
+      'an incident with a severity or status this app does not know is left '
+      'out of the list', () async {
+    final client = SupabaseClient(
+      'https://incidents.test',
+      'public-test-key',
+      httpClient: MockClient(
+        (r) async => http.Response(
+          jsonEncode([
+            _row(0),
+            {..._row(1), 'status': 'escalated'},
+            {..._row(2), 'severity': 'catastrophic'},
+            _row(3),
+          ]),
+          200,
+          request: r,
+          headers: {'content-type': 'application/json'},
+        ),
+      ),
+    );
+    addTearDown(client.dispose);
+
+    final incidents = await SupabaseIncidentsRepository(client)
+        .fetchIncidentsForVenue('venue-1');
+
+    expect(incidents.map((i) => i.id), ['incident-0', 'incident-3']);
+  });
 }

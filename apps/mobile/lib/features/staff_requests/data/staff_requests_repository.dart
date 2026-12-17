@@ -2,6 +2,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/errors/unapplied_update.dart';
 import '../../../core/network/paged_rows.dart';
+import '../../../core/network/retry_created_row.dart';
 
 import '../domain/staff_request.dart';
 
@@ -9,6 +10,7 @@ abstract interface class StaffRequestsRepository {
   Future<List<StaffRequest>> fetchRequestsForVenue(String venueId);
 
   Future<void> createRequest({
+    String? requestId,
     required String venueId,
     required StaffRequestKind kind,
     required String title,
@@ -45,11 +47,16 @@ class SupabaseStaffRequestsRepository implements StaffRequestsRepository {
           .range(from, to),
     );
 
-    return rows.map(StaffRequest.fromJson).toList(growable: false);
+    // Skip unknown kind/status rows instead of failing the entire list.
+    return rows
+        .map(StaffRequest.tryFromJson)
+        .whereType<StaffRequest>()
+        .toList(growable: false);
   }
 
   @override
   Future<void> createRequest({
+    String? requestId,
     required String venueId,
     required StaffRequestKind kind,
     required String title,
@@ -59,17 +66,22 @@ class SupabaseStaffRequestsRepository implements StaffRequestsRepository {
     String? requestedRangeEnd,
     String? requestedShiftId,
   }) async {
-    await _client.from('staff_requests').insert({
-      'venue_id': venueId,
-      'kind': kind.toDb(),
-      'title': title,
-      'details': details,
-      if (requestedForDate != null) 'requested_for_date': requestedForDate,
-      if (requestedRangeStart != null)
-        'requested_range_start': requestedRangeStart,
-      if (requestedRangeEnd != null) 'requested_range_end': requestedRangeEnd,
-      if (requestedShiftId != null) 'requested_shift_id': requestedShiftId,
-    });
+    await createVenueRow(
+      _client,
+      'staff_requests',
+      {
+        'venue_id': venueId,
+        'kind': kind.toDb(),
+        'title': title,
+        'details': details,
+        if (requestedForDate != null) 'requested_for_date': requestedForDate,
+        if (requestedRangeStart != null)
+          'requested_range_start': requestedRangeStart,
+        if (requestedRangeEnd != null) 'requested_range_end': requestedRangeEnd,
+        if (requestedShiftId != null) 'requested_shift_id': requestedShiftId,
+      },
+      requestId: requestId,
+    );
   }
 
   @override

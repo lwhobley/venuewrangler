@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../../core/auth/auth_providers.dart';
 import '../../../core/offline/offline_queue_providers.dart';
@@ -70,6 +71,7 @@ class _TaskBoardScreenState extends ConsumerState<TaskBoardScreen> {
 
   Future<void> _create(String venueId) async {
     final container = ProviderScope.containerOf(context, listen: false);
+    final requestId = const Uuid().v4();
     final result = await showModalBottomSheet<_NewTask>(
       context: context,
       isScrollControlled: true,
@@ -85,6 +87,7 @@ class _TaskBoardScreenState extends ConsumerState<TaskBoardScreen> {
     final messenger = ScaffoldMessenger.of(context);
     try {
       await container.read(tasksRepositoryProvider).createTask(
+            requestId: requestId,
             venueId: venueId,
             title: result.title,
             description: result.description,

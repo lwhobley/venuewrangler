@@ -17,13 +17,23 @@ class StaffAvatar extends ConsumerWidget {
     required this.profileKey,
     required this.name,
     this.radius = 24,
+    this.fromVenuePhotos = false,
   });
   final StaffProfileKey profileKey;
   final String name;
   final double radius;
+
+  /// Set where many people are listed: the photo then comes from the venue's one batched load
+  /// rather than a load per avatar.
+  final bool fromVenuePhotos;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final photo = ref.watch(staffPhotoProvider(profileKey)).valueOrNull;
+    final photo = fromVenuePhotos
+        ? ref.watch(
+            staffPhotosForVenueProvider(profileKey.venueId)
+                .select((photos) => photos.valueOrNull?[profileKey.userId]),
+          )
+        : ref.watch(staffPhotoProvider(profileKey)).valueOrNull;
     final initials = name
         .trim()
         .split(RegExp(r'\s+'))
@@ -115,6 +125,7 @@ class _ProfilePhotoButtonState extends ConsumerState<ProfilePhotoButton> {
           .uploadPhoto(widget.profileKey, widget.organizationId, path);
       if (!mounted) return;
       ref.invalidate(staffPhotoProvider(widget.profileKey));
+      ref.invalidate(staffPhotosForVenueProvider(widget.profileKey.venueId));
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Profile photo updated.')),
       );

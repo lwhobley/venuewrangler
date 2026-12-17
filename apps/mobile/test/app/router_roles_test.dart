@@ -457,5 +457,41 @@ void main() {
       }
       expect(location(manager), '/wrangler');
     });
+
+    for (final path in ['/integrations/toast', '/integrations/toast/sales']) {
+      testWidgets('supervisors cannot open $path', (tester) async {
+        final supervisor = containerFor(
+          role: () async => 'supervisor',
+          activeVenue: venue,
+          organizations: [org],
+        );
+        await pumpApp(tester, supervisor);
+        supervisor.read(routerProvider).go(path);
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        expect(location(supervisor), '/');
+      });
+
+      for (final role in [
+        'venue_manager',
+        'organization_admin',
+        'organization_owner',
+      ]) {
+        testWidgets('$role reaches $path', (tester) async {
+          final manager = containerFor(
+            role: () async => role,
+            activeVenue: venue,
+            organizations: [org],
+          );
+          await pumpApp(tester, manager);
+          manager.read(routerProvider).go(path);
+          for (var i = 0; i < 6; i++) {
+            await tester.pump(const Duration(milliseconds: 100));
+          }
+          expect(location(manager), path);
+        });
+      }
+    }
   });
 }

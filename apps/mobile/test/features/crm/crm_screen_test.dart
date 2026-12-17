@@ -30,6 +30,10 @@ class _FakeCrmRepository implements CrmRepository {
   final leadStatuses = <String>[];
   final beoStatuses = <String>[];
   final chargeRequestIds = <String?>[];
+  final leadRequestIds = <String?>[];
+  final noteRequestIds = <String?>[];
+  final beoRequestIds = <String?>[];
+  final contractStatuses = <String>[];
   Future<void> Function()? pending;
 
   @override
@@ -42,6 +46,7 @@ class _FakeCrmRepository implements CrmRepository {
 
   @override
   Future<CrmLead> createLead({
+    String? requestId,
     required String venueId,
     required String fullName,
     String? email,
@@ -49,8 +54,18 @@ class _FakeCrmRepository implements CrmRepository {
     String? company,
     String? source,
     int? estimatedValueCents,
-  }) =>
-      throw UnimplementedError();
+  }) async {
+    leadRequestIds.add(requestId);
+    await pending?.call();
+    return CrmLead(
+      id: requestId ?? 'lead-new',
+      venueId: venueId,
+      fullName: fullName,
+      status: 'new',
+      createdAt: DateTime.utc(2026, 10, 7),
+      updatedAt: DateTime.utc(2026, 10, 7),
+    );
+  }
 
   @override
   Future<void> updateLeadStatus({
@@ -65,8 +80,15 @@ class _FakeCrmRepository implements CrmRepository {
   Future<List<CrmNote>> getNotes({required String leadId}) async => notes;
 
   @override
-  Future<void> addNote({required String leadId, required String text}) =>
-      throw UnimplementedError();
+  Future<void> addNote({
+    String? requestId,
+    required String venueId,
+    required String leadId,
+    required String text,
+  }) async {
+    noteRequestIds.add(requestId);
+    await pending?.call();
+  }
 
   @override
   Future<List<CrmActivityLogEntry>> getActivity({
@@ -84,14 +106,25 @@ class _FakeCrmRepository implements CrmRepository {
 
   @override
   Future<CrmBeo> createBeo({
+    String? requestId,
     required String venueId,
     String? leadId,
     required String eventName,
     DateTime? eventDate,
     int? guestCount,
     String? venueSpace,
-  }) =>
-      throw UnimplementedError();
+  }) async {
+    beoRequestIds.add(requestId);
+    await pending?.call();
+    return CrmBeo(
+      id: requestId ?? 'beo-new',
+      venueId: venueId,
+      eventName: eventName,
+      status: 'draft',
+      createdAt: DateTime.utc(2026, 10, 7),
+      updatedAt: DateTime.utc(2026, 10, 7),
+    );
+  }
 
   @override
   Future<void> updateBeoStatus({
@@ -144,8 +177,10 @@ class _FakeCrmRepository implements CrmRepository {
   Future<void> updateContractStatus({
     required String contractId,
     required String status,
-  }) =>
-      throw UnimplementedError();
+  }) async {
+    contractStatuses.add(status);
+    await pending?.call();
+  }
 
   @override
   Future<void> recordContractSignature({
@@ -462,9 +497,103 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Create'));
     await tester.pumpAndSettle();
 
-    // Refused before the repository is asked (its createBeo would throw).
+    // Refused before the repository is asked.
     expect(find.text(springForwardGapMessage), findsOneWidget);
     expect(find.text('New BEO'), findsOneWidget);
+    expect(repo.beoRequestIds, isEmpty);
+  });
+
+  testWidgets(
+      'a contract status picked while another is being saved is not sent',
+      (tester) async {
+    final inFlight = Completer<void>();
+    final repo = _FakeCrmRepository()
+      ..contracts = [
+        CrmContract(
+          id: 'contract-1',
+          venueId: testVenue.id,
+          contractNumber: 'CT-1',
+          status: 'sent',
+          createdAt: DateTime.utc(2026, 10, 7),
+          updatedAt: DateTime.utc(2026, 10, 7),
+        ),
+      ]
+      ..pending = () => inFlight.future;
+    await pumpCrm(tester, repo);
+    await tester.tap(find.text('Contracts'));
+    await tester.pumpAndSettle();
+
+    Future<void> chooseStatus(String status) async {
+      await tester.tap(find.byType(PopupMenuButton<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(status).last);
+      await tester.pumpAndSettle();
+    }
+
+    await chooseStatus('viewed');
+    await chooseStatus('cancelled');
+    expect(repo.contractStatuses, ['viewed']);
+
+    // The menu works again after a success, and after a failure.
+    inFlight.complete();
+    await tester.pumpAndSettle();
+    repo.pending = () async => throw TimeoutException('Response lost');
+    await chooseStatus('viewed');
+    expect(find.text('Could not update contract status.'), findsOneWidget);
+    repo.pending = null;
+    await chooseStatus('viewed');
+    expect(repo.contractStatuses, ['viewed', 'viewed', 'viewed']);
+  });
+
+  testWidgets('retrying a failed lead reuses its request ID', (tester) async {
+    final repo = _FakeCrmRepository()
+      ..pending = () async => throw TimeoutException('Response lost');
+    await pumpCrm(tester, repo);
+    await tester.tap(find.byIcon(Icons.person_add_alt_1_outlined));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Full name'),
+      'Pat Client',
+    );
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+    await tester.pumpAndSettle();
+    // The form stays open with what was typed, so the retry is the same request.
+    expect(find.text('New lead'), findsOneWidget);
+    repo.pending = null;
+    await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('New lead'), findsNothing);
+    expect(repo.leadRequestIds, hasLength(2));
+    expect(repo.leadRequestIds.first, isNotNull);
+    expect(repo.leadRequestIds.last, repo.leadRequestIds.first);
+  });
+
+  testWidgets('retrying a failed BEO reuses its request ID', (tester) async {
+    final repo = _FakeCrmRepository()
+      ..pending = () async => throw TimeoutException('Response lost');
+    await pumpCrm(tester, repo);
+    await tester.tap(find.text('BEOs'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.event_note_outlined));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Event name'),
+      'Gala',
+    );
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+    await tester.pumpAndSettle();
+    expect(find.text('New BEO'), findsOneWidget);
+    repo.pending = null;
+    await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('New BEO'), findsNothing);
+    expect(repo.beoRequestIds, hasLength(2));
+    expect(repo.beoRequestIds.first, isNotNull);
+    expect(repo.beoRequestIds.last, repo.beoRequestIds.first);
   });
 
   testWidgets('a second tap on Confirm while the first is in flight is ignored',
@@ -579,6 +708,29 @@ void main() {
       await tester.pumpAndSettle();
       await chooseStatus(tester, 'qualified');
       expect(repo.leadStatuses, ['contacted', 'qualified']);
+    });
+
+    testWidgets('retrying a failed note reuses its request ID', (tester) async {
+      final repo = _FakeCrmRepository()
+        ..pending = () async => throw TimeoutException('Response lost');
+      await pumpLead(tester, repo);
+      await tester.tap(find.byIcon(Icons.add_comment_outlined));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'Called back');
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Add'));
+      await tester.pumpAndSettle();
+      // The dialog stays open with what was typed, so the retry is the same request.
+      expect(find.text('Add note'), findsOneWidget);
+      expect(find.text('Called back'), findsOneWidget);
+      repo.pending = null;
+      await tester.tap(find.widgetWithText(FilledButton, 'Add'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Add note'), findsNothing);
+      expect(repo.noteRequestIds, hasLength(2));
+      expect(repo.noteRequestIds.first, isNotNull);
+      expect(repo.noteRequestIds.last, repo.noteRequestIds.first);
     });
 
     testWidgets('note times are shown on the venue clock', (tester) async {

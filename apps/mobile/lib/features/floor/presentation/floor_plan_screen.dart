@@ -221,12 +221,28 @@ class _FloorPlanScreenState extends ConsumerState<FloorPlanScreen> {
     );
   }
 
+  /// The tables a reservation takes when [table] is tapped: every table in its merged group,
+  /// or [table] alone when it is not merged.
+  List<FloorTable> _assignmentTables(FloorTable table) {
+    if (!table.isMerged) return [table];
+    final all =
+        ref.read(floorTablesStreamProvider).valueOrNull ?? const <FloorTable>[];
+    final group = [
+      for (final t in all)
+        if (t.mergeGroupId == table.mergeGroupId) t,
+    ];
+    return group.isEmpty ? [table] : group;
+  }
+
   Future<void> _assignReservation(
     FloorTable table, {
     required bool seat,
   }) async {
     final clock = ref.read(venueClockProvider);
     if (!ensureSupported(context, clock)) return;
+    final tables = _assignmentTables(table);
+    final label = tables.map((t) => t.label).join(' + ');
+    final capacity = tables.fold<int>(0, (sum, t) => sum + t.capacity);
     final picked = await showModalBottomSheet<Reservation>(
       context: context,
       isScrollControlled: true,
@@ -237,10 +253,10 @@ class _FloorPlanScreenState extends ConsumerState<FloorPlanScreen> {
             children: [
               ListTile(
                 title: Text(
-                  seat ? 'Seat at ${table.label}' : 'Reserve ${table.label}',
+                  seat ? 'Seat at $label' : 'Reserve $label',
                 ),
                 subtitle: Text(
-                  'Up to ${table.capacity} guests · ${clock.timezoneId}',
+                  'Up to $capacity guests · ${clock.timezoneId}',
                 ),
               ),
               Expanded(
@@ -256,22 +272,31 @@ class _FloorPlanScreenState extends ConsumerState<FloorPlanScreen> {
                       ),
                       data: (all) {
                         final now = DateTime.now();
+                        // Seating is for parties arriving around now; later bookings are
+                        // assigned as future reservations instead.
+                        final seatBy = now.add(const Duration(hours: 3));
                         final eligible = all
                             .where(
                               (r) =>
                                   r.venueId == table.venueId &&
-                                  r.partySize <= table.capacity &&
+                                  r.partySize <= capacity &&
                                   (r.status == 'confirmed' ||
                                       r.status == 'pending') &&
                                   r.reservationTime
                                       .add(Duration(minutes: r.durationMinutes))
                                       .isAfter(now) &&
-                                  (seat || r.reservationTime.isAfter(now)),
+                                  (seat
+                                      ? !r.reservationTime.isAfter(seatBy)
+                                      : r.reservationTime.isAfter(now)),
                             )
                             .toList();
                         if (eligible.isEmpty) {
-                          return const Center(
-                            child: Text('No open reservations fit this table.'),
+                          return Center(
+                            child: Text(
+                              seat
+                                  ? 'No reservations starting in the next 3 hours fit this table.'
+                                  : 'No open reservations fit this table.',
+                            ),
                           );
                         }
                         return ListView.builder(
@@ -311,7 +336,7 @@ class _FloorPlanScreenState extends ConsumerState<FloorPlanScreen> {
             seat ? DateTime.now().toUtc() : picked.reservationTime.toUtc();
         await ref.read(floorRepositoryProvider).assignTables(
               venueId: table.venueId,
-              tableIds: [table.id],
+              tableIds: [for (final t in tables) t.id],
               reservationId: picked.id,
               holdType: seat ? 'seated' : 'reserved',
               startsAt: start,
@@ -325,8 +350,8 @@ class _FloorPlanScreenState extends ConsumerState<FloorPlanScreen> {
           SnackBar(
             content: Text(
               seat
-                  ? 'Seated ${picked.guestName} at ${table.label}.'
-                  : 'Reserved ${table.label} for ${picked.guestName}.',
+                  ? 'Seated ${picked.guestName} at $label.'
+                  : 'Reserved $label for ${picked.guestName}.',
             ),
           ),
         );

@@ -93,6 +93,7 @@ class WorkforceRosterScreen extends ConsumerWidget {
                                       userId: member.userId
                                     ),
                                     name: member.displayName ?? 'Team member',
+                                    fromVenuePhotos: true,
                                   ),
                                   title: Text(
                                     member.displayName ?? '(no name set)',
@@ -141,6 +142,7 @@ class WorkforceRosterScreen extends ConsumerWidget {
                                                           member.displayName ??
                                                               'Team member',
                                                       radius: 40,
+                                                      fromVenuePhotos: true,
                                                     ),
                                                   ),
                                                   const SizedBox(height: 12),

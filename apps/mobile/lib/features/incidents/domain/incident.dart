@@ -76,6 +76,16 @@ class Incident {
         createdAt: DateTime.parse(json['created_at'] as String),
       );
 
+  /// Parses an incident row, or returns null when its severity or status is unknown so one
+  /// row from a newer server cannot fail the whole list.
+  static Incident? tryFromJson(Map<String, dynamic> json) {
+    try {
+      return Incident.fromJson(json);
+    } on ArgumentError {
+      return null;
+    }
+  }
+
   @override
   bool operator ==(Object other) => other is Incident && other.id == id;
 

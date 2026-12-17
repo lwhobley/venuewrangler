@@ -30,6 +30,7 @@ class _FakeRepo implements SchedulesRepository {
   List<Shift> shifts;
   final calls = <Map<String, Object?>>[];
   final created = <DateTime>[];
+  final createRequestIds = <String?>[];
 
   /// Thrown by [updateShift] when set.
   Object? failWith;
@@ -39,14 +40,17 @@ class _FakeRepo implements SchedulesRepository {
 
   @override
   Future<void> createShift({
+    String? requestId,
     required String venueId,
     String? staffId,
     String? roleLabel,
     String? section,
     required DateTime startTime,
     required DateTime endTime,
-  }) async =>
-      created.add(startTime);
+  }) async {
+    createRequestIds.add(requestId);
+    created.add(startTime);
+  }
 
   @override
   Future<void> updateShift({
@@ -366,6 +370,22 @@ void main() {
         (repo.calls.single['end']! as DateTime).difference(saved),
         const Duration(hours: 4),
       );
+    });
+
+    testWidgets('a new shift is created under an id chosen by its form',
+        (tester) async {
+      final repo = await pumpBoard(tester, 'UTC', []);
+
+      // An empty slot in Bob's row, wherever the board has scrolled to.
+      await tester.tapAt(Offset(600, tester.getCenter(find.text('Bob')).dy));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Add'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Schedule anyway'));
+      await tester.pumpAndSettle();
+
+      expect(repo.created, hasLength(1));
+      expect(repo.createRequestIds.single, isNotNull);
     });
 
     testWidgets('an overlapping-shift refusal says why', (tester) async {

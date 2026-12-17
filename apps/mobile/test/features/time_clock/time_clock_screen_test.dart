@@ -9,6 +9,7 @@ import 'package:venuewrangler_mobile/features/time_clock/application/time_clock_
 import 'package:venuewrangler_mobile/features/time_clock/data/time_clock_repository.dart';
 import 'package:venuewrangler_mobile/features/time_clock/domain/time_entry.dart';
 import 'package:venuewrangler_mobile/features/time_clock/presentation/time_clock_screen.dart';
+import 'package:venuewrangler_mobile/features/venues/application/venue_clock.dart';
 import 'package:venuewrangler_mobile/features/venues/application/venues_providers.dart';
 import 'package:venuewrangler_mobile/features/venues/domain/venue.dart';
 
@@ -20,7 +21,7 @@ class _FakeTimeClockRepository implements TimeClockRepository {
 
   TimeEntry? activeEntry;
 
-  /// An open entry at a different venue (reported by getOpenEntryElsewhere only).
+  /// An open entry at a different venue (the user's one open entry when [activeEntry] is null).
   TimeEntry? openElsewhere;
   List<TimeEntry> entries;
 
@@ -28,14 +29,13 @@ class _FakeTimeClockRepository implements TimeClockRepository {
   bool clockOutCalled = false;
   bool startBreakCalled = false;
   bool endBreakCalled = false;
+  int openEntryQueries = 0;
 
   @override
-  Future<TimeEntry?> getActiveEntry({required String venueId}) async =>
-      activeEntry;
-
-  @override
-  Future<TimeEntry?> getOpenEntryElsewhere({required String venueId}) async =>
-      openElsewhere;
+  Future<TimeEntry?> getOpenEntry() async {
+    openEntryQueries++;
+    return activeEntry ?? openElsewhere;
+  }
 
   @override
   Future<List<TimeEntry>> getMyEntries({
@@ -180,6 +180,35 @@ class _FakeLocationService implements LocationService {
   Future<LocationFix> currentFix() async =>
       const LocationFix(lat: 40.0, lng: -74.0, accuracyM: 8, mocked: false);
 }
+
+/// A venue clock the test advances by hand; the test binding's fake time does not move
+/// `DateTime.now()`.
+class _SteppedVenueClock extends VenueClock {
+  _SteppedVenueClock(this.current) : super('UTC');
+
+  DateTime current;
+
+  @override
+  DateTime get now => current;
+}
+
+TimeEntry _entry({
+  required String id,
+  String venueId = 'v1',
+  required DateTime clockInAt,
+  DateTime? clockOutAt,
+}) =>
+    TimeEntry(
+      id: id,
+      organizationId: 'o1',
+      venueId: venueId,
+      userId: 'user-12345678',
+      clockInAt: clockInAt,
+      clockOutAt: clockOutAt,
+      isOpen: clockOutAt == null,
+      createdAt: DateTime(2026),
+      updatedAt: DateTime(2026),
+    );
 
 class _DeniedLocationService implements LocationService {
   @override
@@ -496,5 +525,140 @@ void main() {
     expect(find.text('Active Staff on Duty'), findsOneWidget);
     expect(find.text('Colin Frazier'), findsOneWidget);
     expect(find.textContaining('user-abc'), findsNothing);
+  });
+
+  testWidgets(
+      'a one-second tick advances the live times without rebuilding the screen',
+      (tester) async {
+    final clock = _SteppedVenueClock(DateTime.utc(2026, 1, 5, 9));
+    final open = _entry(
+      id: 'e-open',
+      clockInAt: DateTime.now().subtract(const Duration(hours: 2)),
+    );
+    final fakeRepo = _FakeTimeClockRepository(
+      activeEntry: open,
+      entries: [
+        open,
+        _entry(
+          id: 'e-closed',
+          clockInAt: DateTime(2026, 1, 4, 9),
+          clockOutAt: DateTime(2026, 1, 4, 17),
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          activeVenueProvider.overrideWith((ref) => _testVenue),
+          venueClockProvider.overrideWithValue(clock),
+          timeClockRepositoryProvider.overrideWithValue(fakeRepo),
+          locationServiceProvider.overrideWithValue(_FakeLocationService()),
+        ],
+        child: const MaterialApp(home: TimeClockScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // A widget is only replaced when its parent rebuilds, so an identical instance after the
+    // tick means the build that produced it did not run again.
+    final elapsed = find.textContaining('Shift elapsed');
+    final punchTitles = find.textContaining(' — ');
+    expect(find.text('09:00:00'), findsOneWidget);
+    expect(punchTitles, findsNWidgets(2));
+    final scaffoldBefore = tester.widget(find.byType(Scaffold));
+    final historyBefore = tester.widget(find.byType(ListView));
+    final elapsedBefore = tester.widget(elapsed);
+    final titlesBefore = tester.widgetList(punchTitles).toList();
+
+    clock.current = clock.current.add(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(find.text('09:00:01'), findsOneWidget);
+    expect(tester.widget(find.byType(Scaffold)), same(scaffoldBefore));
+    expect(tester.widget(find.byType(ListView)), same(historyBefore));
+    // Everything that reads the current time still ticks: the shift timer and the open punch.
+    final titlesAfter = tester.widgetList(punchTitles).toList();
+    expect(tester.widget(elapsed), isNot(same(elapsedBefore)));
+    expect(titlesAfter[0], isNot(same(titlesBefore[0])));
+    // A finished punch has a fixed duration and is left alone.
+    expect(titlesAfter[1], same(titlesBefore[1]));
+  });
+
+  testWidgets('loading and refreshing the screen queries the open entry once',
+      (tester) async {
+    final fakeRepo = _FakeTimeClockRepository()
+      ..openElsewhere = _entry(
+        id: 'e-other',
+        venueId: 'v2',
+        clockInAt: DateTime.now().subtract(const Duration(hours: 1)),
+      );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          activeVenueProvider.overrideWith((ref) => _testVenue),
+          timeClockRepositoryProvider.overrideWithValue(fakeRepo),
+          locationServiceProvider.overrideWithValue(_FakeLocationService()),
+        ],
+        child: const MaterialApp(home: TimeClockScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Both the "clocked in here" and "clocked in elsewhere" states came from that one query.
+    expect(find.text('CLOCKED OUT'), findsOneWidget);
+    expect(find.textContaining('clocked in at another venue'), findsOneWidget);
+    expect(fakeRepo.openEntryQueries, 1);
+
+    await tester.tap(find.byTooltip('Refresh'));
+    await tester.pumpAndSettle();
+
+    expect(fakeRepo.openEntryQueries, 2);
+  });
+
+  test(
+      'the open-entry providers share a query per load and refetch when either '
+      'is invalidated', () async {
+    final fakeRepo = _FakeTimeClockRepository()
+      ..openElsewhere = _entry(
+        id: 'e-other',
+        venueId: 'v2',
+        clockInAt: DateTime(2026, 1, 5, 9),
+      );
+    final container = ProviderContainer(
+      overrides: [timeClockRepositoryProvider.overrideWithValue(fakeRepo)],
+    );
+    addTearDown(container.dispose);
+    final active = activeTimeEntryProvider('v1');
+    final elsewhere = openElsewhereTimeEntryProvider('v1');
+    container.listen(active, (_, __) {});
+    container.listen(elsewhere, (_, __) {});
+
+    // Read together, as the time clock screen's build does.
+    Future<List<TimeEntry?>> loadBoth() => Future.wait([
+          container.read(active.future),
+          container.read(elsewhere.future),
+        ]);
+
+    final first = await loadBoth();
+    expect(first[0], isNull);
+    expect(first[1]?.id, 'e-other');
+    expect(fakeRepo.openEntryQueries, 1);
+
+    // The time clock screen refreshes by invalidating both.
+    container.invalidate(active);
+    container.invalidate(elsewhere);
+    await loadBoth();
+    expect(fakeRepo.openEntryQueries, 2);
+
+    // Shift mode and the employee home screen invalidate only the active entry, and must get
+    // the entry as it is now rather than the result of the earlier load.
+    fakeRepo
+      ..openElsewhere = null
+      ..activeEntry = _entry(id: 'e-here', clockInAt: DateTime(2026, 1, 5, 10));
+    container.invalidate(active);
+    expect((await container.read(active.future))?.id, 'e-here');
+    expect(fakeRepo.openEntryQueries, 3);
   });
 }

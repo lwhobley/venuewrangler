@@ -14,6 +14,7 @@ abstract interface class SchedulesRepository {
   Future<List<Shift>> fetchShiftsForVenue(String venueId);
 
   Future<void> createShift({
+    String? requestId,
     required String venueId,
     String? staffId,
     String? roleLabel,
@@ -135,7 +136,8 @@ class SupabaseSchedulesRepository implements SchedulesRepository {
           .order('start_time')
           .order('id')
           .range(offset, offset + pageSize - 1);
-      shifts.addAll(rows.map(Shift.fromJson));
+      // Skip unknown-status rows instead of failing the entire schedule.
+      shifts.addAll(rows.map(Shift.tryFromJson).whereType<Shift>());
       if (rows.length < pageSize) break;
     }
     return shifts;
@@ -143,6 +145,7 @@ class SupabaseSchedulesRepository implements SchedulesRepository {
 
   @override
   Future<void> createShift({
+    String? requestId,
     required String venueId,
     String? staffId,
     String? roleLabel,
@@ -150,14 +153,19 @@ class SupabaseSchedulesRepository implements SchedulesRepository {
     required DateTime startTime,
     required DateTime endTime,
   }) async {
-    await createVenueRow(_client, 'shifts', {
-      'venue_id': venueId,
-      if (staffId != null) 'staff_id': staffId,
-      if (roleLabel != null) 'role_label': roleLabel,
-      if (section != null && section.isNotEmpty) 'section': section,
-      'start_time': startTime.toUtc().toIso8601String(),
-      'end_time': endTime.toUtc().toIso8601String(),
-    });
+    await createVenueRow(
+      _client,
+      'shifts',
+      {
+        'venue_id': venueId,
+        if (staffId != null) 'staff_id': staffId,
+        if (roleLabel != null) 'role_label': roleLabel,
+        if (section != null && section.isNotEmpty) 'section': section,
+        'start_time': startTime.toUtc().toIso8601String(),
+        'end_time': endTime.toUtc().toIso8601String(),
+      },
+      requestId: requestId,
+    );
   }
 
   @override
@@ -218,7 +226,11 @@ class SupabaseSchedulesRepository implements SchedulesRepository {
           .range(from, to),
     );
 
-    return rows.map(ShiftSwap.fromJson).toList(growable: false);
+    // Skip unknown-status rows instead of failing the entire list.
+    return rows
+        .map(ShiftSwap.tryFromJson)
+        .whereType<ShiftSwap>()
+        .toList(growable: false);
   }
 
   @override

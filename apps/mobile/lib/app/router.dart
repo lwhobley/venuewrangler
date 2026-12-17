@@ -226,6 +226,13 @@ final routerProvider = Provider<GoRouter>((ref) {
           !canUseWranglerAssistant(roleAsync.valueOrNull)) {
         return '/';
       }
+      // Toast is manager-only on the server too (403 not_a_venue_manager, and RLS hides the
+      // connection from everyone else).
+      if ((path == '/integrations/toast' ||
+              path == '/integrations/toast/sales') &&
+          !teamManagerRoles.contains(roleAsync.valueOrNull)) {
+        return '/';
+      }
       if (isEmployee && !employeeCanOpen(path)) return '/';
       return null;
     },

@@ -49,7 +49,11 @@ class SupabaseIncidentsRepository implements IncidentsRepository {
           .range(from, to),
     );
 
-    return rows.map(Incident.fromJson).toList(growable: false);
+    // Skip unknown severity/status rows instead of failing the entire list.
+    return rows
+        .map(Incident.tryFromJson)
+        .whereType<Incident>()
+        .toList(growable: false);
   }
 
   @override

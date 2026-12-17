@@ -11,8 +11,9 @@ import '../../workforce/domain/workforce_models.dart';
 import '../application/toast_providers.dart';
 import '../domain/toast_models.dart';
 
-/// Toast API connection: credentials in, verified against Toast, stored encrypted. Nothing is
-/// read from or written to Toast yet. Routed at `/integrations/toast`.
+/// Toast API connection: credentials in, verified against Toast, stored encrypted. Syncing reads
+/// hours, wages, tips and sales for people already in the app; nothing is written to Toast.
+/// Routed at `/integrations/toast`.
 class ToastScreen extends ConsumerWidget {
   const ToastScreen({super.key});
 
@@ -69,16 +70,23 @@ void _showError(BuildContext context, Object error) {
 const kToastMachineClient = 'TOAST_MACHINE_CLIENT';
 
 class ToastConnectForm extends ConsumerStatefulWidget {
-  const ToastConnectForm({super.key, required this.venueId});
+  const ToastConnectForm({super.key, required this.venueId, this.connection});
 
   final String venueId;
+
+  /// The venue's existing connection when the form replaces its credentials; null when
+  /// connecting for the first time. The restaurant GUID is then fixed to the connected one:
+  /// the server keeps employee links, blocks and synced data only while it is unchanged.
+  final ToastConnection? connection;
 
   @override
   ConsumerState<ToastConnectForm> createState() => _ToastConnectFormState();
 }
 
 class _ToastConnectFormState extends ConsumerState<ToastConnectForm> {
-  final _hostname = TextEditingController(text: 'ws-api.toasttab.com');
+  late final _hostname = TextEditingController(
+    text: widget.connection?.apiHostname ?? 'ws-api.toasttab.com',
+  );
   final _clientId = TextEditingController();
   final _clientSecret = TextEditingController();
   final _guid = TextEditingController();
@@ -98,7 +106,8 @@ class _ToastConnectFormState extends ConsumerState<ToastConnectForm> {
     final hostname = _hostname.text.trim();
     final clientId = _clientId.text.trim();
     final clientSecret = _clientSecret.text.trim();
-    final guid = _guid.text.trim();
+    final connection = widget.connection;
+    final guid = connection?.restaurantGuid ?? _guid.text.trim();
     if (hostname.isEmpty ||
         clientId.isEmpty ||
         clientSecret.isEmpty ||
@@ -128,9 +137,16 @@ class _ToastConnectFormState extends ConsumerState<ToastConnectForm> {
       if (!mounted) return;
       _clientSecret.clear();
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Toast connected.')),
+        SnackBar(
+          content: Text(
+            connection == null
+                ? 'Toast connected.'
+                : 'Toast credentials updated.',
+          ),
+        ),
       );
       container.invalidate(toastConnectionProvider(widget.venueId));
+      if (connection != null) Navigator.of(context).pop(true);
     } catch (error) {
       if (mounted) _showError(context, error);
     } finally {
@@ -141,16 +157,21 @@ class _ToastConnectFormState extends ConsumerState<ToastConnectForm> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final connection = widget.connection;
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
         Text(
-          'Connect this venue to the Toast API with your API credentials.',
+          connection == null
+              ? 'Connect this venue to the Toast API with your API credentials.'
+              : 'Enter new Toast API credentials for this venue. Employee links, blocks and '
+                  'synced data are kept.',
           style: theme.textTheme.bodyLarge,
         ),
         const SizedBox(height: 8),
         Text(
-          'The app checks the login with Toast. It does not read or change any Toast data yet.',
+          'The app checks the login with Toast. Syncing then stores hours, wages, tips and '
+          'sales for people already in the app.',
           style: theme.textTheme.bodySmall,
         ),
         const SizedBox(height: 24),
@@ -203,17 +224,28 @@ class _ToastConnectFormState extends ConsumerState<ToastConnectForm> {
           child: const Text(kToastMachineClient),
         ),
         const SizedBox(height: 12),
-        TextField(
-          controller: _guid,
-          enabled: !_submitting,
-          autocorrect: false,
-          enableSuggestions: false,
-          decoration: const InputDecoration(
-            labelText: 'Restaurant GUID',
-            border: OutlineInputBorder(),
+        if (connection == null)
+          TextField(
+            controller: _guid,
+            enabled: !_submitting,
+            autocorrect: false,
+            enableSuggestions: false,
+            decoration: const InputDecoration(
+              labelText: 'Restaurant GUID',
+              border: OutlineInputBorder(),
+            ),
+            onSubmitted: (_) => _submit(),
+          )
+        else
+          InputDecorator(
+            decoration: const InputDecoration(
+              labelText: 'Restaurant GUID',
+              helperText:
+                  'To use a different restaurant, disconnect Toast and connect again.',
+              border: OutlineInputBorder(),
+            ),
+            child: Text(connection.restaurantGuid),
           ),
-          onSubmitted: (_) => _submit(),
-        ),
         const SizedBox(height: 8),
         Text(
           'The secret is encrypted and never shown again in the app.',
@@ -228,7 +260,7 @@ class _ToastConnectFormState extends ConsumerState<ToastConnectForm> {
                   width: 20,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
-              : const Text('Connect'),
+              : Text(connection == null ? 'Connect' : 'Update credentials'),
         ),
       ],
     );
@@ -276,6 +308,28 @@ class _ConnectedViewState extends ConsumerState<_ConnectedView> {
       }
     } finally {
       if (mounted) setState(() => _syncing = false);
+    }
+  }
+
+  Future<void> _updateCredentials() async {
+    final updated = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (context) => SecureScreen(
+          child: Scaffold(
+            appBar: AppBar(title: const Text('Update Toast credentials')),
+            body: ToastConnectForm(
+              venueId: widget.venueId,
+              connection: widget.connection,
+            ),
+          ),
+        ),
+      ),
+    );
+    if (updated != true || !mounted) return;
+    try {
+      await _refresh();
+    } catch (error) {
+      if (mounted) _showError(context, error);
     }
   }
 
@@ -356,9 +410,14 @@ class _ConnectedViewState extends ConsumerState<_ConnectedView> {
             ),
             PopupMenuButton<String>(
               onSelected: (value) {
+                if (value == 'update') _updateCredentials();
                 if (value == 'disconnect') _disconnect();
               },
               itemBuilder: (context) => const [
+                PopupMenuItem(
+                  value: 'update',
+                  child: Text('Update credentials'),
+                ),
                 PopupMenuItem(value: 'disconnect', child: Text('Disconnect')),
               ],
             ),
@@ -384,6 +443,12 @@ class _ConnectedViewState extends ConsumerState<_ConnectedView> {
                 connection.hasCredentialError ? 'Needs attention' : 'Connected',
               ),
               subtitle: Text(_statusText(connection)),
+              trailing: connection.hasCredentialError
+                  ? TextButton(
+                      onPressed: _updateCredentials,
+                      child: const Text('Update credentials'),
+                    )
+                  : null,
             ),
             Expanded(
               child: TabBarView(
@@ -580,7 +645,7 @@ class _EmployeesTab extends ConsumerWidget {
                   padding: EdgeInsets.all(24),
                   child: Text(
                     'Nobody synced yet. Tap the sync button. Only people already in the app '
-                    'who worked in the last 3 weeks are included.',
+                    'who worked in the last 30 days are included.',
                   ),
                 ),
               ],
@@ -599,7 +664,7 @@ class _EmployeesTab extends ConsumerWidget {
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
                   child: Text(
                     '${employees.length} people synced. Only people already in the app who '
-                    'worked in the last 3 weeks are included; everyone else is left out.',
+                    'worked in the last 30 days are included; everyone else is left out.',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 );
@@ -672,7 +737,7 @@ class _EmployeesTab extends ConsumerWidget {
                   leading: const Icon(Icons.link_off),
                   title: const Text('Remove and block from syncing'),
                   subtitle: const Text(
-                    'Deletes their synced hours. They will not sync again.',
+                    'Deletes their synced hours, wages, sales and tips. They will not sync again.',
                   ),
                   onTap: () => Navigator.of(context).pop(''),
                 ),
@@ -695,6 +760,32 @@ class _EmployeesTab extends ConsumerWidget {
       ),
     );
     if (choice == null || choice == employee.linkedStaffId) return;
+    if (choice.isEmpty) {
+      if (!context.mounted) return;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text('Remove and block ${employee.displayName}?'),
+          content: Text(
+            'This deletes the synced Toast hours, wages, sales and tips for '
+            '${employee.displayName} from this venue and blocks them from syncing again. '
+            'It can only be undone by disconnecting Toast, which removes everything synced '
+            'for this venue.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Remove and block'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+    }
     try {
       await container.read(toastRepositoryProvider).link(
             venueId: venueId,

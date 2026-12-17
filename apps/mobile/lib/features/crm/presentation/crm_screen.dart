@@ -3,6 +3,7 @@ import '../../venues/application/venue_clock.dart';
 import '../../../core/widgets/dialog_save_button.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../venues/application/venues_providers.dart';
 import '../application/crm_providers.dart';
@@ -134,6 +135,7 @@ class _LeadsTab extends ConsumerWidget {
     final emailController = TextEditingController();
     final phoneController = TextEditingController();
     final companyController = TextEditingController();
+    final requestId = const Uuid().v4();
 
     await showDialogDisposing<bool>(
       context: context,
@@ -180,6 +182,7 @@ class _LeadsTab extends ConsumerWidget {
                 : null,
             save: () async {
               await container.read(crmRepositoryProvider).createLead(
+                    requestId: requestId,
                     venueId: venueId,
                     fullName: nameController.text.trim(),
                     email: emailController.text.trim().isEmpty
@@ -249,6 +252,7 @@ class _BeosTab extends ConsumerWidget {
     if (!ensureSupported(context, clock)) return;
     final nameController = TextEditingController();
     final guestCountController = TextEditingController();
+    final requestId = const Uuid().v4();
     DateTime? eventDate;
 
     await showDialogDisposing<bool>(
@@ -326,6 +330,7 @@ class _BeosTab extends ConsumerWidget {
                           : null,
               save: () async {
                 await container.read(crmRepositoryProvider).createBeo(
+                      requestId: requestId,
                       venueId: venueId,
                       eventName: nameController.text.trim(),
                       eventDate: eventDate == null
@@ -592,6 +597,9 @@ class _ContractsTab extends ConsumerWidget {
   }
 }
 
+/// Contracts with a status change in flight, so a second selection does not send another.
+final _busyContractIds = <String>{};
+
 class _ContractTile extends ConsumerWidget {
   const _ContractTile({required this.contract, required this.venueId});
 
@@ -618,6 +626,7 @@ class _ContractTile extends ConsumerWidget {
                       await _recordSignature(context, ref);
                       return;
                     }
+                    if (!_busyContractIds.add(contract.id)) return;
                     try {
                       await container
                           .read(crmRepositoryProvider)
@@ -634,6 +643,8 @@ class _ContractTile extends ConsumerWidget {
                           ),
                         );
                       }
+                    } finally {
+                      _busyContractIds.remove(contract.id);
                     }
                   },
                   itemBuilder: (context) => [

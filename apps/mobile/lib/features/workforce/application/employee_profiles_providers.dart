@@ -22,3 +22,16 @@ final staffPhotoProvider =
   ref.onDispose(timer.cancel);
   return ref.watch(employeeProfilesRepositoryProvider).fetchPhoto(key);
 });
+
+/// Every staff photo at a venue, keyed by user id, for screens that show many avatars at once:
+/// one load for the whole list instead of a [staffPhotoProvider] load per person.
+final staffPhotosForVenueProvider = FutureProvider.autoDispose
+    .family<Map<String, StaffPhoto>, String>((ref, venueId) {
+  ref.watch(currentUserIdProvider);
+  // Renew before the hour-long signed URLs expire while the list stays mounted.
+  final timer = Timer(const Duration(minutes: 45), ref.invalidateSelf);
+  ref.onDispose(timer.cancel);
+  return ref
+      .watch(employeeProfilesRepositoryProvider)
+      .fetchVenuePhotos(venueId);
+});

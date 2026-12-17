@@ -26,6 +26,9 @@ class _Profiles implements EmployeeProfilesRepository {
   @override
   Future<StaffPhoto?> fetchPhoto(StaffProfileKey key) async => null;
   @override
+  Future<Map<String, StaffPhoto>> fetchVenuePhotos(String venueId) async =>
+      const {};
+  @override
   Future<void> uploadPhoto(
     StaffProfileKey key,
     String organizationId,

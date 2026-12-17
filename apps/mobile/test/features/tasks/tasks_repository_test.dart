@@ -55,4 +55,61 @@ void main() {
       );
     }
   });
+
+  test('a task with a status this app does not know is left out of the list',
+      () async {
+    final client = SupabaseClient(
+      'https://tasks.test',
+      'public-test-key',
+      httpClient: MockClient(
+        (r) async => http.Response(
+          jsonEncode([
+            _row(0),
+            {..._row(1), 'status': 'blocked'},
+            _row(2),
+          ]),
+          200,
+          request: r,
+          headers: {'content-type': 'application/json'},
+        ),
+      ),
+    );
+    addTearDown(client.dispose);
+
+    final tasks =
+        await SupabaseTasksRepository(client).fetchTasksForVenue('venue-1');
+
+    expect(tasks.map((t) => t.id), ['task-0', 'task-2']);
+  });
+
+  test('a task is inserted under the caller\'s request ID', () async {
+    final requests = <http.Request>[];
+    final client = SupabaseClient(
+      'https://tasks.test',
+      'public-test-key',
+      httpClient: MockClient((r) async {
+        requests.add(r);
+        return http.Response(
+          r.body,
+          201,
+          request: r,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+    addTearDown(client.dispose);
+
+    await SupabaseTasksRepository(client).createTask(
+      requestId: 'request-1',
+      venueId: 'venue-1',
+      title: 'Restock ice',
+    );
+
+    final request = requests.single;
+    expect(request.url.path, '/rest/v1/operational_tasks');
+    // The row ID is the request ID, so a retry of the same request hits the primary key
+    // instead of inserting a second task.
+    expect(jsonDecode(request.body), containsPair('id', 'request-1'));
+    expect(jsonDecode(request.body), containsPair('title', 'Restock ice'));
+  });
 }

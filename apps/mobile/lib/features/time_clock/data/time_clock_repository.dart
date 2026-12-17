@@ -7,16 +7,11 @@ import '../domain/time_entry.dart';
 import 'attested_punch_client.dart';
 
 abstract interface class TimeClockRepository {
-  /// Returns the user's open entry *at [venueId]*, or null. The database allows only one open
-  /// entry per user (time_entries_one_open_per_user_idx), so an entry open at another venue is
-  /// not reported here; use [getOpenEntryElsewhere] to detect it. Clock-out operates on the
-  /// entry returned here, i.e. always on the entry for the venue it was started at.
-  Future<TimeEntry?> getActiveEntry({required String venueId});
-
-  /// Returns the user's open entry when it belongs to a venue other than [venueId], else null.
-  /// The UI must show it as "clocked in at another venue" and must not clock in, out, or take
-  /// breaks on it from this venue.
-  Future<TimeEntry?> getOpenEntryElsewhere({required String venueId});
+  /// Returns the user's single open entry across all venues, or null. The database allows only
+  /// one open entry per user (time_entries_one_open_per_user_idx), so it may belong to a venue
+  /// other than the one on screen: callers must compare its venue before treating the user as
+  /// clocked in here (see `activeTimeEntryProvider` and `openElsewhereTimeEntryProvider`).
+  Future<TimeEntry?> getOpenEntry();
 
   Future<List<TimeEntry>> getMyEntries({
     required String venueId,
@@ -72,19 +67,7 @@ class SupabaseTimeClockRepository implements TimeClockRepository {
       'Time clock verification is temporarily unavailable. Please try again shortly, or ask a manager to record your punch.';
 
   @override
-  Future<TimeEntry?> getActiveEntry({required String venueId}) async {
-    final open = await _openEntry();
-    return open != null && open.venueId == venueId ? open : null;
-  }
-
-  @override
-  Future<TimeEntry?> getOpenEntryElsewhere({required String venueId}) async {
-    final open = await _openEntry();
-    return open != null && open.venueId != venueId ? open : null;
-  }
-
-  /// The user's single open entry across all venues, if any.
-  Future<TimeEntry?> _openEntry() async {
+  Future<TimeEntry?> getOpenEntry() async {
     try {
       final user = _client.auth.currentUser;
       if (user == null) return null;

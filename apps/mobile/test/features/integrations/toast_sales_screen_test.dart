@@ -86,6 +86,21 @@ void main() {
     expect(calls, hasLength(1));
   });
 
+  testWidgets('sales are labelled as including tax', (tester) async {
+    await tester.pumpWidget(_app(manager: true, calls: []));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Sales (incl. tax)'), findsOneWidget);
+    // Labor 75 against sales of 350: the arithmetic is unchanged.
+    expect(find.text('21.4% of sales incl. tax'), findsOneWidget);
+    expect(find.text('\$300.00 incl. tax'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.textContaining('Sales include tax'),
+      300,
+    );
+    expect(find.textContaining('Sales include tax'), findsOneWidget);
+  });
+
   testWidgets('changing the period asks the server for that many days',
       (tester) async {
     final calls = <Object>[];

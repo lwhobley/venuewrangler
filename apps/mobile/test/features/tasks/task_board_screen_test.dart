@@ -47,6 +47,7 @@ class _Repo implements TasksRepository {
 
   @override
   Future<void> createTask({
+    String? requestId,
     required String venueId,
     required String title,
     String? description,
@@ -55,7 +56,10 @@ class _Repo implements TasksRepository {
   }) async {
     if (writeError != null) throw writeError!;
     createdTitle = title;
+    createdRequestId = requestId;
   }
+
+  String? createdRequestId;
 
   /// When set, creating or deleting a task fails with it.
   Object? writeError;
@@ -209,6 +213,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(repo.createdTitle, 'Polish glasses');
+      // The row id is chosen by the form, so the repository's retry cannot add a second task.
+      expect(repo.createdRequestId, isNotNull);
     });
 
     testWidgets('a network failure while creating a task is reported',

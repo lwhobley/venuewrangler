@@ -10,6 +10,10 @@ abstract interface class EmployeeProfilesRepository {
   Future<EmployeeHrProfile> fetchHr(StaffProfileKey key);
   Future<void> saveHr(StaffProfileKey key, Map<String, dynamic> fields);
   Future<StaffPhoto?> fetchPhoto(StaffProfileKey key);
+
+  /// Every photo at [venueId], keyed by user id, loaded in one query and one signing call.
+  /// People without a photo, or whose photo could not be signed, are absent.
+  Future<Map<String, StaffPhoto>> fetchVenuePhotos(String venueId);
   Future<void> uploadPhoto(
     StaffProfileKey key,
     String organizationId,
@@ -107,6 +111,35 @@ class SupabaseEmployeeProfilesRepository implements EmployeeProfilesRepository {
       url: '$url&v=${Uri.encodeComponent(revision)}',
       revision: revision,
     );
+  }
+
+  @override
+  Future<Map<String, StaffPhoto>> fetchVenuePhotos(String venueId) async {
+    final rows = await client
+        .from('staff_photos')
+        .select('user_id, storage_path, updated_at')
+        .eq('venue_id', venueId);
+    if (rows.isEmpty) return const {};
+    final results =
+        await client.storage.from('profile-photos').createSignedUrlsResult(
+      [for (final row in rows) row['storage_path'] as String],
+      3600,
+    );
+    final urls = {
+      for (final result in results)
+        if (result is SignedUrlSuccess) result.path: result.signedUrl,
+    };
+    final photos = <String, StaffPhoto>{};
+    for (final row in rows) {
+      final url = urls[row['storage_path']];
+      if (url == null) continue;
+      final revision = row['updated_at'] as String;
+      photos[row['user_id'] as String] = StaffPhoto(
+        url: '$url&v=${Uri.encodeComponent(revision)}',
+        revision: revision,
+      );
+    }
+    return photos;
   }
 
   @override

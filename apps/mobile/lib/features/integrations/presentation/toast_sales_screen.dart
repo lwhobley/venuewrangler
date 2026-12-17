@@ -136,14 +136,17 @@ class _ReportView extends StatelessWidget {
             spacing: 12,
             runSpacing: 12,
             children: [
-              _Stat(label: 'Sales', value: formatToastMoney(report.totalSales)),
+              _Stat(
+                label: 'Sales (incl. tax)',
+                value: formatToastMoney(report.totalSales),
+              ),
               _Stat(label: 'Tips', value: formatToastMoney(report.totalTips)),
               _Stat(
                 label: 'Labor (est.)',
                 value: formatToastMoney(report.totalLabor),
                 detail: labor == null
                     ? null
-                    : '${(labor * 100).toStringAsFixed(1)}% of sales',
+                    : '${(labor * 100).toStringAsFixed(1)}% of sales incl. tax',
               ),
               _Stat(
                 label: 'Hours',
@@ -185,9 +188,10 @@ class _ReportView extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.all(16),
           child: Text(
-            'Only people already in the app who worked in the last 3 weeks are included, so '
-            'these totals can be lower than Toast\'s own reports. Tips are card tips, declared '
-            'cash tips and automatic gratuity, less any tips withheld. Labor cost is an '
+            'Only people already in the app who worked in the last 30 days are included, so '
+            'these totals can be lower than Toast\'s own reports. Sales include tax, and the '
+            'labor percentage is worked out against sales including tax. Tips are card tips, '
+            'declared cash tips and automatic gratuity, less any tips withheld. Labor cost is an '
             'estimate: wage x (regular hours + 1.5 x overtime hours), left out for shifts '
             'Toast reports without a wage. Visible to venue managers only.',
             style: theme.textTheme.bodySmall,
@@ -270,7 +274,7 @@ class _EmployeeCard extends StatelessWidget {
                   style: theme.textTheme.bodySmall,
                 ),
               ),
-            _Line('Sales', formatToastMoney(row.sales)),
+            _Line('Sales', '${formatToastMoney(row.sales)} incl. tax'),
             _Line(
               'Hours',
               '${row.totalHours.toStringAsFixed(2)} h'

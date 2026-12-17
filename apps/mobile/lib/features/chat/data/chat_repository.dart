@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/errors/app_error.dart';
 import '../../../core/errors/unapplied_update.dart';
 import '../../../core/network/paged_rows.dart';
+import '../../../core/network/retry_created_row.dart';
 import '../domain/chat_contact.dart';
 import '../domain/chat_message.dart';
 import '../domain/conversation.dart';
@@ -16,7 +17,11 @@ abstract class ChatRepository {
     required String conversationId,
     int limit = 50,
   });
+
+  /// A retry with the same [requestId] returns the message already saved under it instead of
+  /// posting it again.
   Future<ChatMessage> sendMessage({
+    String? requestId,
     required String conversationId,
     required String text,
     String? attachmentPath,
@@ -107,6 +112,7 @@ class SupabaseChatRepository implements ChatRepository {
 
   @override
   Future<ChatMessage> sendMessage({
+    String? requestId,
     required String conversationId,
     required String text,
     String? attachmentPath,
@@ -121,18 +127,21 @@ class SupabaseChatRepository implements ChatRepository {
         .eq('id', conversationId)
         .single();
 
-    final response = await _client
-        .from('messages')
-        .insert({
-          'conversation_id': conversationId,
-          'venue_id': conv['venue_id'],
-          'organization_id': conv['organization_id'],
-          'sender_id': userId,
-          'text': text,
-          if (attachmentPath != null) 'attachment_path': attachmentPath,
-        })
-        .select()
-        .single();
+    // The duplicate check compares every value sent, so a row already saved under this id
+    // counts only when it is this sender's message in this conversation.
+    final response = await createVenueRow(
+      _client,
+      'messages',
+      {
+        'conversation_id': conversationId,
+        'venue_id': conv['venue_id'],
+        'organization_id': conv['organization_id'],
+        'sender_id': userId,
+        'text': text,
+        if (attachmentPath != null) 'attachment_path': attachmentPath,
+      },
+      requestId: requestId,
+    );
 
     return ChatMessage.fromJson(response);
   }

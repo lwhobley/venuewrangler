@@ -46,6 +46,16 @@ class VenueEvent {
         notes: json['notes'] as String?,
       );
 
+  /// Parses an event row, or returns null when its status is unknown so one row from a newer
+  /// server cannot fail the whole list.
+  static VenueEvent? tryFromJson(Map<String, dynamic> json) {
+    try {
+      return VenueEvent.fromJson(json);
+    } on ArgumentError {
+      return null;
+    }
+  }
+
   @override
   bool operator ==(Object other) => other is VenueEvent && other.id == id;
 

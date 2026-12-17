@@ -99,6 +99,7 @@ class _FakeFloorRepository implements FloorRepository {
   }) async {}
 
   (String, String, String, DateTime?, DateTime?)? assignment;
+  List<String>? assignedTableIds;
 
   @override
   Future<void> assignTables({
@@ -109,7 +110,8 @@ class _FakeFloorRepository implements FloorRepository {
     DateTime? startsAt,
     DateTime? endsAt,
   }) async {
-    assignment = (tableIds.single, reservationId, holdType, startsAt, endsAt);
+    assignedTableIds = tableIds;
+    assignment = (tableIds.first, reservationId, holdType, startsAt, endsAt);
   }
 }
 
@@ -193,7 +195,8 @@ void main() {
   for (final seat in [true, false]) {
     testWidgets('assigns a reservation with its duration (seat now = $seat)',
         (tester) async {
-      final booking = DateTime.now().toUtc().add(const Duration(hours: 4));
+      // Within the seat-now window, and still in the future for a later hold.
+      final booking = DateTime.now().toUtc().add(const Duration(hours: 2));
       final fakeRepo = _FakeFloorRepository(
         initialTables: [
           FloorTable(
@@ -253,6 +256,7 @@ void main() {
       await tester.tap(find.textContaining('Jordan'));
       await tester.pumpAndSettle();
       final a = fakeRepo.assignment!;
+      expect(fakeRepo.assignedTableIds, ['tbl-1']);
       expect(a.$1, 'tbl-1');
       expect(a.$2, 'r1');
       expect(a.$3, seat ? 'seated' : 'reserved');
@@ -261,6 +265,175 @@ void main() {
       expect(fakeRepo.updateStatusCalled, isFalse);
     });
   }
+
+  group('assigning a reservation from the table sheet', () {
+    FloorTable table(String id, String label, {String? mergeGroupId}) =>
+        FloorTable(
+          id: id,
+          organizationId: 'org-1',
+          venueId: 'venue-1',
+          floorPlanId: 'fp-1',
+          label: label,
+          capacity: 4,
+          status: 'available',
+          mergeGroupId: mergeGroupId,
+          lastActivityAt: DateTime(2026),
+          createdAt: DateTime(2026),
+          updatedAt: DateTime(2026),
+        );
+
+    Reservation reservation(
+      String id,
+      String guestName,
+      DateTime time, {
+      int partySize = 2,
+    }) =>
+        Reservation(
+          id: id,
+          organizationId: 'org-1',
+          venueId: 'venue-1',
+          guestName: guestName,
+          partySize: partySize,
+          reservationTime: time,
+          createdAt: time,
+          updatedAt: time,
+        );
+
+    Future<_FakeFloorRepository> pump(
+      WidgetTester tester,
+      List<Reservation> reservations,
+    ) async {
+      final fakeRepo = _FakeFloorRepository(
+        initialTables: [
+          table('t1', 'T1', mergeGroupId: 'm1'),
+          table('t2', 'T2', mergeGroupId: 'm1'),
+          table('t3', 'T3'),
+        ],
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            reservationsListProvider.overrideWith((ref) async => reservations),
+            activeVenueProvider.overrideWith((ref) => testVenue),
+            floorRepositoryProvider.overrideWithValue(fakeRepo),
+            canManageActiveVenueProvider.overrideWith((ref) async => false),
+          ],
+          child: const MaterialApp(home: FloorPlanScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return fakeRepo;
+    }
+
+    Future<void> openSheet(
+      WidgetTester tester,
+      String tableLabel, {
+      required bool seat,
+    }) async {
+      await tester.tap(find.text(tableLabel));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.text(seat ? 'Seat reservation now' : 'Assign future reservation'),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    for (final seat in [true, false]) {
+      testWidgets(
+          'a merged group takes a party larger than one table and sends every '
+          'table in the group (seat now = $seat)', (tester) async {
+        final fakeRepo = await pump(tester, [
+          reservation(
+            'r1',
+            'Jordan',
+            DateTime.now().add(const Duration(hours: 1)),
+            partySize: 7,
+          ),
+        ]);
+
+        // A single table of 4 still refuses a party of 7.
+        await openSheet(tester, 'T3', seat: seat);
+        expect(find.text('Up to 4 guests · UTC'), findsOneWidget);
+        expect(find.textContaining('Jordan'), findsNothing);
+        await tester.tapAt(const Offset(10, 10));
+        await tester.pumpAndSettle();
+
+        await openSheet(tester, 'T2', seat: seat);
+        expect(find.text('Up to 8 guests · UTC'), findsOneWidget);
+        await tester.tap(find.textContaining('Jordan'));
+        await tester.pumpAndSettle();
+
+        expect(fakeRepo.assignedTableIds, unorderedEquals(['t1', 't2']));
+        expect(fakeRepo.assignment!.$2, 'r1');
+        expect(fakeRepo.assignment!.$3, seat ? 'seated' : 'reserved');
+      });
+    }
+
+    testWidgets(
+        'a party too large for the whole merged group is still not offered',
+        (tester) async {
+      await pump(tester, [
+        reservation(
+          'r1',
+          'Jordan',
+          DateTime.now().add(const Duration(hours: 1)),
+          partySize: 9,
+        ),
+      ]);
+
+      await openSheet(tester, 'T1', seat: true);
+      expect(find.textContaining('Jordan'), findsNothing);
+    });
+
+    testWidgets(
+        'seat now lists only reservations starting within 3 hours; assigning a '
+        'future reservation still lists later ones', (tester) async {
+      final now = DateTime.now();
+      await pump(tester, [
+        reservation(
+          'started',
+          'Started',
+          now.subtract(const Duration(minutes: 30)),
+        ),
+        reservation('soon', 'Soon', now.add(const Duration(hours: 2))),
+        reservation('later', 'Later', now.add(const Duration(hours: 4))),
+        reservation('week', 'NextWeek', now.add(const Duration(days: 7))),
+      ]);
+
+      await openSheet(tester, 'T3', seat: true);
+      expect(find.textContaining('Started'), findsOneWidget);
+      expect(find.textContaining('Soon'), findsOneWidget);
+      expect(find.textContaining('Later'), findsNothing);
+      expect(find.textContaining('NextWeek'), findsNothing);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+
+      await openSheet(tester, 'T3', seat: false);
+      expect(find.textContaining('Started'), findsNothing);
+      expect(find.textContaining('Soon'), findsOneWidget);
+      expect(find.textContaining('Later'), findsOneWidget);
+      expect(find.textContaining('NextWeek'), findsOneWidget);
+    });
+
+    testWidgets('seat now says why a later booking is not listed',
+        (tester) async {
+      await pump(tester, [
+        reservation(
+          'later',
+          'Later',
+          DateTime.now().add(const Duration(hours: 4)),
+        ),
+      ]);
+
+      await openSheet(tester, 'T3', seat: true);
+      expect(
+        find.text(
+          'No reservations starting in the next 3 hours fit this table.',
+        ),
+        findsOneWidget,
+      );
+    });
+  });
 
   group('merge and split are supervisor and above', () {
     test('role check fails closed', () {
@@ -337,6 +510,33 @@ void main() {
           ),
         ),
         'Could not update the floor. Please try again.',
+      );
+    });
+
+    test(
+        'a refused assignment says whether it is seated or blocked by an event',
+        () {
+      // Messages as raised by assign_tables_to_reservation and the confirmed-event guard.
+      expect(
+        floorActionErrorMessage(
+          const PostgrestException(
+            message: 'reservation already assigned',
+            code: '23505',
+          ),
+          assignment: true,
+        ),
+        'This reservation is already seated.',
+      );
+      expect(
+        floorActionErrorMessage(
+          const PostgrestException(
+            message:
+                'reservation_hold_conflict: the requested time overlaps a confirmed event',
+            code: '23505',
+          ),
+          assignment: true,
+        ),
+        'This reservation overlaps a confirmed event.',
       );
     });
 

@@ -23,23 +23,8 @@ class TimeClockScreen extends ConsumerStatefulWidget {
 }
 
 class _TimeClockScreenState extends ConsumerState<TimeClockScreen> {
-  Timer? _ticker;
   int _selectedTab = 0; // 0: My Time Clock, 1: Clock Board
   bool _isProcessing = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted && _selectedTab == 0) setState(() {});
-    });
-  }
-
-  @override
-  void dispose() {
-    _ticker?.cancel();
-    super.dispose();
-  }
 
   Future<void> _handleClockIn(String venueId) async {
     if (!ref.read(timeClockPunchSupportedProvider)) return;
@@ -295,6 +280,7 @@ class _TimeClockScreenState extends ConsumerState<TimeClockScreen> {
                   data: (activeEntry) {
                     final isClockedIn = activeEntry != null;
                     final isOnBreak = activeEntry?.isOnBreak ?? false;
+                    final venueClock = ref.watch(venueClockProvider);
 
                     final statusColor = isOnBreak
                         ? context.ops.warning.fg
@@ -345,30 +331,40 @@ class _TimeClockScreenState extends ConsumerState<TimeClockScreen> {
                               ),
                             ),
                             const SizedBox(height: 16),
-                            Text(
-                              _formatClockFace(
-                                ref.watch(venueClockProvider).now,
+                            _EverySecond(
+                              builder: (context) => Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    _formatClockFace(venueClock.now),
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .displayLarge,
+                                  ),
+                                  if (isClockedIn) ...[
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      'Shift elapsed: ${_formatDuration(activeEntry.totalElapsed)}',
+                                      style:
+                                          Theme.of(context).textTheme.bodySmall,
+                                    ),
+                                    if (isOnBreak &&
+                                        activeEntry.activeBreak != null) ...[
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        'Current ${activeEntry.activeBreak!.type} break: ${_formatDuration(activeEntry.activeBreak!.duration)}',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .labelLarge
+                                            ?.copyWith(
+                                              color: context.ops.warning.fg,
+                                            ),
+                                      ),
+                                    ],
+                                  ],
+                                ],
                               ),
-                              style: Theme.of(context).textTheme.displayLarge,
                             ),
-                            if (isClockedIn) ...[
-                              const SizedBox(height: 4),
-                              Text(
-                                'Shift elapsed: ${_formatDuration(activeEntry.totalElapsed)}',
-                                style: Theme.of(context).textTheme.bodySmall,
-                              ),
-                              if (isOnBreak &&
-                                  activeEntry.activeBreak != null) ...[
-                                const SizedBox(height: 2),
-                                Text(
-                                  'Current ${activeEntry.activeBreak!.type} break: ${_formatDuration(activeEntry.activeBreak!.duration)}',
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .labelLarge
-                                      ?.copyWith(color: context.ops.warning.fg),
-                                ),
-                              ],
-                            ],
                             const SizedBox(height: 24),
                             // Action Buttons
                             if (!punchSupported)
@@ -503,6 +499,10 @@ class _TimeClockScreenState extends ConsumerState<TimeClockScreen> {
                             : ref
                                 .read(venueClockProvider)
                                 .wall(entry.clockOutAt!);
+                        Widget title(BuildContext context) => Text(
+                              '${inTime.month}/${inTime.day} — ${_formatDuration(entry.workedDuration)}',
+                              style: Theme.of(context).textTheme.titleMedium,
+                            );
 
                         return Card(
                           elevation: 1,
@@ -518,10 +518,10 @@ class _TimeClockScreenState extends ConsumerState<TimeClockScreen> {
                                     : context.ops.neutral.fg,
                               ),
                             ),
-                            title: Text(
-                              '${inTime.month}/${inTime.day} — ${_formatDuration(entry.workedDuration)}',
-                              style: Theme.of(context).textTheme.titleMedium,
-                            ),
+                            // Only a punch with no clock-out has a duration that grows.
+                            title: entry.clockOutAt == null
+                                ? _EverySecond(builder: title)
+                                : title(context),
                             subtitle: Text(
                               'In: ${_formatTime(inTime)} • Out: ${outTime != null ? _formatTime(outTime) : 'Active'}',
                             ),
@@ -646,6 +646,38 @@ class _TimeClockScreenState extends ConsumerState<TimeClockScreen> {
     final second = dt.second.toString().padLeft(2, '0');
     return '$hour:$minute:$second';
   }
+}
+
+/// Rebuilds [builder] once a second on its own timer, so the live clock and running durations
+/// tick without rebuilding the rest of the screen.
+class _EverySecond extends StatefulWidget {
+  const _EverySecond({required this.builder});
+
+  final WidgetBuilder builder;
+
+  @override
+  State<_EverySecond> createState() => _EverySecondState();
+}
+
+class _EverySecondState extends State<_EverySecond> {
+  late final Timer _ticker;
+
+  @override
+  void initState() {
+    super.initState();
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _ticker.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context);
 }
 
 /// Shown in place of the punch buttons on web, where a GPS fix can't be trusted.

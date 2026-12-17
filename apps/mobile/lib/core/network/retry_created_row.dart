@@ -38,7 +38,9 @@ Future<Map<String, dynamic>> createVenueRow(
       final stored = existing[entry.key];
       final requested = entry.value;
       if (stored == requested) continue;
-      if (entry.key.endsWith('_time') &&
+      if ((entry.key.endsWith('_time') ||
+              entry.key.endsWith('_at') ||
+              entry.key.endsWith('_date')) &&
           stored is String &&
           requested is String &&
           DateTime.tryParse(stored)

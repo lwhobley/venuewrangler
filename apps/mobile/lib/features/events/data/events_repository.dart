@@ -42,7 +42,8 @@ class SupabaseEventsRepository implements EventsRepository {
           .order('start_time')
           .order('id')
           .range(offset, offset + pageSize - 1);
-      events.addAll(rows.map(VenueEvent.fromJson));
+      // Skip unknown-status rows instead of failing the entire list.
+      events.addAll(rows.map(VenueEvent.tryFromJson).whereType<VenueEvent>());
       if (rows.length < pageSize) return events;
     }
   }

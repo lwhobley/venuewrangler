@@ -30,7 +30,12 @@ String floorActionErrorMessage(
     if (error.code == '23P01' || error.code == '22023') {
       return 'This table is unavailable for that time. Choose another table.';
     }
-    if (error.code == '23505') return 'This reservation already has a table.';
+    if (error.code == '23505') {
+      // The venue's confirmed-event guard raises the same code when the booking is seated.
+      return error.message.contains('reservation_hold_conflict')
+          ? 'This reservation overlaps a confirmed event.'
+          : 'This reservation is already seated.';
+    }
     if (error.code == '23514') {
       return 'Check the reservation status and table capacity.';
     }

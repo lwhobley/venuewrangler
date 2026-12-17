@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../../core/errors/transport_failure.dart';
 import '../../../core/offline/offline_queue_providers.dart';
@@ -126,6 +127,7 @@ class TaskListScreen extends ConsumerWidget {
   ) async {
     final container = ProviderScope.containerOf(context, listen: false);
     final controller = TextEditingController();
+    final requestId = const Uuid().v4();
     await showDialogDisposing<bool>(
       context: context,
       disposables: [controller],
@@ -147,6 +149,7 @@ class TaskListScreen extends ConsumerWidget {
                 controller.text.trim().isEmpty ? 'Title is required' : null,
             save: () async {
               await container.read(tasksRepositoryProvider).createTask(
+                    requestId: requestId,
                     venueId: venueId,
                     title: controller.text.trim(),
                   );

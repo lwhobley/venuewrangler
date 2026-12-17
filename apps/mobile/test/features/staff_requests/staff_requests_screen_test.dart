@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -26,6 +28,7 @@ class _FakeStaffRequestsRepository implements StaffRequestsRepository {
 
   @override
   Future<void> createRequest({
+    String? requestId,
     required String venueId,
     required StaffRequestKind kind,
     required String title,
@@ -35,9 +38,16 @@ class _FakeStaffRequestsRepository implements StaffRequestsRepository {
     String? requestedRangeEnd,
     String? requestedShiftId,
   }) async {
+    createRequestIds.add(requestId);
+    if (createError != null) throw createError!;
     lastCreatedTitle = title;
     lastCreatedKind = kind;
   }
+
+  final createRequestIds = <String?>[];
+
+  /// Thrown by [createRequest] when set, after the attempt is recorded.
+  Object? createError;
 
   @override
   Future<void> cancelRequest(String requestId) async {
@@ -159,6 +169,44 @@ void main() {
 
     expect(fakeRepo.lastCreatedTitle, 'Vacation request');
     expect(fakeRepo.lastCreatedKind, StaffRequestKind.timeOff);
+  });
+
+  testWidgets('retrying a failed staff request reuses its request ID',
+      (tester) async {
+    final fakeRepo = _FakeStaffRequestsRepository([])
+      ..createError = TimeoutException('Response lost');
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          activeVenueProvider.overrideWith((ref) => _testVenue),
+          currentUserIdProvider.overrideWithValue('u1'),
+          staffRequestsRepositoryProvider.overrideWithValue(fakeRepo),
+        ],
+        child: const MaterialApp(home: StaffRequestsScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(FloatingActionButton));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Title'),
+      'Vacation request',
+    );
+    await tester.tap(find.widgetWithText(FilledButton, 'Submit'));
+    await tester.pumpAndSettle();
+    // The dialog stays open with what was typed, so the retry is the same request.
+    expect(find.text('New Staff Request'), findsOneWidget);
+    fakeRepo.createError = null;
+    await tester.tap(find.widgetWithText(FilledButton, 'Submit'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('New Staff Request'), findsNothing);
+    expect(fakeRepo.lastCreatedTitle, 'Vacation request');
+    expect(fakeRepo.createRequestIds, hasLength(2));
+    expect(fakeRepo.createRequestIds.first, isNotNull);
+    expect(fakeRepo.createRequestIds.last, fakeRepo.createRequestIds.first);
   });
 
   testWidgets('cancelling a pending request calls repository', (tester) async {

@@ -113,7 +113,7 @@ class ToastEmployee {
       );
 }
 
-/// One clock-in from Toast. Hours only: wages, tips and sales are never stored.
+/// One clock-in from Toast. Hours only: wages, tips and sales are read through the sales summary.
 class ToastTimeEntry {
   const ToastTimeEntry({
     required this.guid,

@@ -25,6 +25,7 @@ class _Repo implements SchedulesRepository {
   final List<ShiftSwap> swaps;
   final Map<String, List<String>> jobRoles;
   final created = <({String? staffId, DateTime start, DateTime end})>[];
+  final createRequestIds = <String?>[];
   final swapCalls = <String>[];
 
   /// Thrown by every write when set.
@@ -74,6 +75,7 @@ class _Repo implements SchedulesRepository {
 
   @override
   Future<void> createShift({
+    String? requestId,
     required String venueId,
     String? staffId,
     String? roleLabel,
@@ -82,6 +84,7 @@ class _Repo implements SchedulesRepository {
     required DateTime endTime,
   }) async {
     if (failWith != null) throw failWith!;
+    createRequestIds.add(requestId);
     created.add((staffId: staffId, start: startTime, end: endTime));
   }
 
@@ -196,6 +199,8 @@ void main() {
     expect(saved.staffId, 'alice-id');
     expect(saved.start.isUtc, isTrue);
     expect(saved.end.difference(saved.start), const Duration(hours: 4));
+    // The row id is chosen by the form, so the repository's retry cannot add a second shift.
+    expect(repo.createRequestIds.single, isNotNull);
   });
 
   testWidgets(
@@ -494,6 +499,102 @@ void main() {
 
       repo.hold!.complete();
       await tester.pumpAndSettle();
+    });
+
+    testWidgets(
+        'a second tap while a swap is being rejected, cancelled or requested '
+        'sends nothing', (tester) async {
+      final repo = await _pump(
+        tester,
+        shifts: [
+          barShift,
+          Shift(
+            id: 'boss-1',
+            venueId: 'venue-1',
+            staffId: 'boss',
+            roleLabel: 'Manager',
+            startTime: start.add(const Duration(days: 2)),
+            endTime: start.add(const Duration(days: 2, hours: 4)),
+            status: ShiftStatus.scheduled,
+          ),
+        ],
+        swaps: const [
+          ShiftSwap(
+            id: 'swap-1',
+            venueId: 'venue-1',
+            shiftId: 'bar-1',
+            requestedBy: 'alice-id',
+            status: ShiftSwapStatus.claimed,
+            acceptedBy: 'bob-id',
+          ),
+          ShiftSwap(
+            id: 'swap-3',
+            venueId: 'venue-1',
+            shiftId: 'boss-1',
+            requestedBy: 'boss',
+            status: ShiftSwapStatus.pending,
+          ),
+        ],
+      );
+      final reject = find.widgetWithText(TextButton, 'Reject');
+      final cancel = find.widgetWithText(TextButton, 'Cancel swap');
+      final request = find.byTooltip('Request a swap');
+
+      Future<void> clearSnackBars() async {
+        tester
+            .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger))
+            .clearSnackBars();
+        await tester.pumpAndSettle();
+      }
+
+      repo.hold = Completer<void>();
+      for (final action in [reject, cancel, request]) {
+        await tester.tap(action);
+        await tester.tap(action);
+        await tester.pump();
+      }
+      // Approving would race the reject already in flight for the same swap.
+      await tester.tap(find.widgetWithText(FilledButton, 'Approve'));
+      await tester.pump();
+      expect(
+        repo.swapCalls,
+        ['reopen swap-1', 'cancel swap-3', 'request boss-1'],
+      );
+
+      // Once the requests finish, each control works again.
+      repo.hold!.complete();
+      repo.hold = null;
+      await tester.pumpAndSettle();
+      await clearSnackBars();
+      repo.swapCalls.clear();
+      for (final action in [reject, cancel, request]) {
+        await tester.tap(action);
+        await tester.pumpAndSettle();
+        await clearSnackBars();
+      }
+      expect(
+        repo.swapCalls,
+        ['reopen swap-1', 'cancel swap-3', 'request boss-1'],
+      );
+
+      // And after a failure too.
+      repo.swapCalls.clear();
+      repo.failWith = http.ClientException('offline');
+      for (final action in [reject, cancel, request]) {
+        await tester.tap(action);
+        await tester.pumpAndSettle();
+        await clearSnackBars();
+      }
+      repo.failWith = null;
+      for (final action in [reject, cancel, request]) {
+        await tester.tap(action);
+        await tester.pumpAndSettle();
+        await clearSnackBars();
+      }
+      expect(
+        repo.swapCalls,
+        ['reopen swap-1', 'cancel swap-3', 'request boss-1'],
+      );
     });
 
     testWidgets('a network failure on any swap or shift action is reported',
