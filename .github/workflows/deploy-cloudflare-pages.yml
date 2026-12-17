@@ -96,7 +96,9 @@ jobs:
       # pushes to actually reach venuewrangler.com. If the Cloudflare project
       # setting is ever changed, update this to match.
       - name: Deploy landing site to Cloudflare Pages
-        run: npx wrangler@3.114.17 pages deploy dist-site --project-name venue-wrangler --branch desktop-web
+        # Wrangler is a locked devDependency (package-lock.json); --no-install refuses to fetch
+        # anything from npm while the Cloudflare token is in scope.
+        run: npx --no-install wrangler pages deploy dist-site --project-name venue-wrangler --branch desktop-web
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
