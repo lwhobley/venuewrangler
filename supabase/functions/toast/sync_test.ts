@@ -13,46 +13,57 @@ function equal(actual: unknown, expected: unknown, message: string) {
   }
 }
 
-async function fixture(opts: { missing?: boolean; client?: unknown } = {}) {
+async function fixture(
+  opts: { storedLease?: string; readError?: unknown; snapshot?: { employees: number; entries: number } } = {},
+) {
   const updates: Array<{ table: string; values: Record<string, unknown>; filters: Array<[string, unknown]> }> = [];
   const rpcs: Array<{ fn: string; params: Record<string, unknown> }> = [];
   const encrypted = await encryptToken("the-secret", KEY, { venueId: VENUE, provider: "toast" });
+  const stored: Record<string, unknown> = {
+    id: "c1",
+    venue_id: VENUE,
+    api_hostname: "ws-api.toasttab.com",
+    client_id: "client",
+    user_access_type: "TOAST_MACHINE_CLIENT",
+    restaurant_guid: "a1b2c3d4-0000-4000-8000-000000000001",
+    encrypted_client_secret: encrypted,
+    sync_lease_until: opts.storedLease ?? LEASE,
+  };
   const admin = {
     rpc: (fn: string, params: Record<string, unknown>) => {
       rpcs.push({ fn, params });
       // The database keeps only people who match someone already in the app: here, just e1.
-      return Promise.resolve({ data: { employees: 1, entries: 1 }, error: null });
+      return Promise.resolve({ data: opts.snapshot ?? { employees: 1, entries: 1 }, error: null });
     },
     from: (table: string) => ({
-      select: () => ({
-        eq: () => ({
-          eq: () => ({
-            maybeSingle: () =>
-              Promise.resolve({
-                data: opts.missing ? null : {
-                  id: "c1",
-                  venue_id: VENUE,
-                  api_hostname: "ws-api.toasttab.com",
-                  client_id: "client",
-                  user_access_type: "TOAST_MACHINE_CLIENT",
-                  restaurant_guid: "a1b2c3d4-0000-4000-8000-000000000001",
-                  encrypted_client_secret: encrypted,
-                },
-                error: null,
-              }),
-          }),
-        }),
-      }),
+      select: () => {
+        // Like the database, the row is only returned when every filter matches it.
+        const filters: Array<[string, unknown]> = [];
+        const chain = {
+          eq: (c: string, v: unknown) => {
+            filters.push([c, v]);
+            return chain;
+          },
+          maybeSingle: () =>
+            Promise.resolve(
+              opts.readError
+                ? { data: null, error: opts.readError }
+                : { data: filters.every(([c, v]) => stored[c] === v) ? stored : null, error: null },
+            ),
+        };
+        return chain;
+      },
       update: (values: Record<string, unknown>) => {
         const filters: Array<[string, unknown]> = [];
         const chain = {
           eq: (c: string, v: unknown) => {
             filters.push([c, v]);
-            if (filters.length === 2) {
-              updates.push({ table, values, filters });
-              return Promise.resolve({ error: null });
-            }
             return chain;
+          },
+          // Awaiting the query runs it, whatever filters were applied.
+          then: (resolve: (value: { error: null }) => void) => {
+            updates.push({ table, values, filters });
+            resolve({ error: null });
           },
         };
         return chain;
@@ -61,6 +72,8 @@ async function fixture(opts: { missing?: boolean; client?: unknown } = {}) {
   };
   return { admin, updates, rpcs };
 }
+
+const FENCED = [["id", "c1"], ["sync_lease_until", LEASE]];
 
 const entry = (guid: string, employeeGuid: string, clockIn: string) => ({
   guid,
@@ -111,10 +124,10 @@ Deno.test("sync keeps only recently active people who are already in the app", a
     now: () => NOW,
     makeClient: () => goodClient,
   });
-  equal(result, { status: "succeeded", employees: 1, unmatched: 1, timeEntries: 1, errorCode: null }, "result");
+  equal(result, { status: "succeeded", employees: 1, unmatched: 3, timeEntries: 1, errorCode: null }, "result");
   equal(f.rpcs.map((r) => r.fn), ["toast_apply_snapshot"], "roster applied");
   const sent = (f.rpcs[0].params.p_employees as Array<{ guid: string }>).map((e) => e.guid);
-  equal(sent, ["e1", "e3"], "only recently active, non-deleted people are even offered");
+  equal(sent, ["e1", "e2", "e3", "e4"], "everyone who worked in the 30-day window is offered, archived or not");
   equal(f.rpcs.length, 1, "one transaction");
   equal(f.updates.length, 0, "no separate success write");
 });
@@ -168,18 +181,78 @@ Deno.test("someone who stopped working is dropped: the roster call no longer inc
     now: () => NOW + 20 * 86_400_000,
     makeClient: () => ({
       listEmployees: goodClient.listEmployees,
-      // Everyone's last shift is now more than 21 days old.
+      // e2's last shift is now more than 30 days old; the others' are not.
       listTimeEntries: goodClient.listTimeEntries,
     }),
   });
-  equal(f.rpcs[0].params.p_employees, [], "nobody is offered, so the database removes them all");
+  const sent = (f.rpcs[0].params.p_employees as Array<{ guid: string }>).map((e) => e.guid);
+  equal(sent, ["e1", "e3", "e4"], "e2 is no longer offered, so the database removes them");
+});
+
+Deno.test("an archived employee keeps their hours while they have entries in the window", async () => {
+  const f = await fixture();
+  await syncToastConnection(f.admin as never, "c1", {
+    encryptionKey: KEY,
+    leaseUntil: LEASE,
+    now: () => NOW,
+    makeClient: () => ({
+      // e4 was archived after working this week; e5 was archived without working in the window.
+      listEmployees: () =>
+        Promise.resolve([
+          person("e1", "e1@example.com"),
+          { ...person("e4", "e4@example.com"), deleted: true },
+          { ...person("e5", "e5@example.com"), deleted: true },
+        ]),
+      listTimeEntries: goodClient.listTimeEntries,
+    }),
+  });
+  const sent = (f.rpcs[0].params.p_employees as Array<{ guid: string; deleted: boolean }>).map((e) => [e.guid, e.deleted]);
+  equal(sent, [["e1", false], ["e4", true]], "archived state is sent; an archived employee with no entries is not");
+  const entries = (f.rpcs[0].params.p_entries as Array<{ time_entry_guid: string }>).map((e) => e.time_entry_guid);
+  equal(entries, ["t1", "t4"], "the archived employee's entries are sent");
+});
+
+Deno.test("an empty snapshot is passed through and the database's counts are reported", async () => {
+  // The database leaves the stored roster alone on an empty snapshot and reports what it kept.
+  const f = await fixture({ snapshot: { employees: 2, entries: 0 } });
+  const result = await syncToastConnection(f.admin as never, "c1", {
+    encryptionKey: KEY,
+    leaseUntil: LEASE,
+    now: () => NOW,
+    makeClient: () => ({
+      listEmployees: goodClient.listEmployees,
+      listTimeEntries: () => Promise.resolve([]),
+    }),
+  });
+  equal(f.rpcs.map((r) => r.fn), ["toast_apply_snapshot"], "the snapshot is still applied");
+  equal([f.rpcs[0].params.p_employees, f.rpcs[0].params.p_entries], [[], []], "empty arrays are sent");
+  equal(f.rpcs[0].params.p_lease_until, LEASE, "lease fenced");
+  equal(result, { status: "succeeded", employees: 2, unmatched: 0, timeEntries: 0, errorCode: null }, "result");
+  equal(f.updates.length, 0, "no separate success write");
 });
 
 Deno.test("sync fails without a matching lease and writes nothing", async () => {
-  const f = await fixture({ missing: true });
+  // A newer worker holds the lease now.
+  const f = await fixture({ storedLease: "2026-12-17T10:20:00.000Z" });
   const result = await syncToastConnection(f.admin as never, "c1", { encryptionKey: KEY, leaseUntil: LEASE, now: () => NOW, makeClient: () => goodClient });
   equal(result.errorCode, "not_found", "not found");
   equal(f.rpcs.length + f.updates.length, 0, "nothing written");
+});
+
+Deno.test("a connection read error records the failure and releases the lease", async () => {
+  const f = await fixture({ readError: { message: "connection reset" } });
+  const result = await syncToastConnection(f.admin as never, "c1", { encryptionKey: KEY, leaseUntil: LEASE, now: () => NOW, makeClient: () => goodClient });
+  equal(result, { status: "failed", employees: 0, unmatched: 0, timeEntries: 0, errorCode: "internal_error" }, "result");
+  equal(f.rpcs.length, 0, "no snapshot applied");
+  equal(f.updates.length, 1, "one failure write");
+  equal(
+    [f.updates[0].table, f.updates[0].values.status, f.updates[0].values.last_sync_status, f.updates[0].values.sync_lease_until],
+    ["toast_connections", "connected", "failed", null],
+    "failure recorded and lease released",
+  );
+  equal(f.updates[0].values.last_sync_at, new Date(NOW).toISOString(), "finish time");
+  equal(typeof f.updates[0].values.last_error, "string", "message for the manager");
+  equal(f.updates[0].filters, FENCED, "fenced on our lease");
 });
 
 Deno.test("a credential failure marks the connection as needing attention and skips the prune", async () => {
@@ -199,6 +272,7 @@ Deno.test("a credential failure marks the connection as needing attention and sk
   equal(f.updates[0].values.status, "error", "needs attention");
   equal(typeof f.updates[0].values.last_error, "string", "message for the manager");
   equal(f.updates[0].values.sync_lease_until, null, "lease released");
+  equal(f.updates[0].filters, FENCED, "fenced on our lease");
 });
 
 Deno.test("a transient failure keeps the connection connected", async () => {

@@ -24,10 +24,10 @@ function makeFixture(opts: {
   const upserts: Array<Record<string, unknown>> = [];
   const deletes: Array<[string, unknown]> = [];
   const verifyCalls: unknown[] = [];
-  const rpcCalls: Array<{ fn: string; params: unknown }> = [];
+  const rpcCalls: Array<{ client: "service" | "user"; fn: string; params: unknown }> = [];
   const admin = {
     rpc: (fn: string, params: unknown) => {
-      rpcCalls.push({ fn, params });
+      rpcCalls.push({ client: "service", fn, params });
       return Promise.resolve({ data: opts.claim ?? [{ connection_id: "c1", lease_until: "2026-12-17T10:10:00Z" }], error: null });
     },
     from: () => ({
@@ -59,7 +59,7 @@ function makeFixture(opts: {
     createUserClient: () => ({
       auth: { getUser: () => Promise.resolve({ data: { user: { id: USER_ID } }, error: null }) },
       rpc: (fn: string, params: unknown) => {
-        rpcCalls.push({ fn, params });
+        rpcCalls.push({ client: "user", fn, params });
         return Promise.resolve({ error: opts.linkError ?? null });
       },
     }),
@@ -170,7 +170,7 @@ Deno.test("toast /sync claims the lease, syncs and reports counts", async () => 
   const res = await handleRequest(f.request("/sync", { venue_id: VENUE_ID }), f.deps);
   equal(res.status, 200, "status");
   equal(await res.json(), { synced: true, employees: 3, unmatched: 4, time_entries: 5 }, "body");
-  equal(f.rpcCalls[0], { fn: "claim_toast_sync", params: { p_venue_id: VENUE_ID } }, "claims by venue");
+  equal(f.rpcCalls[0], { client: "service", fn: "claim_toast_sync", params: { p_venue_id: VENUE_ID } }, "claims by venue");
   equal((f.syncCalls[0] as { o: { leaseUntil: string } }).o.leaseUntil, "2026-12-17T10:10:00Z", "lease passed through");
 });
 
@@ -201,10 +201,15 @@ Deno.test("toast /link calls the database link RPC with the caller's client", as
   const res = await handleRequest(f.request("/link", { venue_id: VENUE_ID, employee_guid: "emp-1", staff_id: staffId }), f.deps);
   equal(res.status, 200, "status");
   equal((await res.json()).linked, true, "linked");
-  equal(f.rpcCalls.at(-1), { fn: "link_toast_employee", params: { p_connection_id: "c1", p_employee_guid: "emp-1", p_staff_id: staffId } }, "rpc");
+  equal(
+    f.rpcCalls.filter((c) => c.fn === "link_toast_employee"),
+    [{ client: "user", fn: "link_toast_employee", params: { p_connection_id: "c1", p_employee_guid: "emp-1", p_staff_id: staffId } }],
+    "one link rpc, made by the caller's client",
+  );
   const unlink = makeFixture();
   const unlinkRes = await handleRequest(unlink.request("/link", { venue_id: VENUE_ID, employee_guid: "emp-1", staff_id: null }), unlink.deps);
   equal((await unlinkRes.json()).linked, false, "unlinked");
+  equal(unlink.rpcCalls.filter((c) => c.fn === "link_toast_employee").map((c) => c.client), ["user"], "unlink uses the caller's client too");
 });
 
 Deno.test("toast /link validates input and maps database errors", async () => {

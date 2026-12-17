@@ -1,12 +1,13 @@
 // One Toast labor sync pass for one venue connection. Runs with the service client only.
 //
-// The sync never creates people. Only Toast employees who worked in the last 21 days AND match
+// The sync never creates people. Only Toast employees who worked in the last 30 days AND match
 // someone already in the app are kept (public.toast_apply_roster decides the match: an existing
 // link, or a unique exact email or full-name match). Everyone else is dropped, and anyone stored
 // earlier who stopped working or stopped matching is removed with their hours.
 // 1. Read the Toast directory and the last 30 days of clock-ins (in memory only).
-// 2. Keep the employees who worked in the last 21 days; the database keeps only those who match a
-//    member (names and email only).
+// 2. Keep the employees who worked in those 30 days, archived in Toast or not (their hours still
+//    count); the database keeps only those who match a member (names and email only). An empty
+//    snapshot is sent as it is: the database leaves the stored roster alone in that case.
 // 3. Time entries (hours, plus the wage, tips and sales Toast attributes to each entry, which are
 //    managers-only) for the kept employees: upserted; rows in the window that Toast no
 //    longer returns (deleted or edited out) are removed.
@@ -16,9 +17,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { decryptToken } from "../_shared/crypto.ts";
 import { ToastClient, ToastError, type ToastUserAccessType } from "../_shared/toast.ts";
 
+/** Days of clock-ins fetched. An employee with no clock-in in this many days is dropped from the app. */
 const WINDOW_DAYS = 30;
-/** An employee with no clock-in in this many days is dropped from the app. */
-export const ACTIVE_DAYS = 21;
 const DAY = 86_400_000;
 
 export interface ToastSyncResult {
@@ -55,16 +55,16 @@ export async function syncToastConnection(
   const now = opts.now ?? Date.now;
   const result: ToastSyncResult = { status: "succeeded", employees: 0, unmatched: 0, timeEntries: 0, errorCode: null };
 
-  const { data: connection, error: connectionError } = await admin
-    .from("toast_connections")
-    .select("id, venue_id, api_hostname, client_id, user_access_type, restaurant_guid, encrypted_client_secret")
-    .eq("id", connectionId)
-    .eq("sync_lease_until", opts.leaseUntil)
-    .maybeSingle();
-  if (connectionError) throw connectionError;
-  if (!connection) return { ...result, status: "failed", errorCode: "not_found" };
-
   try {
+    const { data: connection, error: connectionError } = await admin
+      .from("toast_connections")
+      .select("id, venue_id, api_hostname, client_id, user_access_type, restaurant_guid, encrypted_client_secret")
+      .eq("id", connectionId)
+      .eq("sync_lease_until", opts.leaseUntil)
+      .maybeSingle();
+    if (connectionError) throw connectionError;
+    if (!connection) return { ...result, status: "failed", errorCode: "not_found" };
+
     const clientSecret = await decryptToken(connection.encrypted_client_secret as string, opts.encryptionKey, {
       venueId: connection.venue_id as string,
       provider: "toast",
@@ -97,12 +97,9 @@ export async function syncToastConnection(
       }
     }
 
-    // 2. Only people who worked recently are candidates; the database keeps those already in the app.
-    const activeSince = end - ACTIVE_DAYS * DAY;
-    const activeGuids = new Set(
-      allEntries.filter((e) => Date.parse(e.clockInAt) >= activeSince).map((e) => e.employeeGuid),
-    );
-    const candidates = directory.filter((e) => !e.deleted && activeGuids.has(e.guid));
+    // 2. Only people who worked in the window are candidates; the database keeps those already in the app.
+    const activeGuids = new Set(allEntries.map((e) => e.employeeGuid));
+    const candidates = directory.filter((e) => activeGuids.has(e.guid));
     const eligible = new Set(candidates.map((e) => e.guid));
     const { data, error } = await admin.rpc("toast_apply_snapshot", {
       p_lease_until: opts.leaseUntil,
@@ -115,6 +112,7 @@ export async function syncToastConnection(
         last_name: e.lastName,
         chosen_name: e.chosenName,
         email: e.email,
+        deleted: e.deleted,
       })),
       p_entries: allEntries.filter((e) => eligible.has(e.employeeGuid)).map((e) => ({
         time_entry_guid: e.guid,
@@ -138,7 +136,8 @@ export async function syncToastConnection(
     });
     if (error) throw error;
     result.employees = data.employees;
-    result.unmatched = candidates.length - result.employees;
+    // After an empty snapshot the database reports the roster it left in place, which nobody was unmatched from.
+    result.unmatched = Math.max(0, candidates.length - result.employees);
     result.timeEntries = data.entries;
     // The RPC publishes the successful status and clears the lease atomically.
     return result;

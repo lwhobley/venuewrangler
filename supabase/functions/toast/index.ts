@@ -8,7 +8,7 @@
 //               Toast has no revoke endpoint for machine clients, so the app tells the manager to
 //               rotate or delete the API credentials in Toast Web as well.
 //   /sync       {venue_id}        Pulls the last 30 days of clock-in hours from Toast for people who
-//               are already in the app and worked in the last 21 days (409 sync_in_progress while
+//               are already in the app and worked in those 30 days (409 sync_in_progress while
 //               another sync holds the lease). It never creates people.
 //   /link       {venue_id, employee_guid, staff_id|null}  Moves a Toast employee's link to a team
 //               member, or (null) removes the employee and blocks them from syncing again
