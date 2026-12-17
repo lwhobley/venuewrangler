@@ -5,6 +5,8 @@ import '../../../core/auth/mfa_step_up.dart';
 import '../../../core/errors/app_error.dart';
 import '../../../core/privacy/screen_security.dart';
 import '../../venues/application/venues_providers.dart';
+import '../../workforce/application/workforce_providers.dart';
+import '../../workforce/domain/workforce_models.dart';
 import '../application/toast_providers.dart';
 import '../domain/toast_models.dart';
 
@@ -232,21 +234,60 @@ class _ToastConnectFormState extends ConsumerState<ToastConnectForm> {
   }
 }
 
-class _ConnectedView extends ConsumerWidget {
+class _ConnectedView extends ConsumerStatefulWidget {
   const _ConnectedView({required this.venueId, required this.connection});
 
   final String venueId;
   final ToastConnection connection;
 
-  Future<void> _disconnect(BuildContext context, WidgetRef ref) async {
+  @override
+  ConsumerState<_ConnectedView> createState() => _ConnectedViewState();
+}
+
+class _ConnectedViewState extends ConsumerState<_ConnectedView> {
+  bool _syncing = false;
+
+  String get _connectionId => widget.connection.id;
+
+  Future<void> _refresh() async {
+    ref
+      ..invalidate(toastEmployeesProvider(_connectionId))
+      ..invalidate(toastRecentTimeEntriesProvider(_connectionId))
+      ..invalidate(toastConnectionProvider(widget.venueId));
+    await ref.read(toastConnectionProvider(widget.venueId).future);
+  }
+
+  Future<void> _sync() async {
+    setState(() => _syncing = true);
+    final container = ProviderScope.containerOf(context, listen: false);
+    try {
+      await container.read(toastRepositoryProvider).syncNow(widget.venueId);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Toast hours are up to date.')),
+      );
+      await _refresh();
+    } catch (error) {
+      if (mounted) {
+        _showError(context, error);
+        // A failed sync records its reason on the connection.
+        container.invalidate(toastConnectionProvider(widget.venueId));
+      }
+    } finally {
+      if (mounted) setState(() => _syncing = false);
+    }
+  }
+
+  Future<void> _disconnect() async {
     final container = ProviderScope.containerOf(context, listen: false);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Disconnect Toast?'),
         content: const Text(
-          'This removes the stored Toast credentials from this venue. To fully revoke '
-          'access, also rotate or delete the API credentials in Toast Web.',
+          'This removes the stored Toast credentials, employee links and all synced Toast '
+          'hours from this venue. To fully revoke access, also rotate or delete the API '
+          'credentials in Toast Web.',
         ),
         actions: [
           TextButton(
@@ -260,75 +301,400 @@ class _ConnectedView extends ConsumerWidget {
         ],
       ),
     );
-    if (confirmed != true) return;
+    if (confirmed != true || !mounted) return;
     try {
-      if (!context.mounted) return;
       await runWithMfaStepUp(
         context,
         ref,
-        () => container.read(toastRepositoryProvider).disconnect(venueId),
+        () => container.read(toastRepositoryProvider).disconnect(
+              widget.venueId,
+            ),
       );
-      container.invalidate(toastConnectionProvider(venueId));
+      container.invalidate(toastConnectionProvider(widget.venueId));
     } catch (error) {
-      if (context.mounted) _showError(context, error);
+      if (mounted) _showError(context, error);
     }
   }
 
+  String _statusText(ToastConnection connection) {
+    if (connection.lastError != null) return connection.lastError!;
+    final synced = connection.lastSyncAt;
+    if (synced != null) {
+      return 'Last synced ${MaterialLocalizations.of(context).formatShortDate(synced.toLocal())} '
+          '${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(synced.toLocal()))}';
+    }
+    return 'Connected. Tap Sync to pull hours from Toast.';
+  }
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final verified = connection.lastVerifiedAt;
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Toast'),
-        actions: [
-          PopupMenuButton<String>(
-            onSelected: (value) {
-              if (value == 'disconnect') _disconnect(context, ref);
-            },
-            itemBuilder: (context) => const [
-              PopupMenuItem(value: 'disconnect', child: Text('Disconnect')),
+  Widget build(BuildContext context) {
+    final connection = widget.connection;
+    return DefaultTabController(
+      length: 3,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Toast'),
+          actions: [
+            IconButton(
+              tooltip: 'Sync now',
+              onPressed: _syncing ? null : _sync,
+              icon: _syncing
+                  ? const SizedBox(
+                      height: 20,
+                      width: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.sync),
+            ),
+            PopupMenuButton<String>(
+              onSelected: (value) {
+                if (value == 'disconnect') _disconnect();
+              },
+              itemBuilder: (context) => const [
+                PopupMenuItem(value: 'disconnect', child: Text('Disconnect')),
+              ],
+            ),
+          ],
+          bottom: const TabBar(
+            tabs: [
+              Tab(text: 'Hours'),
+              Tab(text: 'Employees'),
+              Tab(text: 'Connection'),
             ],
           ),
-        ],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          ListTile(
-            leading: Icon(
-              connection.hasCredentialError
-                  ? Icons.error_outline
-                  : Icons.check_circle_outline,
+        ),
+        body: Column(
+          children: [
+            ListTile(
+              dense: true,
+              leading: Icon(
+                connection.hasCredentialError
+                    ? Icons.error_outline
+                    : Icons.check_circle_outline,
+              ),
+              title: Text(
+                connection.hasCredentialError ? 'Needs attention' : 'Connected',
+              ),
+              subtitle: Text(_statusText(connection)),
             ),
-            title: Text(
-              connection.hasCredentialError ? 'Needs attention' : 'Connected',
+            Expanded(
+              child: TabBarView(
+                children: [
+                  _HoursTab(
+                    venueId: widget.venueId,
+                    connectionId: _connectionId,
+                    onRefresh: _refresh,
+                  ),
+                  _EmployeesTab(
+                    venueId: widget.venueId,
+                    connectionId: _connectionId,
+                    onRefresh: _refresh,
+                  ),
+                  _ConnectionDetails(connection: connection),
+                ],
+              ),
             ),
-            subtitle: Text(
-              connection.lastError ??
-                  (verified == null
-                      ? 'Credentials saved.'
-                      : 'Verified ${verified.toLocal()}'),
-            ),
-          ),
-          const Divider(),
-          ListTile(
-            title: const Text('API hostname'),
-            subtitle: Text(connection.apiHostname),
-          ),
-          ListTile(
-            title: const Text('Client ID'),
-            subtitle: Text(connection.maskedClientId),
-          ),
-          ListTile(
-            title: const Text('User access type'),
-            subtitle: Text(connection.userAccessType),
-          ),
-          ListTile(
-            title: const Text('Restaurant GUID'),
-            subtitle: Text(connection.restaurantGuid),
-          ),
-        ],
+          ],
+        ),
       ),
     );
+  }
+}
+
+class _ConnectionDetails extends StatelessWidget {
+  const _ConnectionDetails({required this.connection});
+
+  final ToastConnection connection;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      children: [
+        ListTile(
+          title: const Text('API hostname'),
+          subtitle: Text(connection.apiHostname),
+        ),
+        ListTile(
+          title: const Text('Client ID'),
+          subtitle: Text(connection.maskedClientId),
+        ),
+        ListTile(
+          title: const Text('User access type'),
+          subtitle: Text(connection.userAccessType),
+        ),
+        ListTile(
+          title: const Text('Restaurant GUID'),
+          subtitle: Text(connection.restaurantGuid),
+        ),
+      ],
+    );
+  }
+}
+
+String _formatHours(double hours) => '${hours.toStringAsFixed(2)} h';
+
+class _HoursTab extends ConsumerWidget {
+  const _HoursTab({
+    required this.venueId,
+    required this.connectionId,
+    required this.onRefresh,
+  });
+
+  final String venueId;
+  final String connectionId;
+  final Future<void> Function() onRefresh;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final entriesAsync =
+        ref.watch(toastRecentTimeEntriesProvider(connectionId));
+    final employees =
+        ref.watch(toastEmployeesProvider(connectionId)).valueOrNull ??
+            const <ToastEmployee>[];
+    final roster = ref.watch(rosterForVenueProvider(venueId)).valueOrNull ??
+        const <RosterMember>[];
+    final rosterById = {for (final m in roster) m.userId: m};
+    final employeesByGuid = {for (final e in employees) e.guid: e};
+
+    return entriesAsync.when(
+      loading: () => const Center(child: CircularProgressIndicator()),
+      error: (_, __) => Center(
+        child: TextButton(
+          onPressed: onRefresh,
+          child: const Text('Could not load hours. Retry'),
+        ),
+      ),
+      data: (entries) {
+        if (entries.isEmpty) {
+          return RefreshIndicator(
+            onRefresh: onRefresh,
+            child: ListView(
+              children: const [
+                Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text(
+                    'No Toast hours in the last 14 days yet. Tap the sync button to pull them.',
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+        final totals = toastHoursByEmployee(entries);
+        final guids = totals.keys.toList()
+          ..sort((a, b) {
+            final nameA = employeesByGuid[a]?.displayName ?? a;
+            final nameB = employeesByGuid[b]?.displayName ?? b;
+            return nameA.toLowerCase().compareTo(nameB.toLowerCase());
+          });
+        final totalHours = totals.values
+            .fold<double>(0, (sum, t) => sum + t.regular + t.overtime);
+        return RefreshIndicator(
+          onRefresh: onRefresh,
+          child: ListView(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                child: Text(
+                  'Last 14 days: ${_formatHours(totalHours)} across ${guids.length} people.',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+              for (final guid in guids)
+                () {
+                  final employee = employeesByGuid[guid];
+                  final total = totals[guid]!;
+                  final linkedId = employee?.linkedStaffId;
+                  final linked = linkedId == null ? null : rosterById[linkedId];
+                  return ListTile(
+                    title: Text(employee?.displayName ?? 'Unknown employee'),
+                    subtitle: Text(
+                      linked == null
+                          ? 'Not linked to a team member'
+                          : 'Team member: ${linked.displayName ?? 'Unnamed'}',
+                    ),
+                    trailing: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(_formatHours(total.regular + total.overtime)),
+                        if (total.overtime > 0)
+                          Text(
+                            'OT ${_formatHours(total.overtime)}',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                      ],
+                    ),
+                  );
+                }(),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _EmployeesTab extends ConsumerWidget {
+  const _EmployeesTab({
+    required this.venueId,
+    required this.connectionId,
+    required this.onRefresh,
+  });
+
+  final String venueId;
+  final String connectionId;
+  final Future<void> Function() onRefresh;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final employeesAsync = ref.watch(toastEmployeesProvider(connectionId));
+    final rosterAsync = ref.watch(rosterForVenueProvider(venueId));
+
+    return employeesAsync.when(
+      loading: () => const Center(child: CircularProgressIndicator()),
+      error: (_, __) => Center(
+        child: TextButton(
+          onPressed: onRefresh,
+          child: const Text('Could not load employees. Retry'),
+        ),
+      ),
+      data: (all) {
+        // Employees Toast has deleted are hidden unless they are still linked.
+        final employees =
+            all.where((e) => !e.deleted || e.linkedStaffId != null).toList();
+        if (employees.isEmpty) {
+          return RefreshIndicator(
+            onRefresh: onRefresh,
+            child: ListView(
+              children: const [
+                Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text(
+                    'No Toast employees yet. Tap the sync button to pull them.',
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+        final roster = rosterAsync.valueOrNull ?? const <RosterMember>[];
+        final rosterById = {for (final m in roster) m.userId: m};
+        final linkedCount =
+            employees.where((e) => e.linkedStaffId != null).length;
+        return RefreshIndicator(
+          onRefresh: onRefresh,
+          child: ListView.builder(
+            itemCount: employees.length + 1,
+            itemBuilder: (context, index) {
+              if (index == 0) {
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                  child: Text(
+                    '$linkedCount of ${employees.length} linked to team members. '
+                    'People with the same email in Toast and the app are linked automatically.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                );
+              }
+              final employee = employees[index - 1];
+              final linked = employee.linkedStaffId == null
+                  ? null
+                  : rosterById[employee.linkedStaffId];
+              return ListTile(
+                title: Text(employee.displayName),
+                subtitle: employee.email == null && !employee.deleted
+                    ? null
+                    : Text(
+                        [
+                          if (employee.email != null) employee.email!,
+                          if (employee.deleted) 'Removed in Toast',
+                        ].join(' · '),
+                      ),
+                trailing: employee.linkedStaffId == null
+                    ? const Text('Not linked')
+                    : Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              linked?.displayName ?? 'Linked',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          const Icon(Icons.link, size: 18),
+                        ],
+                      ),
+                onTap: () => _pickMember(context, ref, employee, roster),
+              );
+            },
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _pickMember(
+    BuildContext context,
+    WidgetRef ref,
+    ToastEmployee employee,
+    List<RosterMember> roster,
+  ) async {
+    final container = ProviderScope.containerOf(context, listen: false);
+    // `''` stands for "unlink"; null means the sheet was dismissed.
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (context) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(context).size.height * 0.7,
+          ),
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              ListTile(
+                title: Text(
+                  'Link ${employee.displayName} to',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
+              if (employee.linkedStaffId != null)
+                ListTile(
+                  leading: const Icon(Icons.link_off),
+                  title: const Text('Unlink'),
+                  onTap: () => Navigator.of(context).pop(''),
+                ),
+              if (roster.isEmpty)
+                const ListTile(title: Text('No team members found.')),
+              for (final member in roster)
+                ListTile(
+                  leading: Icon(
+                    member.userId == employee.linkedStaffId
+                        ? Icons.radio_button_checked
+                        : Icons.radio_button_unchecked,
+                  ),
+                  title: Text(member.displayName ?? 'Unnamed member'),
+                  subtitle: Text(member.role.replaceAll('_', ' ')),
+                  onTap: () => Navigator.of(context).pop(member.userId),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (choice == null || choice == employee.linkedStaffId) return;
+    try {
+      await container.read(toastRepositoryProvider).link(
+            venueId: venueId,
+            employeeGuid: employee.guid,
+            staffId: choice.isEmpty ? null : choice,
+          );
+      container.invalidate(toastEmployeesProvider(connectionId));
+      container.invalidate(toastRecentTimeEntriesProvider(connectionId));
+    } catch (error) {
+      if (context.mounted) _showError(context, error);
+    }
   }
 }

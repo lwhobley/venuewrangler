@@ -12,6 +12,10 @@ function equal(actual: unknown, expected: unknown, message: string) {
 }
 
 function makeFixture(opts: {
+  connected?: boolean;
+  claim?: unknown;
+  syncResult?: { status: "succeeded" | "failed"; employees: number; timeEntries: number; autoLinked: number; errorCode: string | null };
+  linkError?: { code: string } | null;
   roles?: string[] | null;
   verify?: ToastDeps["verifyToastAccess"];
   mfa?: Response | null;
@@ -20,8 +24,18 @@ function makeFixture(opts: {
   const upserts: Array<Record<string, unknown>> = [];
   const deletes: Array<[string, unknown]> = [];
   const verifyCalls: unknown[] = [];
+  const rpcCalls: Array<{ fn: string; params: unknown }> = [];
   const admin = {
+    rpc: (fn: string, params: unknown) => {
+      rpcCalls.push({ fn, params });
+      return Promise.resolve({ data: opts.claim ?? [{ connection_id: "c1", lease_until: "2026-12-17T10:10:00Z" }], error: null });
+    },
     from: () => ({
+      select: () => ({
+        eq: () => ({
+          maybeSingle: () => Promise.resolve({ data: opts.connected === false ? null : { id: "c1" }, error: null }),
+        }),
+      }),
       upsert: (row: Record<string, unknown>) => {
         upserts.push(row);
         return Promise.resolve({ error: null });
@@ -34,11 +48,20 @@ function makeFixture(opts: {
       }),
     }),
   };
+  const syncCalls: unknown[] = [];
   const deps = {
+    syncToastConnection: (_admin: unknown, id: string, o: unknown) => {
+      syncCalls.push({ id, o });
+      return Promise.resolve(opts.syncResult ?? { status: "succeeded", employees: 3, timeEntries: 5, autoLinked: 1, errorCode: null });
+    },
     env: (name: string) => name === "PAYROLL_TOKEN_ENCRYPTION_KEY" ? btoa("k".repeat(32)) : undefined,
     createServiceClient: () => admin,
     createUserClient: () => ({
       auth: { getUser: () => Promise.resolve({ data: { user: { id: USER_ID } }, error: null }) },
+      rpc: (fn: string, params: unknown) => {
+        rpcCalls.push({ fn, params });
+        return Promise.resolve({ error: opts.linkError ?? null });
+      },
     }),
     getCallerVenueRoles: () =>
       Promise.resolve(
@@ -57,7 +80,7 @@ function makeFixture(opts: {
       headers: { Authorization: "Bearer jwt" },
       body: JSON.stringify(body),
     });
-  return { deps, request, upserts, deletes, verifyCalls };
+  return { deps, request, upserts, deletes, verifyCalls, rpcCalls, syncCalls };
 }
 
 const goodBody = {
@@ -140,4 +163,58 @@ Deno.test("toast /disconnect deletes the venue's connection", async () => {
   const res = await handleRequest(f.request("/disconnect", { venue_id: VENUE_ID }), f.deps);
   equal(res.status, 200, "status");
   equal(f.deletes, [["venue_id", VENUE_ID]], "deleted by venue");
+});
+
+Deno.test("toast /sync claims the lease, syncs and reports counts", async () => {
+  const f = makeFixture();
+  const res = await handleRequest(f.request("/sync", { venue_id: VENUE_ID }), f.deps);
+  equal(res.status, 200, "status");
+  equal(await res.json(), { synced: true, employees: 3, time_entries: 5, auto_linked: 1 }, "body");
+  equal(f.rpcCalls[0], { fn: "claim_toast_sync", params: { p_venue_id: VENUE_ID } }, "claims by venue");
+  equal((f.syncCalls[0] as { o: { leaseUntil: string } }).o.leaseUntil, "2026-12-17T10:10:00Z", "lease passed through");
+});
+
+Deno.test("toast /sync: not connected is 404, a held lease is 409, a failed sync is 502", async () => {
+  const none = makeFixture({ connected: false });
+  equal((await handleRequest(none.request("/sync", { venue_id: VENUE_ID }), none.deps)).status, 404, "not connected");
+  const busy = makeFixture({ claim: [] });
+  const busyRes = await handleRequest(busy.request("/sync", { venue_id: VENUE_ID }), busy.deps);
+  equal(busyRes.status, 409, "busy status");
+  equal((await busyRes.json()).error, "sync_in_progress", "busy error");
+  equal(busy.syncCalls.length, 0, "no sync without a lease");
+  const failed = makeFixture({ syncResult: { status: "failed", employees: 0, timeEntries: 0, autoLinked: 0, errorCode: "invalid_credentials" } });
+  const failedRes = await handleRequest(failed.request("/sync", { venue_id: VENUE_ID }), failed.deps);
+  equal(failedRes.status, 502, "failed status");
+  equal((await failedRes.json()).error, "toast_sync_invalid_credentials", "failed error");
+});
+
+Deno.test("toast /sync does not need MFA but still needs a manager", async () => {
+  const mfa = makeFixture({ mfa: new Response("{}", { status: 403 }) });
+  equal((await handleRequest(mfa.request("/sync", { venue_id: VENUE_ID }), mfa.deps)).status, 200, "no MFA gate");
+  const staff = makeFixture({ roles: ["staff"] });
+  equal((await handleRequest(staff.request("/sync", { venue_id: VENUE_ID }), staff.deps)).status, 403, "staff blocked");
+});
+
+Deno.test("toast /link calls the database link RPC with the caller's client", async () => {
+  const f = makeFixture();
+  const staffId = "44444444-4444-4444-8444-444444444444";
+  const res = await handleRequest(f.request("/link", { venue_id: VENUE_ID, employee_guid: "emp-1", staff_id: staffId }), f.deps);
+  equal(res.status, 200, "status");
+  equal((await res.json()).linked, true, "linked");
+  equal(f.rpcCalls.at(-1), { fn: "link_toast_employee", params: { p_connection_id: "c1", p_employee_guid: "emp-1", p_staff_id: staffId } }, "rpc");
+  const unlink = makeFixture();
+  const unlinkRes = await handleRequest(unlink.request("/link", { venue_id: VENUE_ID, employee_guid: "emp-1", staff_id: null }), unlink.deps);
+  equal((await unlinkRes.json()).linked, false, "unlinked");
+});
+
+Deno.test("toast /link validates input and maps database errors", async () => {
+  const f = makeFixture();
+  equal((await handleRequest(f.request("/link", { venue_id: VENUE_ID, employee_guid: "" }), f.deps)).status, 400, "empty guid");
+  equal((await handleRequest(f.request("/link", { venue_id: VENUE_ID, employee_guid: "e", staff_id: "nope" }), f.deps)).status, 400, "bad staff id");
+  for (const [code, status, error] of [["42501", 403, "not_a_venue_manager"], ["P0002", 404, "unknown_toast_employee"], ["22023", 400, "not_a_venue_member"]] as const) {
+    const g = makeFixture({ linkError: { code } });
+    const res = await handleRequest(g.request("/link", { venue_id: VENUE_ID, employee_guid: "e", staff_id: "44444444-4444-4444-8444-444444444444" }), g.deps);
+    equal(res.status, status, `${code} status`);
+    equal((await res.json()).error, error, `${code} error`);
+  }
 });

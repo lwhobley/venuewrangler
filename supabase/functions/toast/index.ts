@@ -4,13 +4,16 @@
 //   /connect    {venue_id, api_hostname, client_id, client_secret, user_access_type,
 //               restaurant_guid}  Verifies the credentials with a Toast login, stores the secret
 //               encrypted and the rest as plain columns, one connection per venue.
-//   /disconnect {venue_id}        Deletes the venue's stored credentials. Toast has no revoke
-//               endpoint for machine clients, so the app tells the manager to rotate or delete the
-//               API credentials in Toast Web as well.
+//   /disconnect {venue_id}        Deletes the venue's stored credentials and every synced row.
+//               Toast has no revoke endpoint for machine clients, so the app tells the manager to
+//               rotate or delete the API credentials in Toast Web as well.
+//   /sync       {venue_id}        Pulls the employee directory and the last 30 days of clock-in
+//               hours from Toast (409 sync_in_progress while another sync holds the lease).
+//   /link       {venue_id, employee_guid, staff_id|null}  Links or unlinks a Toast employee and a
+//               team member (public.link_toast_employee enforces the rules).
 //
-// Both routes need the caller's MFA step-up (like BrightHR and the payroll providers).
-//
-// This function only connects. Nothing here reads or writes Toast data yet.
+// /connect and /disconnect need the caller's MFA step-up (like BrightHR and the payroll
+// providers); /sync and /link are routine and stay ungated.
 //
 // Env: PAYROLL_TOKEN_ENCRYPTION_KEY (shared AES key, secrets are bound to venue:toast).
 import { handleCorsPreflight, serveWithCors } from "../_shared/cors.ts";
@@ -21,6 +24,7 @@ import { oauthJson as jsonResponse } from "../_shared/oauth-connections.ts";
 import { captureException, flushObservability, initObservability } from "../_shared/observability.ts";
 import { enforceRateLimit } from "../_shared/rate-limit.ts";
 import { requireCallerMfa } from "../_shared/mfa.ts";
+import { syncToastConnection } from "./sync.ts";
 import {
   isToastRestaurantGuid,
   isToastUserAccessType,
@@ -48,6 +52,7 @@ export interface ToastDeps {
     userAccessType: ToastUserAccessType;
     restaurantGuid: string;
   }) => Promise<"verified" | "unverified">;
+  syncToastConnection: typeof syncToastConnection;
 }
 
 const defaultDeps: ToastDeps = {
@@ -62,6 +67,7 @@ const defaultDeps: ToastDeps = {
     const token = await client.login();
     return await client.checkRestaurant(token);
   },
+  syncToastConnection,
 };
 
 async function readJson(req: Request): Promise<Record<string, unknown> | null> {
@@ -94,9 +100,8 @@ export async function handleRequest(req: Request, deps: ToastDeps = defaultDeps)
     console.error("toast is not configured: PAYROLL_TOKEN_ENCRYPTION_KEY missing");
     return jsonResponse({ error: "integration_not_configured" }, 500);
   }
-  const isConnect = path.endsWith("/connect");
-  const isDisconnect = path.endsWith("/disconnect");
-  if (!isConnect && !isDisconnect) return jsonResponse({ error: "not_found" }, 404);
+  const route = ["/connect", "/disconnect", "/sync", "/link"].find((r) => path.endsWith(r));
+  if (!route) return jsonResponse({ error: "not_found" }, 404);
 
   const body = await readJson(req);
   if (!body) return jsonResponse({ error: "invalid_json_body" }, 400);
@@ -113,13 +118,22 @@ export async function handleRequest(req: Request, deps: ToastDeps = defaultDeps)
   if (!callerRoles || !isManager(callerRoles.roles)) {
     return jsonResponse({ error: "not_a_venue_manager" }, 403);
   }
-  const mfaBlocked = await deps.requireCallerMfa(userClient);
-  if (mfaBlocked) return mfaBlocked;
+  if (route === "/connect" || route === "/disconnect") {
+    const mfaBlocked = await deps.requireCallerMfa(userClient);
+    if (mfaBlocked) return mfaBlocked;
+  }
 
   const admin = deps.createServiceClient();
-  return isConnect
-    ? await handleConnect(body, venueId, userId, admin, encryptionKey, deps)
-    : await handleDisconnect(venueId, admin);
+  switch (route) {
+    case "/connect":
+      return await handleConnect(body, venueId, userId, admin, encryptionKey, deps);
+    case "/disconnect":
+      return await handleDisconnect(venueId, admin);
+    case "/sync":
+      return await handleSync(venueId, admin, encryptionKey, deps);
+    default:
+      return await handleLink(body, venueId, userId, userClient, admin, deps);
+  }
 }
 
 async function handleConnect(
@@ -185,4 +199,73 @@ async function handleDisconnect(venueId: string, admin: Admin): Promise<Response
   const { error } = await admin.from("toast_connections").delete().eq("venue_id", venueId);
   if (error) throw error;
   return jsonResponse({ disconnected: true });
+}
+
+async function handleSync(
+  venueId: string,
+  admin: Admin,
+  encryptionKey: string,
+  deps: ToastDeps,
+): Promise<Response> {
+  const limited = await deps.enforceRateLimit(admin, `toast-sync:venue:${venueId}`, 12, 3600, { failOpen: true });
+  if (limited) return limited;
+  const { data: connection, error: connectionError } = await admin
+    .from("toast_connections").select("id").eq("venue_id", venueId).maybeSingle();
+  if (connectionError) throw connectionError;
+  if (!connection) return jsonResponse({ error: "not_connected" }, 404);
+
+  const { data: claimed, error: claimError } = await admin.rpc("claim_toast_sync", { p_venue_id: venueId });
+  if (claimError) throw claimError;
+  const row = Array.isArray(claimed) ? claimed[0] : claimed;
+  if (!row || typeof row.connection_id !== "string" || typeof row.lease_until !== "string") {
+    return jsonResponse({ error: "sync_in_progress" }, 409);
+  }
+  const result = await deps.syncToastConnection(admin, row.connection_id, {
+    encryptionKey,
+    leaseUntil: row.lease_until,
+  });
+  if (result.status === "failed") {
+    return jsonResponse({ synced: false, error: `toast_sync_${result.errorCode ?? "failed"}` }, 502);
+  }
+  return jsonResponse({
+    synced: true,
+    employees: result.employees,
+    time_entries: result.timeEntries,
+    auto_linked: result.autoLinked,
+  });
+}
+
+async function handleLink(
+  body: Record<string, unknown>,
+  venueId: string,
+  userId: string,
+  userClient: ReturnType<typeof createUserClient>,
+  admin: Admin,
+  deps: ToastDeps,
+): Promise<Response> {
+  const employeeGuid = typeof body.employee_guid === "string" ? body.employee_guid.trim() : "";
+  const staffId = body.staff_id ?? null;
+  if (!employeeGuid || employeeGuid.length > 100) return jsonResponse({ error: "invalid_employee_guid" }, 400);
+  if (staffId !== null && !isUuid(staffId)) return jsonResponse({ error: "invalid_staff_id" }, 400);
+
+  const limited = await deps.enforceRateLimit(admin, `toast-link:user:${userId}`, 200, 3600, { failOpen: true });
+  if (limited) return limited;
+  const { data: connection, error: connectionError } = await admin
+    .from("toast_connections").select("id").eq("venue_id", venueId).maybeSingle();
+  if (connectionError) throw connectionError;
+  if (!connection) return jsonResponse({ error: "not_connected" }, 404);
+
+  // The caller's own JWT: the database, not this function, decides whether the link is allowed.
+  const { error: linkError } = await userClient.rpc("link_toast_employee", {
+    p_connection_id: connection.id,
+    p_employee_guid: employeeGuid,
+    p_staff_id: staffId,
+  });
+  if (linkError) {
+    if (linkError.code === "42501") return jsonResponse({ error: "not_a_venue_manager" }, 403);
+    if (linkError.code === "P0002") return jsonResponse({ error: "unknown_toast_employee" }, 404);
+    if (linkError.code === "22023") return jsonResponse({ error: "not_a_venue_member" }, 400);
+    throw linkError;
+  }
+  return jsonResponse({ linked: staffId !== null });
 }

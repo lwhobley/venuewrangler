@@ -12,6 +12,8 @@ class ToastConnection {
     required this.restaurantGuid,
     this.lastVerifiedAt,
     this.lastError,
+    this.lastSyncAt,
+    this.lastSyncStatus,
   });
 
   final String id;
@@ -25,6 +27,10 @@ class ToastConnection {
   final String restaurantGuid;
   final DateTime? lastVerifiedAt;
   final String? lastError;
+  final DateTime? lastSyncAt;
+
+  /// `succeeded` or `failed`; null before the first sync finishes.
+  final String? lastSyncStatus;
 
   bool get hasCredentialError => status == 'error';
 
@@ -46,5 +52,117 @@ class ToastConnection {
             ? null
             : DateTime.tryParse(json['last_verified_at'] as String),
         lastError: json['last_error'] as String?,
+        lastSyncAt: json['last_sync_at'] == null
+            ? null
+            : DateTime.tryParse(json['last_sync_at'] as String),
+        lastSyncStatus: json['last_sync_status'] as String?,
       );
+}
+
+/// A Toast employee from the synced directory, with the team member it is linked to (if any).
+class ToastEmployee {
+  const ToastEmployee({
+    required this.guid,
+    this.firstName,
+    this.lastName,
+    this.chosenName,
+    this.email,
+    this.deleted = false,
+    this.linkedStaffId,
+    this.autoLinked = false,
+  });
+
+  final String guid;
+  final String? firstName;
+  final String? lastName;
+  final String? chosenName;
+  final String? email;
+  final bool deleted;
+  final String? linkedStaffId;
+
+  /// True when the sync linked this employee by exact email match rather than a manager.
+  final bool autoLinked;
+
+  String get displayName {
+    final chosen = chosenName?.trim() ?? '';
+    final full = [firstName, lastName]
+        .whereType<String>()
+        .map((part) => part.trim())
+        .where((part) => part.isNotEmpty)
+        .join(' ');
+    if (chosen.isNotEmpty) {
+      final last = lastName?.trim() ?? '';
+      return last.isEmpty ? chosen : '$chosen $last';
+    }
+    return full.isEmpty ? 'Unnamed employee' : full;
+  }
+
+  factory ToastEmployee.fromJson(
+    Map<String, dynamic> json, {
+    Map<String, dynamic>? mapping,
+  }) =>
+      ToastEmployee(
+        guid: json['employee_guid'] as String,
+        firstName: json['first_name'] as String?,
+        lastName: json['last_name'] as String?,
+        chosenName: json['chosen_name'] as String?,
+        email: json['email'] as String?,
+        deleted: json['deleted'] as bool? ?? false,
+        linkedStaffId: mapping?['staff_id'] as String?,
+        autoLinked: mapping?['auto_linked'] as bool? ?? false,
+      );
+}
+
+/// One clock-in from Toast. Hours only: wages, tips and sales are never stored.
+class ToastTimeEntry {
+  const ToastTimeEntry({
+    required this.guid,
+    required this.employeeGuid,
+    required this.businessDate,
+    required this.clockInAt,
+    this.clockOutAt,
+    required this.regularHours,
+    required this.overtimeHours,
+    required this.breakMinutes,
+  });
+
+  final String guid;
+  final String employeeGuid;
+  final String businessDate;
+  final DateTime clockInAt;
+  final DateTime? clockOutAt;
+  final double regularHours;
+  final double overtimeHours;
+  final int breakMinutes;
+
+  bool get isOpen => clockOutAt == null;
+  double get totalHours => regularHours + overtimeHours;
+
+  factory ToastTimeEntry.fromJson(Map<String, dynamic> json) => ToastTimeEntry(
+        guid: json['time_entry_guid'] as String,
+        employeeGuid: json['employee_guid'] as String,
+        businessDate: json['business_date'] as String,
+        clockInAt: DateTime.parse(json['clock_in_at'] as String),
+        clockOutAt: json['clock_out_at'] == null
+            ? null
+            : DateTime.parse(json['clock_out_at'] as String),
+        regularHours: (json['regular_hours'] as num).toDouble(),
+        overtimeHours: (json['overtime_hours'] as num).toDouble(),
+        breakMinutes: (json['break_minutes'] as num).toInt(),
+      );
+}
+
+/// Total hours per Toast employee across [entries], regular and overtime kept apart.
+Map<String, ({double regular, double overtime})> toastHoursByEmployee(
+  Iterable<ToastTimeEntry> entries,
+) {
+  final totals = <String, ({double regular, double overtime})>{};
+  for (final entry in entries) {
+    final current = totals[entry.employeeGuid] ?? (regular: 0.0, overtime: 0.0);
+    totals[entry.employeeGuid] = (
+      regular: current.regular + entry.regularHours,
+      overtime: current.overtime + entry.overtimeHours,
+    );
+  }
+  return totals;
 }

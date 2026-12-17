@@ -12,3 +12,15 @@ final toastConnectionProvider =
     FutureProvider.autoDispose.family<ToastConnection?, String>((ref, venueId) {
   return ref.watch(toastRepositoryProvider).fetchConnection(venueId);
 });
+
+final toastEmployeesProvider = FutureProvider.autoDispose
+    .family<List<ToastEmployee>, String>((ref, connectionId) {
+  return ref.watch(toastRepositoryProvider).fetchEmployees(connectionId);
+});
+
+final toastRecentTimeEntriesProvider = FutureProvider.autoDispose
+    .family<List<ToastTimeEntry>, String>((ref, connectionId) {
+  return ref
+      .watch(toastRepositoryProvider)
+      .fetchRecentTimeEntries(connectionId);
+});

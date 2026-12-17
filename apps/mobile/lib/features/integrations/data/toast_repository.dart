@@ -19,6 +19,24 @@ abstract interface class ToastRepository {
   });
 
   Future<void> disconnect(String venueId);
+
+  Future<List<ToastEmployee>> fetchEmployees(String connectionId);
+
+  /// Clock-ins that started in the last [days] days, newest first.
+  Future<List<ToastTimeEntry>> fetchRecentTimeEntries(
+    String connectionId, {
+    int days = 14,
+  });
+
+  /// Pulls employees and the last 30 days of hours from Toast.
+  Future<void> syncNow(String venueId);
+
+  /// Links [employeeGuid] to [staffId], or unlinks it when [staffId] is null.
+  Future<void> link({
+    required String venueId,
+    required String employeeGuid,
+    required String? staffId,
+  });
 }
 
 class SupabaseToastRepository implements ToastRepository {
@@ -32,7 +50,7 @@ class SupabaseToastRepository implements ToastRepository {
         .from('toast_connections')
         .select(
           'id, venue_id, status, api_hostname, client_id, user_access_type, '
-          'restaurant_guid, last_verified_at, last_error',
+          'restaurant_guid, last_verified_at, last_error, last_sync_at, last_sync_status',
         )
         .eq('venue_id', venueId)
         .maybeSingle();
@@ -60,6 +78,66 @@ class SupabaseToastRepository implements ToastRepository {
   @override
   Future<void> disconnect(String venueId) =>
       _invoke('disconnect', {'venue_id': venueId});
+
+  @override
+  Future<List<ToastEmployee>> fetchEmployees(String connectionId) async {
+    final rows = await _client
+        .from('toast_employees')
+        .select(
+          'employee_guid, first_name, last_name, chosen_name, email, deleted, '
+          'mapping:toast_employee_mappings(staff_id, auto_linked)',
+        )
+        .eq('connection_id', connectionId)
+        .limit(2000);
+    final employees = [
+      for (final row in rows)
+        ToastEmployee.fromJson(
+          row,
+          mapping: row['mapping'] as Map<String, dynamic>?,
+        ),
+    ];
+    employees.sort(
+      (a, b) =>
+          a.displayName.toLowerCase().compareTo(b.displayName.toLowerCase()),
+    );
+    return employees;
+  }
+
+  @override
+  Future<List<ToastTimeEntry>> fetchRecentTimeEntries(
+    String connectionId, {
+    int days = 14,
+  }) async {
+    final since =
+        DateTime.now().toUtc().subtract(Duration(days: days)).toIso8601String();
+    final rows = await _client
+        .from('toast_time_entries')
+        .select(
+          'time_entry_guid, employee_guid, business_date, clock_in_at, clock_out_at, '
+          'regular_hours, overtime_hours, break_minutes',
+        )
+        .eq('connection_id', connectionId)
+        .gte('clock_in_at', since)
+        .order('clock_in_at', ascending: false)
+        .limit(5000);
+    return rows.map(ToastTimeEntry.fromJson).toList(growable: false);
+  }
+
+  @override
+  Future<void> syncNow(String venueId) =>
+      _invoke('sync', {'venue_id': venueId});
+
+  @override
+  Future<void> link({
+    required String venueId,
+    required String employeeGuid,
+    required String? staffId,
+  }) =>
+      _invoke('link', {
+        'venue_id': venueId,
+        'employee_guid': employeeGuid,
+        'staff_id': staffId,
+      });
 
   Future<void> _invoke(String route, Map<String, dynamic> body) async {
     try {
@@ -98,6 +176,22 @@ AppError mapToastFunctionError(int status, Object? details) {
     // 403: connecting or disconnecting Toast needs an authenticator-verified session.
     mfaRequiredCode => const MfaRequiredError(),
     mfaCheckUnavailableCode => const NetworkError(mfaCheckUnavailableMessage),
+    'toast_sync_invalid_credentials' ||
+    'toast_sync_forbidden' =>
+      const UnknownError(
+        'Toast rejected the stored credentials. Reconnect Toast with new credentials.',
+      ),
+    'toast_sync_upstream_error' ||
+    'toast_sync_bad_response' =>
+      const NetworkError('Could not read from Toast. Try again shortly.'),
+    'sync_in_progress' =>
+      const UnknownError('A sync is already running. Try again shortly.'),
+    'not_connected' => const NotFoundError('Toast is not connected.'),
+    'unknown_toast_employee' => const NotFoundError(
+        'That Toast employee was not found. Pull to refresh and try again.',
+      ),
+    'not_a_venue_member' =>
+      const UnknownError('That person is not a member of this venue.'),
     'rate_limited' => const UnknownError(
         'Too many attempts. Wait a few minutes and try again.',
       ),
