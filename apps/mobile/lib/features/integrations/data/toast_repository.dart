@@ -31,6 +31,14 @@ abstract interface class ToastRepository {
   /// Pulls employees and the last 30 days of hours from Toast.
   Future<void> syncNow(String venueId);
 
+  /// Sales, tips and wages per employee and per day for [from]..[to] (inclusive). Venue managers
+  /// only: anyone else gets a [PermissionDeniedError].
+  Future<ToastSalesReport> fetchSalesReport({
+    required String venueId,
+    required DateTime from,
+    required DateTime to,
+  });
+
   /// Links [employeeGuid] to [staffId], or unlinks it when [staffId] is null.
   Future<void> link({
     required String venueId,
@@ -122,6 +130,44 @@ class SupabaseToastRepository implements ToastRepository {
         .limit(5000);
     return rows.map(ToastTimeEntry.fromJson).toList(growable: false);
   }
+
+  @override
+  Future<ToastSalesReport> fetchSalesReport({
+    required String venueId,
+    required DateTime from,
+    required DateTime to,
+  }) async {
+    final params = {
+      'p_venue_id': venueId,
+      'p_from': _isoDate(from),
+      'p_to': _isoDate(to),
+    };
+    try {
+      final results = await Future.wait([
+        _client.rpc('toast_sales_summary', params: params),
+        _client.rpc('toast_sales_daily', params: params),
+      ]);
+      List<Map<String, dynamic>> rows(Object? data) =>
+          (data as List).cast<Map<String, dynamic>>();
+      return ToastSalesReport(
+        rows: rows(results[0]).map(ToastSalesRow.fromJson).toList(),
+        daily: rows(results[1]).map(ToastDailySales.fromJson).toList(),
+      );
+    } on PostgrestException catch (error) {
+      // 42501: the server refused a caller who is not a venue manager.
+      if (error.code == '42501') {
+        throw const PermissionDeniedError(
+          'Only a venue manager can see sales, tips and wages.',
+        );
+      }
+      rethrow;
+    }
+  }
+
+  static String _isoDate(DateTime date) =>
+      '${date.year.toString().padLeft(4, '0')}-'
+      '${date.month.toString().padLeft(2, '0')}-'
+      '${date.day.toString().padLeft(2, '0')}';
 
   @override
   Future<void> syncNow(String venueId) =>

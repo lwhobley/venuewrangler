@@ -166,3 +166,129 @@ Map<String, ({double regular, double overtime})> toastHoursByEmployee(
   }
   return totals;
 }
+
+/// One employee's sales, tips and wages for a period. Managers only: the server refuses anyone
+/// else (`toast_sales_summary`), and the money columns are not readable from the table at all.
+class ToastSalesRow {
+  const ToastSalesRow({
+    required this.employeeGuid,
+    this.staffId,
+    required this.name,
+    required this.entries,
+    required this.regularHours,
+    required this.overtimeHours,
+    this.averageWage,
+    required this.laborCostEstimate,
+    required this.entriesWithoutWage,
+    required this.sales,
+    required this.tips,
+    required this.gratuity,
+    required this.tipsWithheld,
+    required this.totalTips,
+    required this.tipShare,
+  });
+
+  final String employeeGuid;
+  final String? staffId;
+  final String name;
+  final int entries;
+  final double regularHours;
+  final double overtimeHours;
+
+  /// Hours-weighted average of the wages Toast reported; null when it reported none.
+  final double? averageWage;
+
+  /// Wage x (regular + 1.5 x overtime hours). An estimate.
+  final double laborCostEstimate;
+  final int entriesWithoutWage;
+  final double sales;
+
+  /// Card tips plus declared cash tips.
+  final double tips;
+
+  /// Automatic gratuity (cash and card service charges).
+  final double gratuity;
+  final double tipsWithheld;
+
+  /// tips + gratuity - withheld.
+  final double totalTips;
+
+  /// This employee's fraction (0 to 1) of everyone's total tips in the period.
+  final double tipShare;
+
+  double get totalHours => regularHours + overtimeHours;
+
+  factory ToastSalesRow.fromJson(Map<String, dynamic> json) => ToastSalesRow(
+        employeeGuid: json['employee_guid'] as String,
+        staffId: json['staff_id'] as String?,
+        name: json['employee_name'] as String? ?? 'Unnamed employee',
+        entries: (json['entries'] as num).toInt(),
+        regularHours: (json['regular_hours'] as num).toDouble(),
+        overtimeHours: (json['overtime_hours'] as num).toDouble(),
+        averageWage: (json['average_wage'] as num?)?.toDouble(),
+        laborCostEstimate: (json['labor_cost_estimate'] as num).toDouble(),
+        entriesWithoutWage: (json['entries_without_wage'] as num).toInt(),
+        sales: (json['sales'] as num).toDouble(),
+        tips: (json['tips'] as num).toDouble(),
+        gratuity: (json['gratuity'] as num).toDouble(),
+        tipsWithheld: (json['tips_withheld'] as num).toDouble(),
+        totalTips: (json['total_tips'] as num).toDouble(),
+        tipShare: (json['tip_share'] as num).toDouble(),
+      );
+}
+
+/// One business day's totals across the synced employees.
+class ToastDailySales {
+  const ToastDailySales({
+    required this.businessDate,
+    required this.hours,
+    required this.laborCostEstimate,
+    required this.sales,
+    required this.totalTips,
+  });
+
+  /// `YYYY-MM-DD`.
+  final String businessDate;
+  final double hours;
+  final double laborCostEstimate;
+  final double sales;
+  final double totalTips;
+
+  factory ToastDailySales.fromJson(Map<String, dynamic> json) =>
+      ToastDailySales(
+        businessDate: json['business_date'] as String,
+        hours: (json['hours'] as num).toDouble(),
+        laborCostEstimate: (json['labor_cost_estimate'] as num).toDouble(),
+        sales: (json['sales'] as num).toDouble(),
+        totalTips: (json['total_tips'] as num).toDouble(),
+      );
+}
+
+/// The Sales page's data: per-employee rows and per-day totals for one period.
+class ToastSalesReport {
+  const ToastSalesReport({required this.rows, required this.daily});
+
+  final List<ToastSalesRow> rows;
+  final List<ToastDailySales> daily;
+
+  double get totalSales => rows.fold(0, (sum, r) => sum + r.sales);
+  double get totalTips => rows.fold(0, (sum, r) => sum + r.totalTips);
+  double get totalLabor => rows.fold(0, (sum, r) => sum + r.laborCostEstimate);
+  double get totalHours => rows.fold(0, (sum, r) => sum + r.totalHours);
+
+  /// Estimated labor as a fraction of sales; null when there were no sales.
+  double? get laborPercentOfSales =>
+      totalSales > 0 ? totalLabor / totalSales : null;
+}
+
+/// `$1,234.50`, rounded to cents.
+String formatToastMoney(double amount) {
+  final negative = amount < 0;
+  final fixed = amount.abs().toStringAsFixed(2);
+  final parts = fixed.split('.');
+  final whole = parts[0].replaceAllMapped(
+    RegExp(r'\B(?=(\d{3})+(?!\d))'),
+    (_) => ',',
+  );
+  return '${negative ? '-' : ''}\$$whole.${parts[1]}';
+}

@@ -28,6 +28,7 @@ import '../features/guests_reservations/presentation/reservations_screen.dart';
 import '../features/incidents/presentation/incident_list_screen.dart';
 import '../features/insights/presentation/shift_insights_screen.dart';
 import '../features/integrations/presentation/brighthr_screen.dart';
+import '../features/integrations/presentation/toast_sales_screen.dart';
 import '../features/integrations/presentation/toast_screen.dart';
 import '../features/integrations/presentation/integration_complete_screen.dart';
 import '../features/integrations/presentation/integrations_screen.dart';
@@ -559,6 +560,10 @@ StatefulShellRoute _fullShell(GlobalKey<NavigatorState> rootKey) {
           GoRoute(
             path: '/integrations/toast',
             builder: (context, state) => const ToastScreen(),
+          ),
+          GoRoute(
+            path: '/integrations/toast/sales',
+            builder: (context, state) => const ToastSalesScreen(),
           ),
           GoRoute(
             path: '/review-mentions',

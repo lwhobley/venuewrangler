@@ -92,6 +92,14 @@ const entry = (guid: string, employeeGuid: string, clockIn: string) => ({
   overtimeHours: 0,
   breakMinutes: 15,
   autoClockedOut: false,
+  hourlyWage: 15,
+  cashSales: 10,
+  nonCashSales: 200,
+  nonCashTips: 30,
+  declaredCashTips: 0,
+  cashGratuity: 0,
+  nonCashGratuity: 12,
+  tipsWithheld: 0,
 });
 
 const person = (guid: string, email: string) => ({ guid, firstName: guid, lastName: "L", chosenName: null, email, deleted: false });
@@ -128,10 +136,10 @@ Deno.test("sync keeps only recently active people who are already in the app", a
   const sent = (f.rpcs[0].params.p_employees as Array<{ guid: string }>).map((e) => e.guid);
   equal(sent, ["e1", "e3"], "only recently active, non-deleted people are even offered");
   equal(f.upserts.map((u) => u.table), ["toast_time_entries"], "no employee directory is stored from here");
-  equal(f.upserts[0].rows.map((r) => r.employee_guid), ["e1"], "hours only for kept people");
+  equal(f.upserts[0].rows.map((r) => r.employee_guid), ["e1"], "entries only for kept people");
 });
 
-Deno.test("sync stores hours only, prunes the window and releases the lease", async () => {
+Deno.test("sync stores hours, wage, tips and sales, prunes the window and releases the lease", async () => {
   const f = await fixture();
   await syncToastConnection(f.admin as never, "c1", {
     encryptionKey: KEY,
@@ -141,7 +149,12 @@ Deno.test("sync stores hours only, prunes the window and releases the lease", as
   });
   const row = f.upserts[0].rows[0];
   equal(row.regular_hours, 4, "hours stored");
-  equal(Object.keys(row).some((k) => /wage|tip|sales/i.test(k)), false, "no wages, tips or sales columns");
+  equal(
+    [row.hourly_wage, row.cash_sales, row.non_cash_sales, row.non_cash_tips, row.non_cash_gratuity],
+    [15, 10, 200, 30, 12],
+    "wage, sales, tips and gratuity stored",
+  );
+  equal(Object.keys(row).some((k) => /phone|email|name/i.test(k)), false, "no personal fields on hours rows");
   const prune = f.deletes[0];
   equal(prune.table, "toast_time_entries", "prune table");
   equal(prune.filters.map((x) => x.slice(0, 2).join(":")), ["eq:connection_id", "gte:clock_in_at", "lte:clock_in_at", "lt:synced_at"], "prune window");

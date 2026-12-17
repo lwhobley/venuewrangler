@@ -24,3 +24,16 @@ final toastRecentTimeEntriesProvider = FutureProvider.autoDispose
       .watch(toastRepositoryProvider)
       .fetchRecentTimeEntries(connectionId);
 });
+
+/// Sales, tips and wages for the last [days] days ending today. Managers only (the server checks).
+final toastSalesReportProvider = FutureProvider.autoDispose
+    .family<ToastSalesReport, ({String venueId, int days})>((ref, args) {
+  final today = DateTime.now();
+  final to = DateTime(today.year, today.month, today.day);
+  final from = to.subtract(Duration(days: args.days - 1));
+  return ref.watch(toastRepositoryProvider).fetchSalesReport(
+        venueId: args.venueId,
+        from: from,
+        to: to,
+      );
+});

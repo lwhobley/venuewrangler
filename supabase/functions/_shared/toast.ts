@@ -213,8 +213,10 @@ export class ToastClient {
 }
 
 // ---------------------------------------------------------------------------
-// Parsers. Toast also returns wages, tips, sales and gratuities per time entry and phone numbers
-// and wage overrides per employee; none of that is read here, so it can never be stored.
+// Parsers. Per time entry the sync keeps hours plus the wage, tips, gratuities and sales Toast
+// attributes to that entry; they are managers-only (see 20261221100000_toast_sales_tips_wages).
+// Phone numbers, wage overrides and every other field Toast returns are not read, so they can
+// never be stored.
 // ---------------------------------------------------------------------------
 
 type Json = Record<string, unknown>;
@@ -297,10 +299,26 @@ export interface ToastTimeEntry {
   overtimeHours: number;
   breakMinutes: number;
   autoClockedOut: boolean;
+  /** Null when Toast reports no wage for the entry. */
+  hourlyWage: number | null;
+  cashSales: number;
+  nonCashSales: number;
+  nonCashTips: number;
+  declaredCashTips: number;
+  cashGratuity: number;
+  nonCashGratuity: number;
+  tipsWithheld: number;
 }
 
 function hours(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
+}
+
+/** A money amount: a finite, non-negative number rounded to cents; anything else counts as 0. */
+function money(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? Math.round(value * 100) / 100
+    : 0;
 }
 
 /** Returns null for a deleted entry, which the sync removes rather than stores. */
@@ -333,5 +351,15 @@ export function parseToastTimeEntry(raw: unknown): ToastTimeEntry | null {
     overtimeHours: hours(raw.overtimeHours),
     breakMinutes,
     autoClockedOut: raw.autoClockedOut === true,
+    hourlyWage: typeof raw.hourlyWage === "number" && Number.isFinite(raw.hourlyWage) && raw.hourlyWage >= 0
+      ? Math.round(raw.hourlyWage * 100) / 100
+      : null,
+    cashSales: money(raw.cashSales),
+    nonCashSales: money(raw.nonCashSales),
+    nonCashTips: money(raw.nonCashTips),
+    declaredCashTips: money(raw.declaredCashTips),
+    cashGratuity: money(raw.cashGratuityServiceCharges),
+    nonCashGratuity: money(raw.nonCashGratuityServiceCharges),
+    tipsWithheld: money(raw.tipsWithheld),
   };
 }

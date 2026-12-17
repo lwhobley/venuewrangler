@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../core/auth/mfa_step_up.dart';
 import '../../../core/errors/app_error.dart';
@@ -335,6 +336,13 @@ class _ConnectedViewState extends ConsumerState<_ConnectedView> {
         appBar: AppBar(
           title: const Text('Toast'),
           actions: [
+            // Sales, tips and wages: managers only (the page and the server both enforce it).
+            if (ref.watch(canManageActiveVenueProvider).valueOrNull ?? false)
+              IconButton(
+                tooltip: 'Sales & tips',
+                onPressed: () => context.push('/integrations/toast/sales'),
+                icon: const Icon(Icons.attach_money),
+              ),
             IconButton(
               tooltip: 'Sync now',
               onPressed: _syncing ? null : _sync,

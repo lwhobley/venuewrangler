@@ -160,7 +160,7 @@ Deno.test("parseToastEmployee keeps names and email only", () => {
   }, "employee");
 });
 
-Deno.test("parseToastTimeEntry keeps hours and drops wages, tips and sales", () => {
+Deno.test("parseToastTimeEntry keeps hours, wage, tips, gratuity and sales, and nothing else", () => {
   const entry = parseToastTimeEntry({
     guid: "t1",
     employeeReference: { guid: "e1" },
@@ -169,10 +169,17 @@ Deno.test("parseToastTimeEntry keeps hours and drops wages, tips and sales", () 
     outDate: "2026-12-10T21:00:00.000+0000",
     regularHours: 4,
     overtimeHours: 0.5,
-    hourlyWage: 15.5,
+    hourlyWage: 15.504,
     declaredCashTips: 20,
-    nonCashSales: 999,
+    nonCashTips: 31.256,
+    cashGratuityServiceCharges: 5,
+    nonCashGratuityServiceCharges: 12.5,
+    tipsWithheld: 2,
+    cashSales: 100,
+    nonCashSales: 250.999,
     autoClockedOut: true,
+    phoneNumber: "555-0100",
+    jobReference: { guid: "job" },
     breaks: [
       { inDate: "2026-12-10T19:00:00.000+0000", outDate: "2026-12-10T19:30:00.000+0000" },
       { inDate: "2026-12-10T20:00:00.000+0000", outDate: null },
@@ -189,8 +196,36 @@ Deno.test("parseToastTimeEntry keeps hours and drops wages, tips and sales", () 
     overtimeHours: 0.5,
     breakMinutes: 30,
     autoClockedOut: true,
+    hourlyWage: 15.5,
+    cashSales: 100,
+    nonCashSales: 251,
+    nonCashTips: 31.26,
+    declaredCashTips: 20,
+    cashGratuity: 5,
+    nonCashGratuity: 12.5,
+    tipsWithheld: 2,
   }, "entry");
-  equal(JSON.stringify(entry).includes("15.5"), false, "no wage");
+  equal(JSON.stringify(entry).includes("555-0100"), false, "unrelated fields are never read");
+});
+
+Deno.test("parseToastTimeEntry: a missing wage is null and bad money counts as zero", () => {
+  const entry = parseToastTimeEntry({
+    guid: "t6",
+    employeeReference: { guid: "e1" },
+    businessDate: "20261210",
+    inDate: "2026-12-10T17:00:00.000+0000",
+    outDate: null,
+    hourlyWage: null,
+    nonCashTips: -5,
+    declaredCashTips: "20",
+    cashSales: NaN,
+  });
+  equal(entry?.hourlyWage, null, "no wage");
+  equal(
+    [entry?.nonCashTips, entry?.declaredCashTips, entry?.cashSales, entry?.tipsWithheld],
+    [0, 0, 0, 0],
+    "negative, non-numeric and missing amounts are zero",
+  );
 });
 
 Deno.test("parseToastTimeEntry: open, deleted and malformed entries", () => {

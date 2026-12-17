@@ -7,7 +7,8 @@
 // 1. Read the Toast directory and the last 30 days of clock-ins (in memory only).
 // 2. Keep the employees who worked in the last 21 days; the database keeps only those who match a
 //    member (names and email only).
-// 3. Time entries (hours only) for the kept employees: upserted; rows in the window that Toast no
+// 3. Time entries (hours, plus the wage, tips and sales Toast attributes to each entry, which are
+//    managers-only) for the kept employees: upserted; rows in the window that Toast no
 //    longer returns (deleted or edited out) are removed.
 // The connection's lease fences every write to the connection row, so a slow worker whose lease
 // expired cannot overwrite a newer worker's result.
@@ -133,6 +134,14 @@ export async function syncToastConnection(
         overtime_hours: e.overtimeHours,
         break_minutes: e.breakMinutes,
         auto_clocked_out: e.autoClockedOut,
+        hourly_wage: e.hourlyWage,
+        cash_sales: e.cashSales,
+        non_cash_sales: e.nonCashSales,
+        non_cash_tips: e.nonCashTips,
+        declared_cash_tips: e.declaredCashTips,
+        cash_gratuity: e.cashGratuity,
+        non_cash_gratuity: e.nonCashGratuity,
+        tips_withheld: e.tipsWithheld,
         synced_at: entriesSyncedAt,
       })),
       "connection_id,time_entry_guid",
