@@ -18,7 +18,7 @@ dependencies:
   # Supabase
   supabase_flutter: ^2.18.3
   # Classify HTTP transport failures for offline retries on every platform.
-  http: ^1.6.0
+  http: ^1.7.0
 
   # Immutable models / serialization
   # Secure local storage for session-sensitive values
