@@ -1,5 +1,6 @@
 // AI assistant Edge Function (Groq-backed). Covers staff_import_parse, inventory_parse,
-// scheduling_suggestion, and wrangler_ask (see prompts.ts). Every request is scoped to a
+// scheduling_suggestion, wrangler_ask, shift_insights, and bottle_photo (see prompts.ts, and
+// bottle.ts for photos, which are passed to the provider and never stored here). Every request is scoped to a
 // venue the caller is actually a member of (checked via the caller's own RLS-respecting
 // client — never trusted from the request body), budget-gated against a per-organization
 // monthly cap using a reserve/commit/release pattern so concurrent requests can't jointly
@@ -15,6 +16,16 @@ import {
 } from "../_shared/groq.ts";
 import { checkEntitlement } from "../_shared/rate-limit.ts";
 import { systemPromptFor, TASK_TYPES, type TaskType } from "./prompts.ts";
+import {
+  BOTTLE_MAX_OUTPUT_TOKENS,
+  BOTTLE_RATE_LIMIT_MAX_CALLS,
+  bottleImageUrl,
+  bottleUserPrompt,
+  IMAGE_INPUT_TOKENS,
+  interpretBottle,
+  MAX_PRODUCTS,
+  type Product,
+} from "./bottle.ts";
 import { initObservability, captureException, flushObservability } from "../_shared/observability.ts";
 
 initObservability();
@@ -107,6 +118,8 @@ async function handleRequest(
     task?: string;
     venue_id?: string;
     input?: string;
+    /** bottle_photo only: base64 JPEG or PNG. */
+    image?: string;
     max_output_tokens?: number;
   };
   try {
@@ -118,7 +131,7 @@ async function handleRequest(
     return jsonResponse({ error: "invalid_json_body" }, 400);
   }
 
-  const { task, venue_id, input } = payload;
+  const { task, venue_id } = payload;
 
   if (!task || !TASK_TYPES.includes(task as TaskType)) {
     return jsonResponse(
@@ -130,14 +143,24 @@ async function handleRequest(
     !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(venue_id)) {
     return jsonResponse({ error: "invalid_venue_id" }, 400);
   }
-  if (!input || typeof input !== "string" || input.trim().length === 0) {
-    return jsonResponse({ error: "missing_input" }, 400);
-  }
-  if (input.length > MAX_INPUT_CHARS) {
-    return jsonResponse(
-      { error: "input_too_large", max_chars: MAX_INPUT_CHARS },
-      400,
-    );
+  const isPhoto = task === "bottle_photo";
+  let input = "";
+  let imageUrl: string | undefined;
+  if (isPhoto) {
+    const url = bottleImageUrl(payload.image);
+    if (!url) return jsonResponse({ error: "invalid_image" }, 400);
+    imageUrl = url;
+  } else {
+    if (!payload.input || typeof payload.input !== "string" || payload.input.trim().length === 0) {
+      return jsonResponse({ error: "missing_input" }, 400);
+    }
+    if (payload.input.length > MAX_INPUT_CHARS) {
+      return jsonResponse(
+        { error: "input_too_large", max_chars: MAX_INPUT_CHARS },
+        400,
+      );
+    }
+    input = payload.input;
   }
 
   const userClient = deps.createUserClient(authHeader);
@@ -215,13 +238,25 @@ async function handleRequest(
     return jsonResponse({ error: "entitlement_check_failed" }, 503);
   }
 
-  const model = deps.env("GROQ_MODEL") ?? "openai/gpt-oss-120b";
+  // Photos need a model that accepts images; everything else keeps the text model.
+  const model = isPhoto
+    ? deps.env("GROQ_VISION_MODEL")?.trim() || "qwen/qwen3.8-27b"
+    : deps.env("GROQ_MODEL") ?? "openai/gpt-oss-120b";
   const apiKey = deps.env("GROQ_API_KEY");
   if (!apiKey) {
     console.error(`[${correlationId}]`, "GROQ_API_KEY is not configured");
     return jsonResponse({ error: "ai_provider_not_configured" }, 500);
   }
-  const pricing = pricingFor(model);
+  const pricing = pricingFor(model, { vision: isPhoto });
+
+  // The product list comes from the caller's own venue through RLS, never from the request.
+  let products: Product[] = [];
+  if (isPhoto) {
+    const loaded = await loadDrinkProducts(userClient, venue_id, organizationId);
+    if (!loaded) return jsonResponse({ error: "inventory_lookup_failed" }, 500);
+    products = loaded;
+    input = bottleUserPrompt(products);
+  }
 
   const configuredMaxOutputTokens = parseInt(
     deps.env("AI_MAX_OUTPUT_TOKENS") ?? "2048",
@@ -237,12 +272,18 @@ async function handleRequest(
   ) {
     return jsonResponse({ error: "invalid_max_output_tokens" }, 400);
   }
-  const maxOutputTokens = requestedMaxOutputTokens ?? configuredMaxOutputTokens;
+  const maxOutputTokens = requestedMaxOutputTokens ??
+    (isPhoto
+      ? Math.min(BOTTLE_MAX_OUTPUT_TOKENS, configuredMaxOutputTokens)
+      : configuredMaxOutputTokens);
 
   const systemPrompt = systemPromptFor(task as TaskType);
-  const estimatedInputTokens = estimateInputTokens(systemPrompt + input);
+  const estimatedInputTokens = estimateInputTokens(systemPrompt + input) +
+    (isPhoto ? IMAGE_INPUT_TOKENS : 0);
   const estimatedCost =
     estimatedInputTokens * pricing.input + maxOutputTokens * pricing.output;
+
+  const rateLimitMaxCalls = isPhoto ? BOTTLE_RATE_LIMIT_MAX_CALLS : RATE_LIMIT_MAX_CALLS;
 
   const reservationTtlSeconds = parseInt(
     deps.env("AI_BUDGET_RESERVATION_TTL_SECONDS") ?? "120",
@@ -270,7 +311,7 @@ async function handleRequest(
       p_user_id: userId,
       p_estimated_usd: estimatedCost,
       p_monthly_budget_usd: 0,
-      p_rate_limit_max: RATE_LIMIT_MAX_CALLS,
+      p_rate_limit_max: rateLimitMaxCalls,
       p_rate_limit_window_minutes: RATE_LIMIT_WINDOW_MINUTES,
       p_ttl_seconds: reservationTtlSeconds,
     },
@@ -311,7 +352,7 @@ async function handleRequest(
       return jsonResponse(
         {
           error: "rate_limited",
-          max_calls: RATE_LIMIT_MAX_CALLS,
+          max_calls: rateLimitMaxCalls,
           window_minutes: RATE_LIMIT_WINDOW_MINUTES,
         },
         429,
@@ -361,6 +402,7 @@ async function handleRequest(
       userPrompt: input,
       maxOutputTokens,
       timeoutMs: groqTimeoutMs,
+      ...(isPhoto ? { imageUrl, reasoningEffort: "none" } : {}),
     });
   } catch (err) {
     console.error(`[${correlationId}]`, "Groq call failed");
@@ -413,11 +455,39 @@ async function handleRequest(
 
   return jsonResponse({
     task,
-    result: parsedResult,
+    result: isPhoto ? interpretBottle(parsedResult, products) : parsedResult,
     usage: {
       input_tokens: billedPrompt,
       output_tokens: billedCompletion,
     },
     cost_usd: actualCost,
   });
+}
+
+/** Active items in this venue that could be a bottle (food and supplies are left out). */
+async function loadDrinkProducts(
+  userClient: ReturnType<typeof createUserClient>,
+  venueId: string,
+  organizationId: string,
+): Promise<Product[] | null> {
+  const [items, categories] = await Promise.all([
+    userClient
+      .from("inventory_items")
+      .select("id,name,category_id")
+      .eq("venue_id", venueId)
+      .eq("is_active", true)
+      .order("name")
+      .limit(1000),
+    userClient
+      .from("inventory_categories")
+      .select("id")
+      .eq("organization_id", organizationId)
+      .in("inventory_group", ["Food", "Non-Food"]),
+  ]);
+  if (items.error || categories.error) return null;
+  const excluded = new Set((categories.data ?? []).map((c) => c.id as string));
+  return (items.data ?? [])
+    .filter((i) => !excluded.has(i.category_id as string))
+    .slice(0, MAX_PRODUCTS)
+    .map((i) => ({ id: i.id as string, name: String(i.name).slice(0, 120) }));
 }

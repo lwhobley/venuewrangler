@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../settings/domain/legal_links.dart';
 
-/// One-time disclosure shown before a person's first AI request: who processes the text, what
+/// One-time disclosure shown before a person's first AI request: who processes the request, what
 /// is sent, and where to read more. Returns `true` only on an explicit "Continue".
 Future<bool> showAiConsentDialog(BuildContext context) async {
   final accepted = await showDialog<bool>(
@@ -35,16 +35,18 @@ class AiConsentDialog extends StatelessWidget {
             Text('What is sent', style: theme.textTheme.titleSmall),
             const SizedBox(height: 4),
             const Text(
-              'Only the text for that request: the question you type, or the '
+              'Only what that request needs: the question you type, the '
               'roster, invoice or shift details you paste or that the screen '
-              'gathers. A pasted roster can include names, emails and phone '
-              'numbers. Remove anything you do not want shared before sending.',
+              'gathers, or a bottle photo you take together with your drink '
+              'names. A pasted roster can include names, emails and phone '
+              'numbers, and a photo shows anything in view, including people. '
+              'Leave out anything you do not want shared.',
             ),
             const SizedBox(height: 12),
             Text('What is not', style: theme.textTheme.titleSmall),
             const SizedBox(height: 4),
             const Text(
-              'Wrangler cannot read your venue data beyond what is in the '
+              'Venue Wrangler does not keep bottle photos. Wrangler cannot read your venue data beyond what is in the '
               'request, and its answers are suggestions for you to review, never '
               'applied automatically.',
             ),

@@ -1,11 +1,14 @@
 // System prompts per task type. Each one instructs the model to return a single JSON object
 // matching a fixed shape, which the caller validates before trusting any field.
+import { BOTTLE_SYSTEM_PROMPT } from "./bottle.ts";
+
 export const TASK_TYPES = [
   "staff_import_parse",
   "inventory_parse",
   "scheduling_suggestion",
   "wrangler_ask",
   "shift_insights",
+  "bottle_photo",
 ] as const;
 
 export type TaskType = (typeof TASK_TYPES)[number];
@@ -58,5 +61,7 @@ export function systemPromptFor(task: TaskType): string {
         'Respond with ONLY a JSON object: {"insights": [{"kind": "shift_summary"|"coverage_warning"|"labor_efficiency"|"rush_prep"|"fatigue_risk"|"station_balance"|"compliance_note", ' +
         '"title": string, "body": string}]}. Keep insights concise, actionable, and strictly grounded in the provided context.'
       );
+    case "bottle_photo":
+      return BOTTLE_SYSTEM_PROMPT;
   }
 }

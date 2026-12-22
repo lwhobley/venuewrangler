@@ -1,7 +1,9 @@
 import '../../../core/storage/secure_session_storage.dart';
 
 /// Bump when the disclosure wording changes materially, so people are asked again.
-const aiConsentVersion = 'v1';
+///
+/// v2 added bottle photos to what is sent.
+const aiConsentVersion = 'v2';
 
 /// Whether a user has acknowledged the AI processor disclosure on this device.
 abstract interface class AiConsentStore {

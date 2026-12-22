@@ -160,6 +160,49 @@ class ShiftInsightsResult {
       );
 }
 
+/// Why a bottle photo gave no level. The app always lets the person set it by hand.
+enum BottlePhotoIssue { noBottle, liquidNotVisible, cutOff, unclear }
+
+/// One reading of a bottle photo. Always a suggestion: a person confirms the level and product.
+class BottlePhotoReading {
+  const BottlePhotoReading({
+    this.itemId,
+    this.labelText,
+    this.levelPercent,
+    this.liquidLine,
+    this.issue,
+  });
+
+  /// The venue inventory item the label matched, if any.
+  final String? itemId;
+  final String? labelText;
+
+  /// Percent of a full bottle; null when the photo did not show it clearly.
+  final int? levelPercent;
+
+  /// Where the liquid surface was seen, as a fraction of the photo's height from the top.
+  final double? liquidLine;
+  final BottlePhotoIssue? issue;
+
+  factory BottlePhotoReading.fromJson(Map<String, dynamic> json) {
+    final level = (json['level_percent'] as num?)?.round();
+    final line = (json['liquid_line'] as num?)?.toDouble();
+    final valid = level != null && level >= 0 && level <= 100;
+    return BottlePhotoReading(
+      itemId: json['item_id'] as String?,
+      labelText: json['label_text'] as String?,
+      levelPercent: valid ? level : null,
+      liquidLine: valid && line != null && line >= 0 && line <= 1 ? line : null,
+      issue: switch (json['issue']) {
+        'no_bottle' => BottlePhotoIssue.noBottle,
+        'liquid_not_visible' => BottlePhotoIssue.liquidNotVisible,
+        'bottle_cut_off' => BottlePhotoIssue.cutOff,
+        _ => valid ? null : BottlePhotoIssue.unclear,
+      },
+    );
+  }
+}
+
 List<T> _validRows<T>(Object? value, T Function(Map<String, dynamic>) parse) {
   if (value is! List) return const [];
   final rows = <T>[];

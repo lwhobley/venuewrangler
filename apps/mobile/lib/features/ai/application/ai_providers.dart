@@ -34,7 +34,7 @@ Future<void> ensureAiConsent(Ref ref) async {
   if (await store.hasConsent(userId)) return;
   if (!await ref.read(aiConsentPrompterProvider)()) {
     throw const AiUnavailableError(
-      'AI features need your OK to send text to our AI provider. You can '
+      'AI features need your OK to send text or photos to our AI provider. You can '
       'agree the next time you try, or do this by hand.',
     );
   }

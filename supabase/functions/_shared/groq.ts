@@ -13,14 +13,17 @@ export const DEFAULT_GROQ_TIMEOUT_MS = 60_000;
 const PRICING_PER_TOKEN: Record<string, { input: number; output: number }> = {
   "openai/gpt-oss-120b": { input: 0.15 / 1_000_000, output: 0.60 / 1_000_000 },
   "openai/gpt-oss-20b": { input: 0.075 / 1_000_000, output: 0.30 / 1_000_000 },
+  // Image input (bottle photos). Preview model; price from its Groq model card, 2026-12-22.
+  "qwen/qwen3.8-27b": { input: 0.80 / 1_000_000, output: 4.00 / 1_000_000 },
 };
 
 // Fallback for an unrecognized model id: price at the more expensive known tier so budget
 // checks stay conservative rather than silently under-reserving.
 const DEFAULT_PRICING = PRICING_PER_TOKEN["openai/gpt-oss-120b"];
+const DEFAULT_VISION_PRICING = PRICING_PER_TOKEN["qwen/qwen3.8-27b"];
 
-export function pricingFor(model: string) {
-  return PRICING_PER_TOKEN[model] ?? DEFAULT_PRICING;
+export function pricingFor(model: string, opts: { vision?: boolean } = {}) {
+  return PRICING_PER_TOKEN[model] ?? (opts.vision ? DEFAULT_VISION_PRICING : DEFAULT_PRICING);
 }
 
 // A rough upper-bound estimate used only to size the pre-call budget reservation; the real
@@ -82,6 +85,10 @@ export async function callGroqJson(opts: {
   userPrompt: string;
   maxOutputTokens: number;
   timeoutMs?: number;
+  /** A data: URL sent alongside userPrompt; the model must accept image input. */
+  imageUrl?: string;
+  /** Passed through when set. Only reasoning-capable models accept it. */
+  reasoningEffort?: string;
 }): Promise<GroqChatResult> {
   const response = await fetch(GROQ_API_URL, {
     method: "POST",
@@ -93,8 +100,17 @@ export async function callGroqJson(opts: {
       model: opts.model,
       messages: [
         { role: "system", content: opts.systemPrompt },
-        { role: "user", content: opts.userPrompt },
+        {
+          role: "user",
+          content: opts.imageUrl
+            ? [
+              { type: "text", text: opts.userPrompt },
+              { type: "image_url", image_url: { url: opts.imageUrl } },
+            ]
+            : opts.userPrompt,
+        },
       ],
+      ...(opts.reasoningEffort ? { reasoning_effort: opts.reasoningEffort } : {}),
       response_format: { type: "json_object" },
       max_completion_tokens: opts.maxOutputTokens,
     }),
