@@ -1,6 +1,6 @@
 # Venue Wrangler Privacy Policy
 
-Last updated: October 17, 2026 (DRAFT for counsel review)
+Last updated: December 22, 2026 (DRAFT for counsel review)
 
 > **Maintainer notes (remove before publishing; the published copy is `site/privacy/index.html`, which must say the same thing).**
 > - This file and `site/privacy/index.html` are one policy. Edit both together, and edit the subprocessor list in `docs/production-operations.md` at the same time.
@@ -49,7 +49,7 @@ To provide and secure the service (scheduling, time clock, reservations, chat, i
 
 ## 4. AI assistant
 
-Venue Wrangler includes optional AI features (an assistant and roster import). They are available only when your organization has enabled them, and the app asks you to consent before first use. When used, the text you submit (which may include names, emails, phone numbers and job titles pasted into a roster import) and relevant context are sent to **Groq** to generate a response. Do not submit personal data you do not need to. Groq's handling of retention and training is governed by our agreement and settings with Groq **[operator to confirm zero-data-retention status]**. Organizations that do not enable AI do not send data to Groq.
+Venue Wrangler includes optional AI features (an assistant, roster import and bottle photos for inventory counts). They are available only when your organization has enabled them, and the app asks you to consent before first use. When used, the text you submit (which may include names, emails, phone numbers and job titles pasted into a roster import) and relevant context are sent to **Groq** to generate a response. A bottle photo is sent with your venue's drink names, after location data is removed; Venue Wrangler does not store it. A photo shows anything in view, so keep people out of the frame. Do not submit personal data you do not need to. Groq's handling of retention and training is governed by our agreement and settings with Groq **[operator to confirm zero-data-retention status]**. Organizations that do not enable AI do not send data to Groq.
 
 ## 5. Who we share data with (subprocessors)
 
@@ -62,7 +62,7 @@ We use the following service providers to run Venue Wrangler. They process perso
 | **Stripe** | Subscription billing and payments | Billing contact, organization and subscription identifiers, payment details (entered directly with Stripe) |
 | **Resend** | Transactional email (invitations, notices, verification and recovery emails) | Recipient email address, name, message content |
 | **Sentry** | Crash and error diagnostics | Technical error data, device and app information; no intentional personal content |
-| **Groq** | AI assistant, **only when the organization enables AI** | The text and context you submit to the assistant |
+| **Groq** | AI assistant, **only when the organization enables AI** | The text, bottle photos and context you submit to AI features |
 | **Google Firebase Cloud Messaging** and **Apple Push Notification service** | Delivering push notifications to Android and iOS devices | Device push token and notification content |
 | **Google (Play Integrity) and Apple (App Attest)** | Device and app integrity checks | Device attestation tokens |
 | **Cloudmersive** and **ClamAV** (self-operated scanner) | Malware scanning of uploaded documents | The uploaded file |

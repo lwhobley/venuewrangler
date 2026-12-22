@@ -7,7 +7,10 @@ import '../../../core/theme/ops_colors.dart';
 import '../../../core/widgets/status_chip.dart';
 import '../../venues/application/venues_providers.dart';
 import '../application/inventory_providers.dart';
+import '../domain/bottle_count.dart';
 import '../domain/inventory_v2.dart';
+import 'bottle_count_screen.dart';
+import 'bottle_photo_screen.dart';
 import 'inventory_widgets.dart';
 
 Future<void> startInventoryCount(
@@ -228,6 +231,10 @@ class _CountState extends ConsumerState<InventoryCountScreen> {
   /// it has not been edited here, so it follows reloads and is never submitted.
   final baselines = <String, String>{};
   final focus = <String, FocusNode>{};
+
+  /// Bottle-by-bottle counts made here. One stops applying as soon as a different number is
+  /// typed over it, see [_bottles].
+  final bottleCounts = <String, BottleCount>{};
   late InventoryCount savedCount = widget.count;
   late final String? userId;
   @override
@@ -262,18 +269,58 @@ class _CountState extends ConsumerState<InventoryCountScreen> {
     }
   }
 
+  /// The breakdown behind the number currently in a row's field, if there is one.
+  BottleCount? _bottles(InventoryCountLine r) {
+    final text = controllers[r.id]?.text.trim() ?? r.counted ?? '';
+    for (final count in [bottleCounts[r.id], r.bottles]) {
+      if (count != null && _sameCount(count.quantity, text)) return count;
+    }
+    return null;
+  }
+
+  Future<void> _countBottles(InventoryCountLine r, {OpenBottle? add}) async {
+    FocusScope.of(context).unfocus();
+    final result = await countBottles(
+      context,
+      venueId: widget.scope.venueId,
+      snapshot: ref.read(inventorySnapshotProvider(widget.scope)).valueOrNull,
+      line: r,
+      initial: _bottles(r) ??
+          BottleCount.fromQuantity(controllers[r.id]?.text ?? r.counted ?? ''),
+      add: add,
+    );
+    if (result == null || !mounted || !open) return;
+    setState(() {
+      bottleCounts[r.id] = result;
+      controllers[r.id]?.text = result.quantity;
+      dirty = true;
+    });
+    // Saved straight away: a bar's worth of photos is too much to lose to a closed app.
+    await _send([_value(r)], complete: false, saved: '${r.name} saved.');
+  }
+
+  Future<void> _photograph(List<InventoryCountLine> rows) async {
+    FocusScope.of(context).unfocus();
+    final result = await photographBottle(
+      context,
+      venueId: widget.scope.venueId,
+      snapshot: ref.read(inventorySnapshotProvider(widget.scope)).valueOrNull,
+      lines: rows,
+    );
+    if (result == null || !mounted) return;
+    await _countBottles(result.line, add: result.bottle);
+  }
+
   @override
   Widget build(BuildContext context) {
     final lines = ref.watch(inventoryCountLinesProvider(widget.count.id));
     final manager =
         ref.watch(canManageActiveVenueProvider).valueOrNull ?? false;
-    savedCount = ref
-            .watch(inventorySnapshotProvider(widget.scope))
-            .valueOrNull
-            ?.counts
-            .where((c) => c.id == widget.count.id)
-            .firstOrNull ??
-        widget.count;
+    final snapshot =
+        ref.watch(inventorySnapshotProvider(widget.scope)).valueOrNull;
+    savedCount =
+        snapshot?.counts.where((c) => c.id == widget.count.id).firstOrNull ??
+            widget.count;
     return PopScope(
       canPop: !(dirty && open) && !busy,
       onPopInvokedWithResult: (didPop, result) async {
@@ -334,7 +381,13 @@ class _CountState extends ConsumerState<InventoryCountScreen> {
                 }
                 baselines[r.id] = saved;
               }
+              // Once the server has a breakdown, its copy is the one to follow.
+              if (!lines.isLoading && bottleCounts[r.id] == r.bottles) {
+                bottleCounts.remove(r.id);
+              }
             }
+            final bottleRows =
+                rows.where((r) => countsInBottles(r, snapshot)).toList();
             final counted = rows
                 .where((r) => controllers[r.id]!.text.trim().isNotEmpty)
                 .length;
@@ -375,6 +428,15 @@ class _CountState extends ConsumerState<InventoryCountScreen> {
                                 : 'Full count • enter every location')
                             : 'Known variance value: ${inventoryMoney(knownVariance)}',
                       ),
+                      if (open && manager && bottleRows.isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        FilledButton.tonalIcon(
+                          onPressed:
+                              busy ? null : () => _photograph(bottleRows),
+                          icon: const Icon(Icons.photo_camera_outlined),
+                          label: const Text('Photograph a bottle'),
+                        ),
+                      ],
                       if (!open &&
                           rows.any(
                             (r) =>
@@ -430,6 +492,15 @@ class _CountState extends ConsumerState<InventoryCountScreen> {
                                 Text(
                                   'Previous: ${r.previous ?? 'Unknown'}',
                                 ),
+                                if (_bottles(r) case final bottles?)
+                                  Text(bottles.summary),
+                                if (open && manager && bottleRows.contains(r))
+                                  TextButton.icon(
+                                    onPressed:
+                                        busy ? null : () => _countBottles(r),
+                                    icon: const Icon(Icons.liquor_outlined),
+                                    label: const Text('Count bottles'),
+                                  ),
                                 if (open && controllers[r.id]!.text.isEmpty)
                                   const Padding(
                                     padding: EdgeInsets.only(top: 6),
@@ -560,8 +631,10 @@ class _CountState extends ConsumerState<InventoryCountScreen> {
       }
       // Only submit values this device changed. The RPC keeps saved values for
       // omitted rows, so a stale screen cannot erase another manager's count.
-      if (!_sameCount(text, baselines[r.id]!)) {
-        values.add({'id': r.id, 'quantity': text.isEmpty ? null : text});
+      final bottles = _bottles(r);
+      if (!_sameCount(text, baselines[r.id]!) ||
+          (bottles != null && bottles != r.bottles)) {
+        values.add(_value(r));
       }
     }
     if (complete &&
@@ -572,6 +645,30 @@ class _CountState extends ConsumerState<InventoryCountScreen> {
         )) {
       return;
     }
+    await _send(
+      values,
+      complete: complete,
+      saved: complete
+          ? 'Count completed. Stock and history updated.'
+          : 'Count progress saved.',
+    );
+  }
+
+  Map<String, dynamic> _value(InventoryCountLine r) {
+    final text = controllers[r.id]!.text.trim();
+    final bottles = _bottles(r);
+    return {
+      'id': r.id,
+      'quantity': text.isEmpty ? null : text,
+      if (bottles != null) 'bottles': bottles.toJson(),
+    };
+  }
+
+  Future<void> _send(
+    List<Map<String, dynamic>> values, {
+    required bool complete,
+    required String saved,
+  }) async {
     setState(() {
       busy = true;
       error = null;
@@ -586,19 +683,16 @@ class _CountState extends ConsumerState<InventoryCountScreen> {
         baselines[value['id'] as String] = value['quantity'] as String? ?? '';
       }
       setState(() {
-        dirty = false;
+        // Saving one product leaves anything typed in the other rows unsaved.
+        dirty = controllers.entries.any(
+          (e) => !_sameCount(e.value.text.trim(), baselines[e.key]!),
+        );
         if (complete) closed = 'completed';
       });
       ref.invalidate(inventoryCountLinesProvider(widget.count.id));
       refreshInventory(ref, widget.scope);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            complete
-                ? 'Count completed. Stock and history updated.'
-                : 'Count progress saved.',
-          ),
-        ),
+        SnackBar(content: Text(saved)),
       );
     } catch (e) {
       if (mounted) {

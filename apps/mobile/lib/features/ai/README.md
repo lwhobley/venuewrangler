@@ -7,7 +7,7 @@ previewed/advisory for the user to accept, edit, or ignore.
 
 - `domain/ai_models.dart` — result types for the task types the Edge Function supports:
   `StaffImportResult`, `InventoryParseResult`, `SchedulingSuggestionResult`,
-  `WranglerAskResult`, `ShiftInsightsResult`.
+  `WranglerAskResult`, `ShiftInsightsResult`, `BottlePhotoReading`.
 - `data/ai_repository.dart` — `AiRepository` interface + `SupabaseAiRepository`, which calls
   `client.functions.invoke('ai-assistant', ...)` and maps the Edge Function's JSON error
   codes (budget exceeded, rate limited, not a venue member, `ai_disabled_for_org`, etc.) to
@@ -37,6 +37,7 @@ previewed/advisory for the user to accept, edit, or ignore.
 - `inventory_parse` — `features/inventory` import screen.
 - `scheduling_suggestion` — the schedule list (`features/schedules`).
 - `shift_insights` — `features/insights`.
+- `bottle_photo` — the physical count screen (`features/inventory`); the only task that sends an image.
 
 ## Behaviour to keep
 

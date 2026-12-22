@@ -1,9 +1,11 @@
+import 'dart:typed_data';
+
 import '../domain/ai_models.dart';
 import 'ai_repository.dart';
 
 /// Wraps an [AiRepository] so no request leaves the device until [ensureConsent] completes
 /// (it throws when the person declines). Enforced here, rather than in each screen, because
-/// five features call AI and any new caller must get the disclosure for free.
+/// six features call AI and any new caller must get the disclosure for free.
 class ConsentGatedAiRepository implements AiRepository {
   ConsentGatedAiRepository(this._inner, this._ensureConsent);
 
@@ -63,5 +65,14 @@ class ConsentGatedAiRepository implements AiRepository {
   }) async {
     await _gate();
     return _inner.generateShiftInsights(venueId: venueId, context: context);
+  }
+
+  @override
+  Future<BottlePhotoReading> readBottlePhoto({
+    required String venueId,
+    required Uint8List photo,
+  }) async {
+    await _gate();
+    return _inner.readBottlePhoto(venueId: venueId, photo: photo);
   }
 }

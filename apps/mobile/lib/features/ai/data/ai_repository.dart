@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/errors/app_error.dart';
@@ -37,6 +40,12 @@ abstract interface class AiRepository {
   Future<ShiftInsightsResult> generateShiftInsights({
     required String venueId,
     required String context,
+  });
+
+  /// Reads the product and liquid level from a JPEG or PNG of one bottle.
+  Future<BottlePhotoReading> readBottlePhoto({
+    required String venueId,
+    required Uint8List photo,
   });
 }
 
@@ -110,7 +119,20 @@ class SupabaseAiRepository implements AiRepository {
     );
   }
 
-  /// Shared call path for all four task types. Maps the Edge Function's error-code JSON
+  @override
+  Future<BottlePhotoReading> readBottlePhoto({
+    required String venueId,
+    required Uint8List photo,
+  }) async {
+    return _invoke(
+      task: 'bottle_photo',
+      venueId: venueId,
+      body: {'image': base64Encode(photo)},
+      parse: BottlePhotoReading.fromJson,
+    );
+  }
+
+  /// Shared call path for every task type. Maps the Edge Function's error-code JSON
   /// bodies (see supabase/functions/ai-assistant/index.ts) to the app's [AppError] types so
   /// every screen gets a consistent, user-facing message rather than a raw exception.
   ///
@@ -119,7 +141,8 @@ class SupabaseAiRepository implements AiRepository {
   Future<T> _invoke<T>({
     required String task,
     required String venueId,
-    required String input,
+    String? input,
+    Map<String, dynamic> body = const {},
     required T Function(Map<String, dynamic> json) parse,
   }) async {
     final correlationId = newCorrelationId();
@@ -128,7 +151,12 @@ class SupabaseAiRepository implements AiRepository {
       final response = await _client.functions.invoke(
         'ai-assistant',
         headers: {'X-Correlation-Id': correlationId},
-        body: {'task': task, 'venue_id': venueId, 'input': input},
+        body: {
+          'task': task,
+          'venue_id': venueId,
+          if (input != null) 'input': input,
+          ...body,
+        },
       );
 
       final data = response.data;
@@ -198,6 +226,9 @@ AppError mapAiFunctionException(FunctionException error) {
       ),
     'rate_limited' => const AiUnavailableError(
         'Too many AI requests in a short time. Wait a few minutes and try again.',
+      ),
+    'invalid_image' => const UnknownError(
+        'That photo could not be read. Take another one.',
       ),
     'ai_response_truncated' => const AiUnavailableError(
         'The response was too large. Shorten the input or split it into smaller parts.',

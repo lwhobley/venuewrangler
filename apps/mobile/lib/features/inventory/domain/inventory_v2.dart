@@ -1,3 +1,4 @@
+import 'bottle_count.dart';
 import 'inventory_item.dart';
 
 const inventoryCountUnits = [
@@ -160,9 +161,14 @@ class InventoryCountLine {
         counted = j['counted_quantity']?.toString(),
         cost = j['unit_cost_snapshot']?.toString(),
         variance = j['variance_quantity']?.toString(),
-        varianceValue = j['variance_value']?.toString();
+        varianceValue = j['variance_value']?.toString(),
+        itemId = j['inventory_item_id'] as String?,
+        bottles = BottleCount.fromJson(j['bottle_detail']);
   final String id, name, location, unit;
-  final String? size, previous, counted, cost, variance, varianceValue;
+  final String? size, previous, counted, cost, variance, varianceValue, itemId;
+
+  /// How [counted] was reached, when it was counted bottle by bottle.
+  final BottleCount? bottles;
 }
 
 class InventoryHistory {
