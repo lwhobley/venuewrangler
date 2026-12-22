@@ -463,6 +463,12 @@ begin
       where id = v_existing;
     end if;
   end if;
+  -- A booking with no lead is listed under the event's name, so a rename follows it there.
+  if tg_op = 'UPDATE' and new.lead_id is null
+     and new.event_name is distinct from old.event_name then
+    update public.reservations set guest_name = new.event_name, updated_at = now()
+    where beo_id = new.id and guest_name = old.event_name;
+  end if;
   if tg_op = 'UPDATE' then
     if new.status = 'cancelled' and old.status is distinct from 'cancelled' then
       update public.reservations set status = 'cancelled', updated_at = now()

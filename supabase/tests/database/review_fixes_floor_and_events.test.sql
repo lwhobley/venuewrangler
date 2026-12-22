@@ -102,6 +102,9 @@ update public.crm_beos set guest_count = 25 where id = 'b1800000-0000-4000-8000-
 select results_eq($$ select status, party_size from public.reservations where beo_id = 'b1800000-0000-4000-8000-000000000001' $$, $$ values ('completed', 25) $$,
   'correcting the guest count does not reopen a finished event');
 
+update public.crm_beos set event_name = 'Renamed party' where id = 'b1800000-0000-4000-8000-000000000001';
+select is((select guest_name from public.reservations where beo_id = 'b1800000-0000-4000-8000-000000000001'), 'Renamed party', 'renaming an event renames its booking');
+
 update public.crm_beos set status = 'amended', event_date = event_date + interval '1 day' where id = 'b1800000-0000-4000-8000-000000000001';
 update public.crm_beos set status = 'confirmed' where id = 'b1800000-0000-4000-8000-000000000001';
 update public.crm_beos set status = 'amended' where id = 'b1800000-0000-4000-8000-000000000001';
