@@ -191,12 +191,16 @@ select ok(
   'authenticated can still execute save_floor_layout_checked'
 );
 select ok(
-  not has_function_privilege(
+  has_function_privilege(
     'authenticated',
     'public.inventory_start_count(uuid, text, uuid, uuid, uuid, text)',
     'execute'
+  ) and not has_function_privilege(
+    'anon',
+    'public.inventory_start_count(uuid, text, uuid, uuid, uuid, text)',
+    'execute'
   ),
-  'authenticated cannot execute legacy inventory_start_count'
+  'published builds before 1.13.1 (10) can still start a count; anonymous callers cannot'
 );
 
 -- ---------------------------------------------------------------------------
