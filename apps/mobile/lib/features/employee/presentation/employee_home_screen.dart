@@ -39,12 +39,21 @@ class EmployeeHomeScreen extends ConsumerStatefulWidget {
 class _EmployeeHomeScreenState extends ConsumerState<EmployeeHomeScreen> {
   late final Timer _ticker;
   DateTime _now = DateTime.now();
+  late DateTime _businessDate = ref.read(venueClockProvider).businessDate(_now);
 
   @override
   void initState() {
     super.initState();
     _ticker = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (mounted) setState(() => _now = DateTime.now());
+      if (!mounted) return;
+      final clock = ref.read(venueClockProvider);
+      final now = DateTime.now();
+      final today = clock.businessDate(now);
+      if (today != _businessDate) {
+        _businessDate = today;
+        ref.invalidate(todaysReservationsProvider);
+      }
+      setState(() => _now = now);
     });
   }
 
@@ -234,9 +243,12 @@ class _EmployeeHomeScreenState extends ConsumerState<EmployeeHomeScreen> {
                 child: Center(child: CircularProgressIndicator()),
               )
             else if (reservationsAsync.hasError)
-              const CardShell(
-                child:
-                    Text('Could not load your reservations. Pull to refresh.'),
+              CardShell(
+                child: Text(
+                  myReservations.isEmpty
+                      ? 'Could not load your reservations. Pull to refresh.'
+                      : 'This list may be out of date. Pull to refresh.',
+                ),
               )
             else if (myReservations.isEmpty)
               const CardShell(
@@ -244,10 +256,9 @@ class _EmployeeHomeScreenState extends ConsumerState<EmployeeHomeScreen> {
                   icon: Icons.event_available_outlined,
                   message: 'No reservations assigned to you today.',
                 ),
-              )
-            else
-              for (final r in myReservations)
-                _ReservationRow(reservation: r, clock: clock),
+              ),
+            for (final r in myReservations)
+              _ReservationRow(reservation: r, clock: clock),
             const SizedBox(height: 20),
             const SectionTitle('My tasks'),
             if (tasksAsync.isLoading && tasks.isEmpty)

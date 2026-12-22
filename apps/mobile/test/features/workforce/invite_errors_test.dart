@@ -24,6 +24,14 @@ void main() {
       );
     });
 
+    test('two-factor and database trouble each say what is wrong', () {
+      expect(map(403, 'mfa_required'), isA<MfaRequiredError>());
+      expect(
+        map(503, 'temporarily_unavailable').message,
+        "Couldn't send the invite right now. Wait a moment, then try again.",
+      );
+    });
+
     test('anything unexpected asks to retry', () {
       expect(
         map(503, null).message,

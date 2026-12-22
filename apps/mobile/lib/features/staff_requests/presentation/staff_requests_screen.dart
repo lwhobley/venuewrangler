@@ -127,8 +127,11 @@ class _StaffRequestTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final statusColor = context.ops.of(_statusTone()).fg;
-    final canReview =
-        ref.watch(canManageActiveVenueProvider).valueOrNull ?? false;
+    // The server lets only an organization owner decide their own request.
+    final canReview = (ref.watch(canManageActiveVenueProvider).valueOrNull ??
+            false) &&
+        (!isOwner ||
+            ref.watch(myVenueRoleProvider).valueOrNull == 'organization_owner');
 
     return ListTile(
       leading: CircleAvatar(
@@ -303,9 +306,17 @@ class _StaffRequestTile extends ConsumerWidget {
       container.invalidate(staffRequestsForVenueProvider(request.venueId));
     } catch (error) {
       if (!context.mounted) return;
-      final message = error is PostgrestException && error.code == '42501'
-          ? 'You do not have permission to review staff requests.'
-          : 'Could not review request. Please try again.';
+      final code = error is PostgrestException ? error.code : null;
+      final message = switch (code) {
+        '42501' => 'You do not have permission to review staff requests.',
+        '23P01' =>
+          'They already have a shift at this time, so this request cannot be approved.',
+        '40001' =>
+          'The shift changed since this request was made. Check the schedule, then ask for a new request.',
+        '22023' =>
+          'This request has no shift to change. Deny it, then ask for a new request.',
+        _ => 'Could not review request. Please try again.',
+      };
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(message)),
       );

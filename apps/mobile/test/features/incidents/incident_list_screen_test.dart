@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import 'package:venuewrangler_mobile/core/auth/auth_providers.dart';
 import 'package:venuewrangler_mobile/core/offline/offline_queue_providers.dart';
 import 'package:venuewrangler_mobile/core/offline/offline_queue_store.dart';
@@ -88,6 +89,9 @@ class _FakeMediaRepository implements MediaRepository {
   String? lastIncidentId;
   String? lastObjectPath;
 
+  /// Thrown by the upload while set.
+  Object? error;
+
   @override
   Future<void> uploadIncidentEvidence({
     required String attachmentId,
@@ -95,6 +99,7 @@ class _FakeMediaRepository implements MediaRepository {
     required String objectPath,
     required String localFilePath,
   }) async {
+    if (error != null) throw error!;
     lastIncidentId = incidentId;
     lastObjectPath = objectPath;
   }
@@ -344,6 +349,78 @@ void main() {
       fakeMedia.lastObjectPath,
       matches(RegExp(r'^org-1/venue-1/[^/]+/[^/]+\.')),
     );
+  });
+
+  group('attaching a photo to an existing incident', () {
+    Future<_FakeMediaRepository> attach(
+      WidgetTester tester, {
+      Object? error,
+      _InMemoryOfflineQueueStore? store,
+    }) async {
+      final media = _FakeMediaRepository()..error = error;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            activeVenueProvider.overrideWith((ref) => venue),
+            currentUserIdProvider.overrideWithValue('user-1'),
+            incidentsRepositoryProvider
+                .overrideWithValue(_FakeIncidentsRepository([openIncident])),
+            offlineQueueStoreProvider
+                .overrideWithValue(store ?? _InMemoryOfflineQueueStore()),
+            imagePickerServiceProvider.overrideWithValue(
+              _FakeImagePickerService('/tmp/evidence.jpg'),
+            ),
+            mediaRepositoryProvider.overrideWithValue(media),
+            photoAnnotatorProvider
+                .overrideWithValue((context, path) async => path),
+          ],
+          child: const MaterialApp(home: IncidentListScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Spilled drink at bar'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Attach photo'));
+      await tester.pumpAndSettle();
+      return media;
+    }
+
+    testWidgets('uploads it to that incident', (tester) async {
+      final media = await attach(tester);
+      expect(media.lastIncidentId, 'incident-1');
+      expect(
+        media.lastObjectPath,
+        matches(RegExp(r'^org-1/venue-1/incident-1/[^/]+\.jpg$')),
+      );
+      expect(find.text('Photo attached.'), findsOneWidget);
+    });
+
+    testWidgets('a refusal is reported', (tester) async {
+      await attach(
+        tester,
+        error: const PostgrestException(message: 'denied', code: '42501'),
+      );
+      expect(
+        find.text("You don't have permission to attach evidence to this "
+            'incident.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('offline it is queued', (tester) async {
+      final store = _InMemoryOfflineQueueStore();
+      await attach(
+        tester,
+        error: const SocketException('network unreachable'),
+        store: store,
+      );
+      expect(
+        find.text("The photo will upload once you're back online."),
+        findsOneWidget,
+      );
+      expect(store.saved.single.kind, kIncidentEvidenceUploadMutationKind);
+      expect(store.saved.single.payload['incidentId'], 'incident-1');
+    });
   });
 
   testWidgets('a failure loading evidence is reported, not shown as none',

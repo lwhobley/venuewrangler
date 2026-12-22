@@ -8,6 +8,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/errors/app_error.dart';
 import '../../../core/auth/auth_providers.dart';
+import '../../../core/auth/mfa_step_up.dart';
 import '../../../core/widgets/show_dialog_disposing.dart';
 import '../../ai/application/ai_providers.dart';
 import '../../ai/domain/ai_models.dart';
@@ -103,6 +104,7 @@ class WorkforceRosterScreen extends ConsumerWidget {
                                   trailing: canManageEmployeeDetails(
                                             actorRole,
                                             member.role,
+                                            isSelf: actorId == member.userId,
                                           ) ||
                                           actorId == member.userId
                                       ? const Icon(Icons.chevron_right)
@@ -110,6 +112,7 @@ class WorkforceRosterScreen extends ConsumerWidget {
                                   onTap: canManageEmployeeDetails(
                                             actorRole,
                                             member.role,
+                                            isSelf: actorId == member.userId,
                                           ) ||
                                           actorId == member.userId
                                       ? () => showModalBottomSheet<void>(
@@ -166,14 +169,19 @@ class WorkforceRosterScreen extends ConsumerWidget {
                                                         canManageEmployeeDetails(
                                                       actorRole,
                                                       member.role,
+                                                      isSelf: actorId ==
+                                                          member.userId,
                                                     ),
                                                   ),
                                                   if (canManageEmployeeDetails(
                                                         actorRole,
                                                         member.role,
+                                                        isSelf: actorId ==
+                                                            member.userId,
                                                       ) &&
-                                                      member.role !=
-                                                          'organization_owner') ...[
+                                                      !isOrganizationLevelRole(
+                                                        member.role,
+                                                      )) ...[
                                                     const SizedBox(height: 16),
                                                     _StaffLoginPinCard(
                                                       venueId: venue.id,
@@ -321,13 +329,18 @@ class WorkforceRosterScreen extends ConsumerWidget {
                   : null,
               save: () async {
                 try {
-                  await container
-                      .read(workforceRepositoryProvider)
-                      .createInvite(
-                        venueId: venueId,
-                        email: emailController.text.trim(),
-                        role: role,
-                      );
+                  // Inviting needs an authenticator-verified session (403 mfa_required).
+                  await runWithMfaStepUp(
+                    context,
+                    ref,
+                    () => container
+                        .read(workforceRepositoryProvider)
+                        .createInvite(
+                          venueId: venueId,
+                          email: emailController.text.trim(),
+                          role: role,
+                        ),
+                  );
                 } finally {
                   // Some failures (email not sent) still save the invite.
                   container.invalidate(invitesForVenueProvider(venueId));

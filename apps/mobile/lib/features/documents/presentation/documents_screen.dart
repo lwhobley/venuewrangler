@@ -258,6 +258,15 @@ class _DocumentTile extends ConsumerWidget {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(error.message)));
+    } catch (_) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Could not delete the document. Check your connection and try again.',
+          ),
+        ),
+      );
     }
   }
 }

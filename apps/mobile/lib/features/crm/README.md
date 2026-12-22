@@ -21,10 +21,12 @@ event orders), contracts, and a pipeline forecast — to Supabase + Flutter.
     there is no Stripe Connect / connected-account flow in this app, so the deposit due/paid/
     waived columns and the `waive_beo_deposit` RPC that used to live here were removed rather
     than left half-functional with no way to ever collect one.
-  - `public.crm_contracts`: the one real state-machine guard legacy has — once
-    `status = 'fully_signed'`, content fields are frozen and the only legal next status is
-    `cancelled` or `disputed`. No other lead/BEO/contract status transition is restricted,
-    matching legacy exactly (don't assume a stricter machine than the one legacy actually has).
+  - `public.crm_contracts`: once a contract carries a client signature (partial or full), its
+    terms are frozen and the only legal next status is `cancelled` or `disputed`, apart from
+    recording the remaining signature through `record_contract_signature`. This holds after it
+    is disputed or cancelled too, so the terms can never change under a signature. The status
+    menu offers only what the database accepts. Lead status is not restricted, and a BEO only
+    needs a date to be confirmed.
   - `public.crm_activity_log`: written only by triggers/RPCs, never directly by a client insert.
   - `public.email_templates`: CRUD, `{{var}}` substitution done server-side via
     `render_email_template` (RPC), matching legacy's `CrmTemplateService` variable set exactly.
@@ -53,7 +55,8 @@ event orders), contracts, and a pipeline forecast — to Supabase + Flutter.
 `presentation/crm_screen.dart` — a 4-tab screen (Leads / BEOs / Contracts / Forecast).
 The BEO tab opens `presentation/crm_beo_detail_screen.dart`, which displays the order's
 event, menu, instructions, and itemized charges. Managers can add and remove charge
-lines there; tax and service amounts must be entered explicitly rather than inferred.
+lines there, and edit the order's details (`presentation/crm_beo_edit_dialog.dart`), which is
+how an undated BEO gets the date it needs before it can be confirmed; tax and service amounts must be entered explicitly rather than inferred.
 `presentation/crm_lead_detail_screen.dart` — a lead's notes and activity trail, plus inline
 status change. Both rely entirely on RLS for authorization, same as every other feature in this
 app — no client-side role check duplicates what the database already enforces.

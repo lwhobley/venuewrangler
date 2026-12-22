@@ -94,6 +94,7 @@ class _TimeReviewScreenState extends ConsumerState<TimeReviewScreen> {
         ),
         body: Column(
           children: [
+            const UnsupportedTimezoneBanner(),
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
@@ -143,6 +144,7 @@ class _TimeReviewScreenState extends ConsumerState<TimeReviewScreen> {
                               isThreeLine: true,
                               trailing: TextButton(
                                 onPressed: () async {
+                                  if (!ensureSupported(context, clock)) return;
                                   final nowWall = clock.now;
                                   final picked = await pickVenueDateTime(
                                     context,
@@ -159,6 +161,17 @@ class _TimeReviewScreenState extends ConsumerState<TimeReviewScreen> {
                                   if (picked == null || !context.mounted) {
                                     return;
                                   }
+                                  final clockOut = clock.instantOrNull(picked);
+                                  if (clockOut == null) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                        content: Text(
+                                          "That time doesn't exist on this date because clocks go forward. Choose another time.",
+                                        ),
+                                      ),
+                                    );
+                                    return;
+                                  }
                                   final reason = await showDialog<String>(
                                     context: context,
                                     builder: (_) => const _CorrectionReason(),
@@ -167,11 +180,7 @@ class _TimeReviewScreenState extends ConsumerState<TimeReviewScreen> {
                                   try {
                                     await ref
                                         .read(timeReviewRepositoryProvider)
-                                        .correct(
-                                          e.id,
-                                          clock.instant(picked),
-                                          reason,
-                                        );
+                                        .correct(e.id, clockOut, reason);
                                     if (!mounted) return;
                                     ref.invalidate(
                                       timeReviewEntriesProvider(key),

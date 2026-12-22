@@ -63,8 +63,11 @@ class SettingsScreen extends ConsumerWidget {
               EmployeeHrCard(
                 profileKey: (venueId: venue.id, userId: userId),
                 name: profile.displayName ?? 'My profile',
-                manageEmployment:
-                    canManageEmployeeDetails(role, role ?? 'staff'),
+                manageEmployment: canManageEmployeeDetails(
+                  role,
+                  role ?? 'staff',
+                  isSelf: true,
+                ),
               ),
               const SizedBox(height: 24),
             ],

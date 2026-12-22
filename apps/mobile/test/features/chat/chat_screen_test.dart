@@ -36,7 +36,13 @@ class _FakeChatRepository implements ChatRepository {
   final List<String> markedReadConversationIds = [];
 
   @override
-  Stream<void> watchMessages(String conversationId) => const Stream.empty();
+  Stream<void> watchMessages(String conversationId) => changes.stream;
+
+  /// Drives [watchMessages]: a message changed, or the live channel reconnected.
+  final changes = StreamController<void>.broadcast();
+
+  /// Thrown by [getMessages] while set.
+  Object? messagesError;
 
   @override
   Future<List<Conversation>> getConversations({
@@ -47,9 +53,13 @@ class _FakeChatRepository implements ChatRepository {
   @override
   Future<List<ChatMessage>> getMessages({
     required String conversationId,
-    int limit = 50,
-  }) async =>
-      messages.where((m) => m.conversationId == conversationId).toList();
+    int limit = kChatPageSize,
+  }) async {
+    if (messagesError != null) throw messagesError!;
+    final all =
+        messages.where((m) => m.conversationId == conversationId).toList();
+    return all.length <= limit ? all : all.sublist(all.length - limit);
+  }
 
   @override
   Future<ChatMessage> sendMessage({
@@ -401,5 +411,127 @@ void main() {
     await tester.tap(find.byIcon(Icons.send));
     await tester.pumpAndSettle();
     expect(find.text('On my way'), findsOneWidget);
+  });
+
+  group('an open thread', () {
+    ChatMessage message(int i) => ChatMessage(
+          id: 'msg-$i',
+          organizationId: 'org-1',
+          venueId: 'venue-1',
+          conversationId: 'conv-1',
+          text: 'message $i.',
+          createdAt: DateTime(2026).add(Duration(minutes: i)),
+          updatedAt: DateTime(2026),
+        );
+
+    Future<_FakeChatRepository> open(WidgetTester tester, int count) async {
+      final repo = _FakeChatRepository(
+        initialConversations: [
+          Conversation(
+            id: 'conv-1',
+            organizationId: 'org-1',
+            venueId: 'venue-1',
+            type: 'all_staff',
+            name: 'All Staff',
+            createdAt: DateTime(2026),
+            updatedAt: DateTime(2026),
+          ),
+        ],
+        initialMessages: [for (var i = 0; i < count; i++) message(i)],
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            currentUserIdProvider.overrideWithValue('user-1'),
+            activeVenueProvider.overrideWith((ref) => testVenue),
+            chatRepositoryProvider.overrideWithValue(repo),
+          ],
+          child: const MaterialApp(home: ChatScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('All Staff'));
+      await tester.pumpAndSettle();
+      return repo;
+    }
+
+    Future<void> scrollTo(WidgetTester tester, Finder target) async {
+      await tester.scrollUntilVisible(
+        target,
+        400,
+        scrollable: find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+        maxScrolls: 200,
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('fetches again when the live channel reconnects',
+        (tester) async {
+      final repo = await open(tester, 1);
+      expect(find.text('missed'), findsNothing);
+      repo.messages.add(
+        ChatMessage(
+          id: 'missed',
+          organizationId: 'org-1',
+          venueId: 'venue-1',
+          conversationId: 'conv-1',
+          text: 'missed',
+          createdAt: DateTime(2026, 2),
+          updatedAt: DateTime(2026, 2),
+        ),
+      );
+      repo.changes.add(null);
+      await tester.pumpAndSettle();
+      expect(find.text('missed'), findsOneWidget);
+    });
+
+    testWidgets('older messages load on request until the first one',
+        (tester) async {
+      final repo = await open(tester, kChatPageSize * 2 + 10);
+      final older = find.text('Load older messages');
+
+      await scrollTo(tester, older);
+      expect(find.text('message 60.'), findsOneWidget);
+      expect(find.text('message 59.'), findsNothing);
+
+      // A failure keeps the thread on screen and can be tried again.
+      repo.messagesError = TimeoutException('Response lost');
+      await tester.tap(older);
+      await tester.pumpAndSettle();
+      expect(
+        find.text("Couldn't load older messages. Please try again."),
+        findsOneWidget,
+      );
+      expect(find.text('message 60.'), findsOneWidget);
+      repo.messagesError = null;
+      await tester.tap(older);
+      await tester.pumpAndSettle();
+      // The place in the thread is kept.
+      expect(find.text('message 60.'), findsOneWidget);
+
+      await scrollTo(tester, older);
+      expect(find.text('message 10.'), findsOneWidget);
+
+      // A new message does not drop what was loaded.
+      repo.messages.add(message(kChatPageSize * 2 + 10));
+      repo.changes.add(null);
+      await tester.pumpAndSettle();
+      expect(find.text('message 11.'), findsOneWidget);
+
+      await tester.tap(older);
+      await tester.pumpAndSettle();
+      await scrollTo(tester, find.text('message 0.'));
+      expect(older, findsNothing);
+    });
+
+    testWidgets('a short thread offers nothing older', (tester) async {
+      await open(tester, 3);
+      expect(find.text('Load older messages'), findsNothing);
+    });
   });
 }

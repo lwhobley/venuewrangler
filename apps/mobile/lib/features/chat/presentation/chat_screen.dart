@@ -207,6 +207,7 @@ class _ChatThreadView extends ConsumerStatefulWidget {
 class _ChatThreadViewState extends ConsumerState<_ChatThreadView> {
   final _textCtrl = TextEditingController();
   bool _sending = false;
+  bool _loadingOlder = false;
 
   /// The text last sent and the row id it went under, kept until a send succeeds. Sending
   /// the same text again reuses the id, so a message whose reply was lost is not posted twice.
@@ -268,7 +269,8 @@ class _ChatThreadViewState extends ConsumerState<_ChatThreadView> {
         children: [
           Expanded(
             child: messagesAsync.when(
-              data: (messages) {
+              data: (thread) {
+                final messages = thread.messages;
                 if (messages.isEmpty) {
                   return const Center(child: Text('Say hello!'));
                 }
@@ -278,8 +280,18 @@ class _ChatThreadViewState extends ConsumerState<_ChatThreadView> {
                 return ListView.builder(
                   reverse: true,
                   padding: const EdgeInsets.all(16),
-                  itemCount: messages.length,
+                  itemCount: messages.length + (thread.hasOlder ? 1 : 0),
                   itemBuilder: (context, index) {
+                    if (index == messages.length) {
+                      return Center(
+                        child: TextButton(
+                          onPressed: _loadingOlder ? null : _loadOlder,
+                          child: Text(
+                            _loadingOlder ? 'Loading…' : 'Load older messages',
+                          ),
+                        ),
+                      );
+                    }
                     final msg = messages[messages.length - 1 - index];
                     return _MessageBubble(message: msg);
                   },
@@ -325,6 +337,26 @@ class _ChatThreadViewState extends ConsumerState<_ChatThreadView> {
         ],
       ),
     );
+  }
+
+  Future<void> _loadOlder() async {
+    if (_loadingOlder) return;
+    setState(() => _loadingOlder = true);
+    try {
+      await ref
+          .read(conversationMessagesProvider(widget.conversationId).notifier)
+          .loadOlder();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text("Couldn't load older messages. Please try again."),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _loadingOlder = false);
+    }
   }
 
   Future<void> _sendMessage() async {

@@ -107,7 +107,13 @@ class SupabaseSchedulesRepository implements SchedulesRepository {
               table: 'shifts',
               callback: (_) => changes.add(null),
             )
-            .subscribe();
+            // Changes made while the connection was down are not replayed.
+            .subscribe((status, _) {
+          if (status == RealtimeSubscribeStatus.subscribed &&
+              !changes.isClosed) {
+            changes.add(null);
+          }
+        });
       },
       onCancel: () async {
         await _client.removeChannel(channel);

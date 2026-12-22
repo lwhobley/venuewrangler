@@ -25,6 +25,9 @@ class _FakeTimeClockRepository implements TimeClockRepository {
   TimeEntry? openElsewhere;
   List<TimeEntry> entries;
 
+  /// Thrown by [clockIn] after the entry is recorded: the reply was lost.
+  Object? clockInError;
+
   bool clockInCalled = false;
   bool clockOutCalled = false;
   bool startBreakCalled = false;
@@ -47,7 +50,6 @@ class _FakeTimeClockRepository implements TimeClockRepository {
   @override
   Future<List<TimeEntry>> getVenueEntries({
     required String venueId,
-    int limit = 50,
   }) async =>
       activeEntry != null ? [activeEntry!, ...entries] : entries;
 
@@ -75,6 +77,7 @@ class _FakeTimeClockRepository implements TimeClockRepository {
       updatedAt: DateTime.now(),
     );
     activeEntry = newEntry;
+    if (clockInError != null) throw clockInError!;
     return newEntry;
   }
 
@@ -243,6 +246,31 @@ void main() {
     expect(find.text('CLOCKED IN'), findsOneWidget);
     expect(find.text('Take Break'), findsOneWidget);
     expect(find.text('Clock Out'), findsOneWidget);
+  });
+
+  testWidgets(
+      'a punch that was recorded but reported as failed shows its state',
+      (tester) async {
+    final fakeRepo = _FakeTimeClockRepository()
+      ..clockInError = const UnknownError('Check your time entries.');
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          activeVenueProvider.overrideWith((ref) => _testVenue),
+          timeClockRepositoryProvider.overrideWithValue(fakeRepo),
+          locationServiceProvider.overrideWithValue(_FakeLocationService()),
+        ],
+        child: const MaterialApp(home: TimeClockScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Clock In'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Check your time entries.'), findsOneWidget);
+    expect(find.text('CLOCKED IN'), findsOneWidget);
+    expect(find.text('Clock In'), findsNothing);
   });
 
   testWidgets('on web the punch buttons are replaced by a mobile-app notice',

@@ -1,10 +1,13 @@
 import 'dart:convert';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:venuewrangler_mobile/core/auth/auth_providers.dart';
 import 'package:venuewrangler_mobile/core/auth/auth_repository.dart';
+import 'package:venuewrangler_mobile/core/network/supabase_providers.dart';
 
 String _jwt(Map<String, Object?> claims) {
   String part(Object value) =>
@@ -39,6 +42,7 @@ Map<String, Object?> _session({required bool mustChangePassword}) {
 Future<SupabaseClient> _client({
   required List<String> requests,
   required http.Response Function(http.Request request) onRefresh,
+  http.Response Function(http.Request request)? onUpdate,
 }) async {
   final client = SupabaseClient(
     'https://auth.test',
@@ -46,6 +50,7 @@ Future<SupabaseClient> _client({
     httpClient: MockClient((request) async {
       requests.add('${request.method} ${request.url.path}');
       if (request.url.path.endsWith('/token')) return onRefresh(request);
+      if (onUpdate != null) return onUpdate(request);
       return http.Response(
         jsonEncode(_user(mustChangePassword: true)),
         200,
@@ -101,5 +106,80 @@ void main() {
     await SupabaseAuthRepository(client).updatePassword('Stronger123!');
 
     expect(requests, ['PUT /auth/v1/user', 'POST /auth/v1/token']);
+  });
+
+  // The session keeps the old flag in both cases, but it no longer applies.
+  final failedRefreshes = <String, http.Response Function(http.Request)>{
+    // The client retries this for about 12 seconds before it gives up.
+    'the connection drops': (_) => throw http.ClientException('offline'),
+    'the refresh token was already used': (request) => http.Response(
+          jsonEncode({
+            'code': 'refresh_token_already_used',
+            'message': 'Invalid Refresh Token: Already Used',
+          }),
+          400,
+          request: request,
+          headers: {
+            'content-type': 'application/json',
+            'x-supabase-api-version': '2024-01-01',
+          },
+        ),
+  };
+  for (final MapEntry(key: cause, value: onRefresh)
+      in failedRefreshes.entries) {
+    test(
+        'a changed password releases the reset screen even when $cause '
+        'before the session is refreshed', () async {
+      final client = await _client(requests: [], onRefresh: onRefresh);
+      final container = ProviderContainer(
+        overrides: [supabaseClientProvider.overrideWithValue(client)],
+      );
+      addTearDown(container.dispose);
+      container.listen(mustChangePasswordProvider, (_, __) {});
+      await pumpEventQueue();
+      expect(container.read(mustChangePasswordProvider), isTrue);
+
+      await container
+          .read(authRepositoryProvider)
+          .updatePassword('Stronger123!');
+      await pumpEventQueue();
+
+      expect(
+        client.auth.currentSession?.user.appMetadata['must_change_password'],
+        isTrue,
+      );
+      expect(container.read(mustChangePasswordProvider), isFalse);
+    });
+  }
+
+  test('a session too old to change the password says to sign in again',
+      () async {
+    final requests = <String>[];
+    final client = await _client(
+      requests: requests,
+      onRefresh: (request) => fail('nothing changed, so nothing to refresh'),
+      onUpdate: (request) => http.Response(
+        jsonEncode({
+          'code': 'reauthentication_needed',
+          'message': 'Password update requires reauthentication',
+        }),
+        400,
+        request: request,
+        headers: {
+          'content-type': 'application/json',
+          'x-supabase-api-version': '2024-01-01',
+        },
+      ),
+    );
+
+    await expectLater(
+      SupabaseAuthRepository(client).updatePassword('Stronger123!'),
+      throwsA(
+        isA<AuthException>()
+            .having((e) => e.code, 'code', passwordReauthRequiredCode)
+            .having((e) => e.message, 'message', contains('sign in again')),
+      ),
+    );
+    expect(requests, ['PUT /auth/v1/user']);
   });
 }

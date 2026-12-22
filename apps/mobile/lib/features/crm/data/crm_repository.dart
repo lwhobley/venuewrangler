@@ -1,5 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/network/paged_rows.dart';
 import '../../../core/network/retry_created_row.dart';
 import '../../../core/errors/app_error.dart';
 import '../../../core/errors/unapplied_update.dart';
@@ -13,7 +14,6 @@ abstract class CrmRepository {
   Future<List<CrmLead>> getLeads({
     required String venueId,
     String? search,
-    int limit = 100,
   });
   Future<CrmLead> createLead({
     String? requestId,
@@ -43,7 +43,7 @@ abstract class CrmRepository {
     int limit = 50,
   });
 
-  Future<List<CrmBeo>> getBeos({required String venueId, int limit = 100});
+  Future<List<CrmBeo>> getBeos({required String venueId});
   Future<CrmBeo> createBeo({
     String? requestId,
     required String venueId,
@@ -53,6 +53,10 @@ abstract class CrmRepository {
     int? guestCount,
     String? venueSpace,
   });
+
+  /// Saves the details that differ between [original] and [edited]. Only those columns are
+  /// sent, so a change someone else made to another detail meanwhile is kept.
+  Future<void> updateBeo({required CrmBeo original, required CrmBeo edited});
   Future<void> updateBeoStatus({required String beoId, required String status});
   Future<List<CrmBeoCharge>> getBeoCharges({required String beoId});
   Future<void> addBeoCharge({
@@ -68,10 +72,7 @@ abstract class CrmRepository {
     required String beoId,
   });
 
-  Future<List<CrmContract>> getContracts({
-    required String venueId,
-    int limit = 100,
-  });
+  Future<List<CrmContract>> getContracts({required String venueId});
   Future<void> updateContractStatus({
     required String contractId,
     required String status,
@@ -113,23 +114,22 @@ class SupabaseCrmRepository implements CrmRepository {
   Future<List<CrmLead>> getLeads({
     required String venueId,
     String? search,
-    int limit = 100,
   }) async {
-    var query = _client
-        .from('crm_leads')
-        .select()
-        .eq('venue_id', venueId)
-        .isFilter('deleted_at', null);
-
-    if (search != null && search.trim().isNotEmpty) {
-      query = query.or(crmLeadSearchFilter(search.trim()));
-    }
-
-    final response =
-        await query.order('created_at', ascending: false).limit(limit);
-    return (response as List<dynamic>)
-        .map((row) => CrmLead.fromJson(row as Map<String, dynamic>))
-        .toList();
+    final rows = await fetchAllRows((from, to) {
+      var query = _client
+          .from('crm_leads')
+          .select()
+          .eq('venue_id', venueId)
+          .isFilter('deleted_at', null);
+      if (search != null && search.trim().isNotEmpty) {
+        query = query.or(crmLeadSearchFilter(search.trim()));
+      }
+      return query
+          .order('created_at', ascending: false)
+          .order('id')
+          .range(from, to);
+    });
+    return rows.map(CrmLead.fromJson).toList();
   }
 
   @override
@@ -225,19 +225,17 @@ class SupabaseCrmRepository implements CrmRepository {
   }
 
   @override
-  Future<List<CrmBeo>> getBeos({
-    required String venueId,
-    int limit = 100,
-  }) async {
-    final response = await _client
-        .from('crm_beos')
-        .select()
-        .eq('venue_id', venueId)
-        .order('created_at', ascending: false)
-        .limit(limit);
-    return (response as List<dynamic>)
-        .map((row) => CrmBeo.fromJson(row as Map<String, dynamic>))
-        .toList();
+  Future<List<CrmBeo>> getBeos({required String venueId}) async {
+    final rows = await fetchAllRows(
+      (from, to) => _client
+          .from('crm_beos')
+          .select()
+          .eq('venue_id', venueId)
+          .order('created_at', ascending: false)
+          .order('id')
+          .range(from, to),
+    );
+    return rows.map(CrmBeo.fromJson).toList();
   }
 
   @override
@@ -265,6 +263,31 @@ class SupabaseCrmRepository implements CrmRepository {
       requestId: requestId,
     );
     return CrmBeo.fromJson(response);
+  }
+
+  @override
+  Future<void> updateBeo({
+    required CrmBeo original,
+    required CrmBeo edited,
+  }) async {
+    final before = original.toEditableColumns();
+    final changes = {
+      for (final entry in edited.toEditableColumns().entries)
+        if (entry.value != before[entry.key]) entry.key: entry.value,
+    };
+    if (changes.isEmpty) return;
+    final row = await _client
+        .from('crm_beos')
+        .update(changes)
+        .eq('id', original.id)
+        .select('id')
+        .maybeSingle();
+    if (row == null) {
+      await throwForUnappliedUpdate(
+        rowExists: () => rowExistsById(_client, 'crm_beos', original.id),
+        denialMessage: 'BEO update was not applied',
+      );
+    }
   }
 
   @override
@@ -364,19 +387,17 @@ class SupabaseCrmRepository implements CrmRepository {
   }
 
   @override
-  Future<List<CrmContract>> getContracts({
-    required String venueId,
-    int limit = 100,
-  }) async {
-    final response = await _client
-        .from('crm_contracts')
-        .select()
-        .eq('venue_id', venueId)
-        .order('created_at', ascending: false)
-        .limit(limit);
-    return (response as List<dynamic>)
-        .map((row) => CrmContract.fromJson(row as Map<String, dynamic>))
-        .toList();
+  Future<List<CrmContract>> getContracts({required String venueId}) async {
+    final rows = await fetchAllRows(
+      (from, to) => _client
+          .from('crm_contracts')
+          .select()
+          .eq('venue_id', venueId)
+          .order('created_at', ascending: false)
+          .order('id')
+          .range(from, to),
+    );
+    return rows.map(CrmContract.fromJson).toList();
   }
 
   @override

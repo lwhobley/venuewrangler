@@ -1,6 +1,7 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/errors/app_error.dart';
+import '../../../core/errors/server_denials.dart';
 
 import '../domain/workforce_models.dart';
 
@@ -123,6 +124,10 @@ AppError mapInviteFunctionException(FunctionException error) {
   final details = error.details;
   final code = details is Map ? details['error'] as String? : null;
   return switch (code) {
+    mfaRequiredCode => const MfaRequiredError(),
+    'temporarily_unavailable' => const UnknownError(
+        "Couldn't send the invite right now. Wait a moment, then try again.",
+      ),
     'invalid_invite' => const UnknownError(
         'Check the email address and role, then try again.',
       ),

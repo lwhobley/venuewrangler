@@ -290,7 +290,21 @@ class _FloorPlanScreenState extends ConsumerState<FloorPlanScreen> {
                                       : r.reservationTime.isAfter(now)),
                             )
                             .toList();
-                        if (eligible.isEmpty) {
+                        // A party already seated can move here, or get a table if it was
+                        // seated from the reservations list without one.
+                        final seated = [
+                          if (seat)
+                            for (final r in all)
+                              if (r.venueId == table.venueId &&
+                                  r.isSeated &&
+                                  r.partySize <= capacity)
+                                r,
+                        ]..sort(
+                            (a, b) => (b.seatedAt ?? b.reservationTime)
+                                .compareTo(a.seatedAt ?? a.reservationTime),
+                          );
+                        final choices = [...eligible, ...seated];
+                        if (choices.isEmpty) {
                           return Center(
                             child: Text(
                               seat
@@ -300,17 +314,25 @@ class _FloorPlanScreenState extends ConsumerState<FloorPlanScreen> {
                           );
                         }
                         return ListView.builder(
-                          itemCount: eligible.length,
+                          itemCount: choices.length,
                           itemBuilder: (_, i) {
-                            final r = eligible[i];
+                            final r = choices[i];
                             final wall = clock.wall(r.reservationTime);
+                            final when =
+                                '${VenueTimezone.formatWallDate(wall)} · ${VenueTimezone.formatWallTime(wall)}';
                             return ListTile(
                               title: Text(
                                 '${r.guestName} · ${r.partySize} guests',
                               ),
                               subtitle: Text(
-                                '${VenueTimezone.formatWallDate(wall)} · ${VenueTimezone.formatWallTime(wall)}',
+                                r.isSeated
+                                    ? 'Already seated · moves to $label\n$when'
+                                    : when,
                               ),
+                              isThreeLine: r.isSeated,
+                              trailing: r.isSeated
+                                  ? const Icon(Icons.swap_horiz)
+                                  : null,
                               onTap: () => Navigator.pop(sheet, r),
                             );
                           },
@@ -332,16 +354,26 @@ class _FloorPlanScreenState extends ConsumerState<FloorPlanScreen> {
     }
     await _runAction(
       () async {
-        final start =
-            seat ? DateTime.now().toUtc() : picked.reservationTime.toUtc();
-        await ref.read(floorRepositoryProvider).assignTables(
-              venueId: table.venueId,
-              tableIds: [for (final t in tables) t.id],
-              reservationId: picked.id,
-              holdType: seat ? 'seated' : 'reserved',
-              startsAt: start,
-              endsAt: start.add(Duration(minutes: picked.durationMinutes)),
-            );
+        final repo = ref.read(floorRepositoryProvider);
+        final tableIds = [for (final t in tables) t.id];
+        if (picked.isSeated) {
+          await repo.moveSeatedReservation(
+            venueId: table.venueId,
+            tableIds: tableIds,
+            reservationId: picked.id,
+          );
+        } else {
+          final start =
+              seat ? DateTime.now().toUtc() : picked.reservationTime.toUtc();
+          await repo.assignTables(
+            venueId: table.venueId,
+            tableIds: tableIds,
+            reservationId: picked.id,
+            holdType: seat ? 'seated' : 'reserved',
+            startsAt: start,
+            endsAt: start.add(Duration(minutes: picked.durationMinutes)),
+          );
+        }
         if (!mounted || ref.read(activeVenueProvider)?.id != table.venueId) {
           return;
         }
@@ -349,9 +381,11 @@ class _FloorPlanScreenState extends ConsumerState<FloorPlanScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              seat
-                  ? 'Seated ${picked.guestName} at $label.'
-                  : 'Reserved $label for ${picked.guestName}.',
+              picked.isSeated
+                  ? 'Moved ${picked.guestName} to $label.'
+                  : seat
+                      ? 'Seated ${picked.guestName} at $label.'
+                      : 'Reserved $label for ${picked.guestName}.',
             ),
           ),
         );

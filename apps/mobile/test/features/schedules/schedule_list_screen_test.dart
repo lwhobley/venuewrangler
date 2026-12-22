@@ -292,7 +292,8 @@ void main() {
   testWidgets('shifts are listed in venue time with the person named',
       (tester) async {
     const clock = VenueClock('Africa/Johannesburg');
-    final start = clock.instant(DateTime.utc(2026, 10, 20, 9));
+    final start =
+        clock.instant(DateTime.utc(DateTime.now().year + 1, 10, 20, 9));
     await _pump(
       tester,
       timezone: 'Africa/Johannesburg',
@@ -309,8 +310,53 @@ void main() {
       ],
     );
 
-    expect(find.textContaining('Oct 20, 2026 9:00 AM'), findsOneWidget);
+    expect(
+      find.textContaining('Oct 20, ${start.year} 9:00 AM'),
+      findsOneWidget,
+    );
     expect(find.textContaining('Staff: Alice Adams'), findsOneWidget);
+  });
+
+  testWidgets('past shifts sit behind a toggle and cannot be swapped',
+      (tester) async {
+    final now = DateTime.now().toUtc();
+    Shift shift(String id, String role, int startsInHours) => Shift(
+          id: id,
+          venueId: 'venue-1',
+          staffId: 'alice-id',
+          roleLabel: role,
+          startTime: now.add(Duration(hours: startsInHours)),
+          endTime: now.add(Duration(hours: startsInHours + 4)),
+          status: ShiftStatus.scheduled,
+        );
+    await _pump(
+      tester,
+      userId: 'alice-id',
+      canManage: false,
+      shifts: [
+        shift('old', 'Oldest', -72),
+        shift('recent', 'Recent', -24),
+        shift('now', 'Current', -1),
+        shift('next', 'Upcoming', 24),
+      ],
+    );
+
+    expect(find.textContaining('Current'), findsOneWidget);
+    expect(find.textContaining('Upcoming'), findsOneWidget);
+    expect(find.textContaining('Recent'), findsNothing);
+    expect(find.byTooltip('Request a swap'), findsNWidgets(2));
+
+    await tester.tap(find.text('Show past shifts'));
+    await tester.pumpAndSettle();
+
+    double top(String role) => tester.getTopLeft(find.textContaining(role)).dy;
+    expect(top('Upcoming'), lessThan(top('Recent')));
+    expect(top('Recent'), lessThan(top('Oldest')));
+    expect(find.byTooltip('Request a swap'), findsNWidgets(2));
+
+    await tester.tap(find.text('Hide past shifts'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Recent'), findsNothing);
   });
 
   group('shift swaps', () {

@@ -11,6 +11,8 @@ import 'package:venuewrangler_mobile/features/employee/domain/employee_day.dart'
 import 'package:venuewrangler_mobile/features/employee/presentation/employee_home_screen.dart';
 import 'package:venuewrangler_mobile/features/floor/application/floor_providers.dart';
 import 'package:venuewrangler_mobile/features/floor/domain/floor_table.dart';
+import 'package:venuewrangler_mobile/features/guests_reservations/application/guests_reservations_providers.dart';
+import 'package:venuewrangler_mobile/features/guests_reservations/data/guests_reservations_repository.dart';
 import 'package:venuewrangler_mobile/features/guests_reservations/domain/reservation.dart';
 import 'package:venuewrangler_mobile/features/notifications/application/notifications_providers.dart';
 import 'package:venuewrangler_mobile/features/schedules/application/schedules_providers.dart';
@@ -110,6 +112,34 @@ class _Tasks implements TasksRepository {
   @override
   Future<List<OperationalTask>> fetchTasksForVenue(String venueId) async =>
       tasks;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+}
+
+/// Moves to the next business day by hand; fake time does not move `DateTime.now()`.
+class _DatedClock extends VenueClock {
+  _DatedClock(this.date) : super('UTC');
+
+  DateTime date;
+
+  @override
+  DateTime businessDate([DateTime? at, int startHour = 6]) => date;
+}
+
+class _Reservations implements GuestsReservationsRepository {
+  int loads = 0;
+
+  @override
+  Future<List<Reservation>> getReservations({
+    required String venueId,
+    DateTime? from,
+    DateTime? to,
+    int limit = 500,
+  }) async {
+    loads++;
+    return const [];
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
@@ -321,5 +351,66 @@ void main() {
     expect(find.text('Other guest'), findsNothing);
     expect(find.text('Polish glasses'), findsOneWidget);
     expect(find.textContaining('Someone else'), findsNothing);
+  });
+
+  testWidgets("today's reservations reload on resume and on a new day",
+      (tester) async {
+    tester.view.physicalSize = const Size(800, 2600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final repo = _Reservations();
+    final clock = _DatedClock(DateTime.utc(2026, 10, 6));
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          activeVenueProvider.overrideWith(
+            (ref) => Venue(
+              id: 'venue-1',
+              organizationId: 'o',
+              name: 'Venue',
+              createdAt: DateTime(2026),
+            ),
+          ),
+          venueClockProvider.overrideWithValue(clock),
+          currentUserIdProvider.overrideWithValue('me'),
+          schedulesRepositoryProvider.overrideWithValue(_Schedules(const [])),
+          tasksRepositoryProvider.overrideWithValue(_Tasks(const [])),
+          activeTimeEntryProvider.overrideWith((ref, id) async => null),
+          guestsReservationsRepositoryProvider.overrideWithValue(repo),
+          floorTablesStreamProvider
+              .overrideWith((ref) => Stream.value(const [])),
+          unreadNotificationsCountProvider.overrideWithValue(0),
+          offlineQueueStoreProvider.overrideWithValue(_Store()),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.dark(),
+          home: const EmployeeHomeScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(repo.loads, 1);
+
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pumpAndSettle();
+    expect(repo.loads, 2);
+
+    // Same day: the ticker alone does not reload anything.
+    await tester.pump(const Duration(minutes: 1));
+    expect(repo.loads, 2);
+
+    clock.date = DateTime.utc(2026, 10, 7);
+    await tester.pump(const Duration(minutes: 1));
+    await tester.pumpAndSettle();
+    expect(repo.loads, 3);
   });
 }

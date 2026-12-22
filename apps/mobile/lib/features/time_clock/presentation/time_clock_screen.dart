@@ -39,8 +39,6 @@ class _TimeClockScreenState extends ConsumerState<TimeClockScreen> {
         accuracyM: fix.accuracyM,
         mocked: fix.mocked,
       );
-      if (!mounted) return;
-      _refresh(venueId);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Clocked in successfully.')),
@@ -59,7 +57,7 @@ class _TimeClockScreenState extends ConsumerState<TimeClockScreen> {
         );
       }
     } finally {
-      if (mounted) setState(() => _isProcessing = false);
+      _punchEnded(venueId);
     }
   }
 
@@ -76,8 +74,6 @@ class _TimeClockScreenState extends ConsumerState<TimeClockScreen> {
         accuracyM: fix.accuracyM,
         mocked: fix.mocked,
       );
-      if (!mounted) return;
-      _refresh(venueId);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Clocked out successfully.')),
@@ -96,7 +92,7 @@ class _TimeClockScreenState extends ConsumerState<TimeClockScreen> {
         );
       }
     } finally {
-      if (mounted) setState(() => _isProcessing = false);
+      _punchEnded(venueId);
     }
   }
 
@@ -131,8 +127,6 @@ class _TimeClockScreenState extends ConsumerState<TimeClockScreen> {
     try {
       final repo = ref.read(timeClockRepositoryProvider);
       await repo.startBreak(entry: activeEntry, type: type);
-      if (!mounted) return;
-      _refresh(venueId);
     } on AppError catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -146,7 +140,7 @@ class _TimeClockScreenState extends ConsumerState<TimeClockScreen> {
         );
       }
     } finally {
-      if (mounted) setState(() => _isProcessing = false);
+      _punchEnded(venueId);
     }
   }
 
@@ -156,8 +150,6 @@ class _TimeClockScreenState extends ConsumerState<TimeClockScreen> {
     try {
       final repo = ref.read(timeClockRepositoryProvider);
       await repo.endBreak(entry: activeEntry);
-      if (!mounted) return;
-      _refresh(venueId);
     } on AppError catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -171,8 +163,16 @@ class _TimeClockScreenState extends ConsumerState<TimeClockScreen> {
         );
       }
     } finally {
-      if (mounted) setState(() => _isProcessing = false);
+      _punchEnded(venueId);
     }
+  }
+
+  /// Reloads the clock state even when the punch failed: the server may have recorded it and
+  /// only the reply was lost, or refused it because the state on screen was out of date.
+  void _punchEnded(String venueId) {
+    if (!mounted) return;
+    setState(() => _isProcessing = false);
+    _refresh(venueId);
   }
 
   void _refresh(String venueId) {

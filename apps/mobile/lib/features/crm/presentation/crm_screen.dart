@@ -11,6 +11,7 @@ import '../domain/crm_beo.dart';
 import '../domain/crm_contract.dart';
 import 'crm_lead_detail_screen.dart';
 import 'crm_beo_detail_screen.dart';
+import 'crm_beo_edit_dialog.dart';
 
 /// CRM: leads, BEOs (banquet event orders), contracts, and a pipeline forecast. Manager-tier
 /// only end to end (RLS has no select policy for staff/supervisor on any crm_* table — see
@@ -135,6 +136,7 @@ class _LeadsTab extends ConsumerWidget {
     final emailController = TextEditingController();
     final phoneController = TextEditingController();
     final companyController = TextEditingController();
+    final valueController = TextEditingController();
     final requestId = const Uuid().v4();
 
     await showDialogDisposing<bool>(
@@ -144,31 +146,45 @@ class _LeadsTab extends ConsumerWidget {
         emailController,
         phoneController,
         companyController,
+        valueController,
       ],
       builder: (context) => AlertDialog(
         title: const Text('New lead'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: nameController,
-              autofocus: true,
-              decoration: const InputDecoration(labelText: 'Full name'),
-            ),
-            TextField(
-              controller: emailController,
-              decoration: const InputDecoration(labelText: 'Email (optional)'),
-            ),
-            TextField(
-              controller: phoneController,
-              decoration: const InputDecoration(labelText: 'Phone (optional)'),
-            ),
-            TextField(
-              controller: companyController,
-              decoration:
-                  const InputDecoration(labelText: 'Company (optional)'),
-            ),
-          ],
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: nameController,
+                autofocus: true,
+                decoration: const InputDecoration(labelText: 'Full name'),
+              ),
+              TextField(
+                controller: emailController,
+                decoration:
+                    const InputDecoration(labelText: 'Email (optional)'),
+              ),
+              TextField(
+                controller: phoneController,
+                decoration:
+                    const InputDecoration(labelText: 'Phone (optional)'),
+              ),
+              TextField(
+                controller: companyController,
+                decoration:
+                    const InputDecoration(labelText: 'Company (optional)'),
+              ),
+              TextField(
+                controller: valueController,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(
+                  labelText: 'Estimated value (optional)',
+                  prefixText: r'$',
+                ),
+              ),
+            ],
+          ),
         ),
         actions: [
           TextButton(
@@ -179,7 +195,10 @@ class _LeadsTab extends ConsumerWidget {
             label: 'Create',
             validate: () => nameController.text.trim().isEmpty
                 ? 'Full name is required'
-                : null,
+                : valueController.text.trim().isNotEmpty &&
+                        parseChargeCents(valueController.text) == null
+                    ? 'Enter a positive value, up to 2 decimals'
+                    : null,
             save: () async {
               await container.read(crmRepositoryProvider).createLead(
                     requestId: requestId,
@@ -194,8 +213,10 @@ class _LeadsTab extends ConsumerWidget {
                     company: companyController.text.trim().isEmpty
                         ? null
                         : companyController.text.trim(),
+                    estimatedValueCents: parseChargeCents(valueController.text),
                   );
               container.invalidate(crmLeadsProvider(venueId));
+              container.invalidate(crmForecastProvider(venueId));
             },
           ),
         ],
@@ -394,6 +415,11 @@ class _BeoTileState extends ConsumerState<_BeoTile> {
                 icon: const Icon(Icons.visibility_outlined),
                 label: const Text('View BEO'),
               ),
+              OutlinedButton.icon(
+                onPressed: () => showEditBeoDialog(context, beo),
+                icon: const Icon(Icons.edit_outlined),
+                label: const Text('Edit'),
+              ),
               if (beo.status != 'confirmed' && beo.status != 'cancelled')
                 OutlinedButton(
                   onPressed: () async {
@@ -405,7 +431,7 @@ class _BeoTileState extends ConsumerState<_BeoTile> {
                       ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(
                           content: Text(
-                            'Set an event date before confirming this BEO.',
+                            'Set an event date with Edit before confirming this BEO.',
                           ),
                         ),
                       );
@@ -616,51 +642,49 @@ class _ContractTile extends ConsumerWidget {
           if (contract.eventName != null) contract.eventName!,
         ].join(' · '),
       ),
-      trailing:
-          contract.status != 'fully_signed' && contract.status != 'cancelled'
-              ? PopupMenuButton<String>(
-                  onSelected: (status) async {
-                    final container =
-                        ProviderScope.containerOf(context, listen: false);
-                    if (status == _recordSignatureAction) {
-                      await _recordSignature(context, ref);
-                      return;
-                    }
-                    if (!_busyContractIds.add(contract.id)) return;
-                    try {
-                      await container
-                          .read(crmRepositoryProvider)
-                          .updateContractStatus(
-                            contractId: contract.id,
-                            status: status,
-                          );
-                      container.invalidate(crmContractsProvider(venueId));
-                    } catch (_) {
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Could not update contract status.'),
-                          ),
-                        );
-                      }
-                    } finally {
-                      _busyContractIds.remove(contract.id);
-                    }
-                  },
-                  itemBuilder: (context) => [
-                    const PopupMenuItem(
-                      value: _recordSignatureAction,
-                      child: Text('Record client signature…'),
-                    ),
-                    // Signed states are reachable only through the signature action above, which
-                    // keeps the evidence; the database refuses them as plain status updates.
-                    for (final status in CrmContract.statuses)
-                      if (status != contract.status &&
-                          !CrmContract.signedStatuses.contains(status))
-                        PopupMenuItem(value: status, child: Text(status)),
-                  ],
-                )
-              : null,
+      trailing: contract.status != 'cancelled'
+          ? PopupMenuButton<String>(
+              onSelected: (status) async {
+                final container =
+                    ProviderScope.containerOf(context, listen: false);
+                if (status == _recordSignatureAction) {
+                  await _recordSignature(context, ref);
+                  return;
+                }
+                if (!_busyContractIds.add(contract.id)) return;
+                try {
+                  await container
+                      .read(crmRepositoryProvider)
+                      .updateContractStatus(
+                        contractId: contract.id,
+                        status: status,
+                      );
+                  container.invalidate(crmContractsProvider(venueId));
+                } catch (_) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Could not update contract status.'),
+                      ),
+                    );
+                  }
+                } finally {
+                  _busyContractIds.remove(contract.id);
+                }
+              },
+              itemBuilder: (context) => [
+                if (contract.canRecordSignature)
+                  const PopupMenuItem(
+                    value: _recordSignatureAction,
+                    child: Text('Record client signature…'),
+                  ),
+                // Signed states are reachable only through the signature action above, which
+                // keeps the evidence; the database refuses them as plain status updates.
+                for (final status in contract.selectableStatuses)
+                  PopupMenuItem(value: status, child: Text(status)),
+              ],
+            )
+          : null,
     );
   }
 

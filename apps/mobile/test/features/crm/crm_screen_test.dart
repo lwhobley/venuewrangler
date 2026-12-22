@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import 'package:venuewrangler_mobile/features/crm/application/crm_providers.dart';
 import 'package:venuewrangler_mobile/features/crm/data/crm_repository.dart';
 import 'package:venuewrangler_mobile/features/crm/domain/crm_beo.dart';
@@ -13,6 +14,7 @@ import 'package:venuewrangler_mobile/features/crm/presentation/crm_lead_detail_s
 import 'package:venuewrangler_mobile/features/crm/presentation/crm_screen.dart';
 import 'package:venuewrangler_mobile/features/venues/application/venues_providers.dart';
 import 'package:venuewrangler_mobile/features/venues/domain/venue.dart';
+import 'package:venuewrangler_mobile/features/venues/domain/venue_clock.dart';
 
 import '../guests_reservations/spring_forward_gap.dart';
 
@@ -31,6 +33,7 @@ class _FakeCrmRepository implements CrmRepository {
   final beoStatuses = <String>[];
   final chargeRequestIds = <String?>[];
   final leadRequestIds = <String?>[];
+  int? createdLeadValue;
   final noteRequestIds = <String?>[];
   final beoRequestIds = <String?>[];
   final contractStatuses = <String>[];
@@ -40,7 +43,6 @@ class _FakeCrmRepository implements CrmRepository {
   Future<List<CrmLead>> getLeads({
     required String venueId,
     String? search,
-    int limit = 100,
   }) async =>
       leads;
 
@@ -56,6 +58,7 @@ class _FakeCrmRepository implements CrmRepository {
     int? estimatedValueCents,
   }) async {
     leadRequestIds.add(requestId);
+    createdLeadValue = estimatedValueCents;
     await pending?.call();
     return CrmLead(
       id: requestId ?? 'lead-new',
@@ -98,11 +101,20 @@ class _FakeCrmRepository implements CrmRepository {
       [];
 
   @override
-  Future<List<CrmBeo>> getBeos({
-    required String venueId,
-    int limit = 100,
-  }) async =>
-      _beos;
+  Future<List<CrmBeo>> getBeos({required String venueId}) async =>
+      List.of(_beos);
+
+  /// Thrown by [updateBeo] while set.
+  Object? updateError;
+
+  @override
+  Future<void> updateBeo({
+    required CrmBeo original,
+    required CrmBeo edited,
+  }) async {
+    if (updateError != null) throw updateError!;
+    _beos[_beos.indexWhere((b) => b.id == original.id)] = edited;
+  }
 
   @override
   Future<CrmBeo> createBeo({
@@ -167,10 +179,7 @@ class _FakeCrmRepository implements CrmRepository {
       <({String contractId, String name, bool fully, String? note})>[];
 
   @override
-  Future<List<CrmContract>> getContracts({
-    required String venueId,
-    int limit = 100,
-  }) async =>
+  Future<List<CrmContract>> getContracts({required String venueId}) async =>
       contracts;
 
   @override
@@ -361,6 +370,60 @@ void main() {
     expect(find.text('cancelled'), findsOneWidget);
   });
 
+  // The database refuses every other move once a client signature is on the contract.
+  for (final (status, signed, offered, canSign) in [
+    ('partially_signed', true, {'cancelled', 'disputed'}, true),
+    ('fully_signed', true, {'cancelled', 'disputed'}, false),
+    ('disputed', true, {'cancelled'}, false),
+    // An older row can have the status without the date.
+    ('partially_signed', false, {'cancelled', 'disputed'}, true),
+    (
+      'sent',
+      false,
+      {'draft', 'viewed', 'expired', 'cancelled', 'disputed'},
+      true
+    ),
+  ]) {
+    testWidgets(
+        'a $status contract (signature date: $signed) offers only the states '
+        'the server accepts', (tester) async {
+      final contract = CrmContract.fromJson({
+        'id': 'contract-1',
+        'venue_id': testVenue.id,
+        'contract_number': 'CT-1',
+        'status': status,
+        'client_signature_date': signed ? '2026-10-08T12:00:00Z' : null,
+        'created_at': '2026-10-07T12:00:00Z',
+        'updated_at': '2026-10-07T12:00:00Z',
+      });
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            activeVenueProvider.overrideWith((ref) => testVenue),
+            crmRepositoryProvider.overrideWithValue(
+              _FakeCrmRepository()..contracts = [contract],
+            ),
+          ],
+          child: const MaterialApp(home: CrmScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Contracts'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(PopupMenuButton<String>));
+      await tester.pumpAndSettle();
+
+      final items = tester
+          .widgetList<PopupMenuItem<String>>(find.byType(PopupMenuItem<String>))
+          .map((item) => (item.child! as Text).data)
+          .toSet();
+      expect(items, {
+        if (canSign) 'Record client signature…',
+        ...offered,
+      });
+    });
+  }
+
   testWidgets('recording a signature sends the signer and the evidence note',
       (tester) async {
     final now = DateTime.utc(2026, 10, 7);
@@ -466,6 +529,138 @@ void main() {
     await pumpCrm(tester, repo);
 
     expect(find.text('\$1.50'), findsOneWidget);
+  });
+
+  testWidgets('a new lead takes an optional estimated value', (tester) async {
+    final repo = _FakeCrmRepository();
+    await pumpCrm(tester, repo);
+    await tester.tap(find.byIcon(Icons.person_add_alt_1_outlined));
+    await tester.pumpAndSettle();
+    final value = find.widgetWithText(TextField, 'Estimated value (optional)');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Full name'),
+      'Pat Client',
+    );
+    await tester.enterText(value, '12.345');
+    await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Enter a positive value, up to 2 decimals'),
+      findsOneWidget,
+    );
+    expect(repo.leadRequestIds, isEmpty);
+
+    await tester.enterText(value, '2500.5');
+    await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+    await tester.pumpAndSettle();
+    expect(repo.createdLeadValue, 250050);
+  });
+
+  group('editing a BEO', () {
+    const venueClock = VenueClock('Asia/Tokyo');
+    CrmBeo undated() => CrmBeo(
+          id: 'beo-1',
+          venueId: testVenue.id,
+          eventName: 'Founders Dinner',
+          guestCount: 40,
+          menuEntrees: 'Risotto',
+          status: 'draft',
+          createdAt: DateTime.utc(2026, 10, 7),
+          updatedAt: DateTime.utc(2026, 10, 7),
+        );
+
+    Future<void> openTile(WidgetTester tester, _FakeCrmRepository repo) async {
+      await pumpCrm(
+        tester,
+        repo,
+        venue: Venue(
+          id: testVenue.id,
+          organizationId: 'org-1',
+          name: 'Venue 1',
+          timezone: venueClock.timezoneId,
+          createdAt: DateTime(2026),
+        ),
+      );
+      await tester.tap(find.text('BEOs'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Founders Dinner'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('an undated BEO can be given a date and then confirmed',
+        (tester) async {
+      final beos = [undated()];
+      final repo = _FakeCrmRepository(beos: beos);
+      await openTile(tester, repo);
+      await tester.tap(find.text('Confirm'));
+      await tester.pumpAndSettle();
+      expect(repo.beoStatuses, isEmpty);
+      tester
+          .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger))
+          .clearSnackBars();
+      await tester.pumpAndSettle();
+
+      final day = venueClock.now.add(const Duration(days: 20));
+      final wall = DateTime.utc(day.year, day.month, day.day, 19, 30);
+      await tester.tap(find.text('Edit'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Event date and start time'));
+      await tester.pumpAndSettle();
+      await enterPickedDateTime(tester, wall);
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Edit BEO'), findsNothing);
+      expect(beos.single.eventDate, venueClock.instant(wall));
+      // Details that were not touched are kept.
+      expect(beos.single.guestCount, 40);
+      expect(beos.single.menuEntrees, 'Risotto');
+      await tester.tap(find.text('Confirm'));
+      await tester.pumpAndSettle();
+      expect(repo.beoStatuses, ['confirmed']);
+    });
+
+    testWidgets('the detail screen shows what was saved', (tester) async {
+      final repo = _FakeCrmRepository(beos: [undated()]);
+      await openTile(tester, repo);
+      await tester.tap(find.text('View BEO'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Edit BEO'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(TextField, 'Space'), 'Loft');
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Guest count'),
+        '0',
+      );
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+      expect(find.text('Enter a positive guest count'), findsOneWidget);
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Guest count'),
+        '55',
+      );
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Loft'), findsOneWidget);
+      expect(find.text('55'), findsOneWidget);
+    });
+
+    testWidgets('a clash with another booking is explained', (tester) async {
+      final repo = _FakeCrmRepository(beos: [undated()])
+        ..updateError = const PostgrestException(
+          message: 'reservation_hold_conflict: the requested event window is '
+              'already held',
+          code: '23505',
+        );
+      await openTile(tester, repo);
+      await tester.tap(find.text('Edit'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('This time overlaps'), findsOneWidget);
+      expect(find.text('Edit BEO'), findsOneWidget);
+    });
   });
 
   testWidgets('a BEO start inside the spring-forward gap is refused',

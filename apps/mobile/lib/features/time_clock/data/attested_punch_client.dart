@@ -178,7 +178,7 @@ class AttestedPunchClient {
     try {
       return _readPunch(await _invoke(body));
     } on FunctionException catch (error) {
-      if (error.status != 408 && error.status < 500) rethrow;
+      if (_isDefiniteAnswer(error)) rethrow;
     } catch (error) {
       if (error is! FormatException && !isTransportFailure(error)) rethrow;
     }
@@ -188,12 +188,17 @@ class AttestedPunchClient {
     try {
       return _readPunch(await _invoke(body));
     } on FunctionException catch (error) {
-      if (error.status != 408 && error.status < 500) rethrow;
+      if (_isDefiniteAnswer(error)) rethrow;
       throw const UnknownError(_punchUnreadableMessage);
     } catch (_) {
       throw const UnknownError(_punchUnreadableMessage);
     }
   }
+
+  /// False when the punch may have been recorded anyway: the connection failed (the client
+  /// reports that as status 0), the request timed out, or the server failed.
+  static bool _isDefiniteAnswer(FunctionException error) =>
+      error.status != 0 && error.status != 408 && error.status < 500;
 
   TimeEntry _readPunch(Object? response) {
     final entry = response is Map ? response['entry'] : null;
@@ -258,6 +263,9 @@ class AttestedPunchClient {
       case 'rate_limited':
         return const UnknownError('Too many attempts. Please wait a moment.');
     }
+    // Status 0: the challenge never got an answer, so no punch was sent (a sent punch is
+    // handled by [_sendPunch]).
+    if (error.status == 0) return const NetworkError();
     // Before the punch is sent: 404 = function not deployed yet; 5xx = temporarily unavailable.
     // Fail closed when attestation is required so an outage cannot reopen the direct path.
     if (!punchSent && (error.status == 404 || error.status >= 500)) {

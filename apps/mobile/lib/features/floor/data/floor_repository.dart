@@ -41,6 +41,14 @@ abstract class FloorRepository {
     DateTime? startsAt,
     DateTime? endsAt,
   });
+
+  /// Moves a party that is already seated, with or without a table, to [tableIds]. A merged
+  /// group must be passed whole, as for [assignTables].
+  Future<void> moveSeatedReservation({
+    required String venueId,
+    required List<String> tableIds,
+    required String reservationId,
+  });
 }
 
 class SupabaseFloorRepository implements FloorRepository {
@@ -194,6 +202,22 @@ class SupabaseFloorRepository implements FloorRepository {
         // (starting now, 90 minutes).
         if (startsAt != null) 'p_starts_at': startsAt.toUtc().toIso8601String(),
         if (endsAt != null) 'p_ends_at': endsAt.toUtc().toIso8601String(),
+      },
+    );
+  }
+
+  @override
+  Future<void> moveSeatedReservation({
+    required String venueId,
+    required List<String> tableIds,
+    required String reservationId,
+  }) async {
+    await _client.rpc(
+      'move_seated_reservation',
+      params: {
+        'p_venue_id': venueId,
+        'p_table_ids': tableIds,
+        'p_reservation_id': reservationId,
       },
     );
   }

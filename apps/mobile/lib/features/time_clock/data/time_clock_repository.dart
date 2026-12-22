@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/errors/app_error.dart';
 import '../../../core/errors/server_denials.dart';
 import '../../../core/errors/transport_failure.dart';
+import '../../../core/network/paged_rows.dart';
 import '../domain/time_entry.dart';
 import 'attested_punch_client.dart';
 
@@ -18,10 +19,8 @@ abstract interface class TimeClockRepository {
     int limit = 20,
   });
 
-  Future<List<TimeEntry>> getVenueEntries({
-    required String venueId,
-    int limit = 50,
-  });
+  /// Everyone clocked in at [venueId] right now, latest clock-in first.
+  Future<List<TimeEntry>> getVenueEntries({required String venueId});
 
   Future<TimeEntry> clockIn({
     required String venueId,
@@ -115,22 +114,20 @@ class SupabaseTimeClockRepository implements TimeClockRepository {
   }
 
   @override
-  Future<List<TimeEntry>> getVenueEntries({
-    required String venueId,
-    int limit = 50,
-  }) async {
+  Future<List<TimeEntry>> getVenueEntries({required String venueId}) async {
     try {
-      final rows = await _client
-          .from('time_entries')
-          .select()
-          .eq('venue_id', venueId)
-          .eq('is_open', true)
-          .order('clock_in_at', ascending: false)
-          .limit(limit);
+      final rows = await fetchAllRows(
+        (from, to) => _client
+            .from('time_entries')
+            .select()
+            .eq('venue_id', venueId)
+            .eq('is_open', true)
+            .order('clock_in_at', ascending: false)
+            .order('id')
+            .range(from, to),
+      );
 
-      return (rows as List<dynamic>)
-          .map((row) => TimeEntry.fromJson(row as Map<String, dynamic>))
-          .toList(growable: false);
+      return rows.map(TimeEntry.fromJson).toList(growable: false);
     } on PostgrestException catch (e) {
       throw _mapPostgrestException(e);
     } catch (e) {

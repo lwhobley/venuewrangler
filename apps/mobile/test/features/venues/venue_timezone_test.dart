@@ -265,6 +265,39 @@ void main() {
       );
     });
 
+    test('Vancouver, Edmonton and Winnipeg stay on daylight time from 2026',
+        () {
+      const zones = {
+        'America/Vancouver': (std: -8, springUtcHour: 10),
+        'America/Edmonton': (std: -7, springUtcHour: 9),
+        'America/Winnipeg': (std: -6, springUtcHour: 8),
+      };
+      for (final MapEntry(key: tz, value: zone) in zones.entries) {
+        void expectHours(DateTime utc, int hours) => expect(
+              VenueTimezone.offsetFor(tz, utc),
+              Duration(hours: hours),
+              reason: '$tz $utc',
+            );
+        final daylight = zone.std + 1;
+        final spring = DateTime.utc(2026, 3, 8, zone.springUtcHour);
+        // Ordinary clock changes up to and including March 2026.
+        expectHours(DateTime.utc(2025, 7, 15), daylight);
+        expectHours(DateTime.utc(2025, 12, 15), zone.std);
+        expectHours(spring.subtract(const Duration(minutes: 1)), zone.std);
+        expectHours(spring, daylight);
+        // No change back in November 2026 or later.
+        expectHours(DateTime.utc(2026, 10, 31, 23, 59), daylight);
+        expectHours(DateTime.utc(2026, 11, 1, 12), daylight);
+        expectHours(DateTime.utc(2027, 1, 15), daylight);
+        expectHours(DateTime.utc(2027, 7, 15), daylight);
+
+        final winterWall = DateTime.utc(2026, 12, 22, 18);
+        final stored = VenueTimezone.toUtc(winterWall, tz);
+        expect(stored, winterWall.subtract(Duration(hours: daylight)));
+        expect(VenueTimezone.toVenueTime(stored, tz), winterWall);
+      }
+    });
+
     test('Europe/Berlin follows EU summer time', () {
       expect(
         VenueTimezone.offsetFor('Europe/Berlin', DateTime.utc(2026, 7, 15)),

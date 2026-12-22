@@ -113,6 +113,19 @@ class _FakeFloorRepository implements FloorRepository {
     assignedTableIds = tableIds;
     assignment = (tableIds.first, reservationId, holdType, startsAt, endsAt);
   }
+
+  final moves = <(String, List<String>)>[];
+  Object? moveError;
+
+  @override
+  Future<void> moveSeatedReservation({
+    required String venueId,
+    required List<String> tableIds,
+    required String reservationId,
+  }) async {
+    if (moveError != null) throw moveError!;
+    moves.add((reservationId, tableIds));
+  }
 }
 
 void main() {
@@ -287,6 +300,7 @@ void main() {
       String guestName,
       DateTime time, {
       int partySize = 2,
+      String status = 'confirmed',
     }) =>
         Reservation(
           id: id,
@@ -295,6 +309,7 @@ void main() {
           guestName: guestName,
           partySize: partySize,
           reservationTime: time,
+          status: status,
           createdAt: time,
           updatedAt: time,
         );
@@ -413,6 +428,68 @@ void main() {
       expect(find.textContaining('Soon'), findsOneWidget);
       expect(find.textContaining('Later'), findsOneWidget);
       expect(find.textContaining('NextWeek'), findsOneWidget);
+    });
+
+    testWidgets(
+        'seat now also lists parties already seated, and picking one moves it',
+        (tester) async {
+      final fakeRepo = await pump(tester, [
+        reservation('due', 'Due', DateTime.now()),
+        // Seated long enough ago that its booked time is over.
+        reservation(
+          'seated',
+          'Jordan',
+          DateTime.now().subtract(const Duration(hours: 5)),
+          partySize: 7,
+          status: 'seated',
+        ),
+        reservation('done', 'Done', DateTime.now(), status: 'completed'),
+      ]);
+
+      // Not a future reservation, and too large for a single table.
+      await openSheet(tester, 'T1', seat: false);
+      expect(find.textContaining('Jordan'), findsNothing);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+      await openSheet(tester, 'T3', seat: true);
+      expect(find.textContaining('Jordan'), findsNothing);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+
+      await openSheet(tester, 'T1', seat: true);
+      expect(
+        find.textContaining('Already seated · moves to T1 + T2'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Due'), findsOneWidget);
+      expect(find.textContaining('Done'), findsNothing);
+      await tester.tap(find.textContaining('Jordan'));
+      await tester.pumpAndSettle();
+
+      final move = fakeRepo.moves.single;
+      expect(move.$1, 'seated');
+      expect(move.$2, unorderedEquals(['t1', 't2']));
+      expect(fakeRepo.assignment, isNull);
+      expect(find.text('Moved Jordan to T1 + T2.'), findsOneWidget);
+    });
+
+    testWidgets('a refused move says why', (tester) async {
+      final fakeRepo = await pump(tester, [
+        reservation('seated', 'Jordan', DateTime.now(), status: 'seated'),
+      ]);
+      fakeRepo.moveError = const PostgrestException(
+        message: 'one or more selected tables are unavailable at this venue',
+        code: '22023',
+      );
+      await openSheet(tester, 'T3', seat: true);
+      await tester.tap(find.textContaining('Jordan'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'This table is unavailable for that time. Choose another table.',
+        ),
+        findsOneWidget,
+      );
     });
 
     testWidgets('seat now says why a later booking is not listed',

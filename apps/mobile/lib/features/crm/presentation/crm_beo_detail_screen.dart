@@ -7,6 +7,7 @@ import '../../floor_studio/presentation/beo_room_preview_card.dart';
 import '../application/crm_providers.dart';
 import '../domain/crm_beo.dart';
 import '../domain/crm_beo_charge.dart';
+import 'crm_beo_edit_dialog.dart';
 
 class CrmBeoDetailScreen extends ConsumerWidget {
   const CrmBeoDetailScreen({super.key, required this.beo});
@@ -16,9 +17,35 @@ class CrmBeoDetailScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final charges = ref.watch(crmBeoChargesProvider(beo.id));
+    // The list has the saved version after an edit; [beo] is only what was opened.
+    final beos =
+        ref.watch(crmBeosProvider(beo.venueId)).valueOrNull ?? const [];
+    return _content(
+      context,
+      ref,
+      beos.where((b) => b.id == beo.id).firstOrNull ?? beo,
+      charges,
+    );
+  }
+
+  Widget _content(
+    BuildContext context,
+    WidgetRef ref,
+    CrmBeo beo,
+    AsyncValue<List<CrmBeoCharge>> charges,
+  ) {
     final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('Banquet event order')),
+      appBar: AppBar(
+        title: const Text('Banquet event order'),
+        actions: [
+          IconButton(
+            tooltip: 'Edit BEO',
+            icon: const Icon(Icons.edit_outlined),
+            onPressed: () => showEditBeoDialog(context, beo),
+          ),
+        ],
+      ),
       body: RefreshIndicator(
         onRefresh: () async {
           ref.invalidate(crmBeoChargesProvider(beo.id));
