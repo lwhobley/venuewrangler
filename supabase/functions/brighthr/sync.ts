@@ -5,7 +5,8 @@
 //    kept, since deleting one would cascade its link. An empty directory never wipes rows.
 // 2. External references: write the linked member's id back to BrightHR where it differs.
 // 3. Absences (-30d..+180d) and clockings (-14d..+1d) for linked employees only, least recently
-//    synced first, within a time budget; stale rows in each fetched window are removed.
+//    synced first, within a time budget; stale rows in each fetched window are removed. The two
+//    are saved independently, and an unreadable clocking is skipped (the run is then partial).
 // 4. Prune: data for unlinked employees, and anything older than the 90 day retention window.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { decryptToken } from "../_shared/crypto.ts";
@@ -53,6 +54,10 @@ function userFacingError(code: string): string | null {
       return "BrightHR rejected the Client ID or Secret. Create a new secret in BrightHR and reconnect.";
     case "forbidden":
       return "The BrightHR API application does not have access to this data.";
+    case "clockings_forbidden":
+      return "BrightHR did not allow access to clock-ins, so only absences are synced. Check the API application's permissions in BrightHR.";
+    case "clockings_incomplete":
+      return "Some BrightHR clock-ins could not be read, so clock-ins may be incomplete.";
     case "rate_limited":
       return "BrightHR is rate limiting requests. Sync will retry shortly.";
     default:
@@ -131,7 +136,8 @@ export async function syncConnection(
 
   const markPartial = (code: string) => {
     result.status = "partial";
-    result.errorCode ??= code;
+    // The first problem is reported, except that a refusal of the whole connection outranks it.
+    if (!result.errorCode || code === "forbidden") result.errorCode = code;
   };
 
   try {
@@ -214,69 +220,97 @@ export async function syncConnection(
     const clockingFrom = isoDate(today - 14 * 86_400_000);
     const clockingTo = isoDate(today + 86_400_000);
 
+    const employeeFailed = (error: unknown) => {
+      if (error instanceof BrightHrError && error.code === "invalid_credentials") throw error;
+      console.error("brighthr: employee data sync failed", error instanceof BrightHrError ? error.code : error);
+      markPartial(error instanceof BrightHrError ? error.code : "employee_sync_failed");
+    };
+
+    const syncAbsences = async (employeeId: string): Promise<string> => {
+      const absences = await client.listAbsences(employeeId, absenceFrom, absenceTo);
+      const rowSyncedAt = new Date(now()).toISOString();
+      await upsertChunks(admin, "brighthr_absences", absences.map((a) => ({
+        connection_id: connectionId,
+        external_absence_id: a.externalAbsenceId,
+        external_employee_id: employeeId,
+        absence_type: a.absenceType,
+        display_name: a.displayName,
+        start_date: a.startDate,
+        start_part: a.startPart,
+        end_date: a.endDate,
+        end_part: a.endPart,
+        duration_days: a.durationDays,
+        duration_minutes: a.durationMinutes,
+        synced_at: rowSyncedAt,
+      })), "connection_id,external_absence_id");
+      result.absences += absences.length;
+
+      // Anything in the fetched window that BrightHR did not return again was cancelled/removed.
+      const { error } = await admin.from("brighthr_absences").delete()
+        .eq("connection_id", connectionId).eq("external_employee_id", employeeId)
+        .lte("start_date", absenceTo).gte("end_date", absenceFrom)
+        .lt("synced_at", rowSyncedAt);
+      if (error) throw error;
+      return rowSyncedAt;
+    };
+
+    const syncClockings = async (employeeId: string): Promise<string> => {
+      const { clockings, complete } = await client.listClockings(employeeId, clockingFrom, clockingTo, venueTimeZone);
+      const rowSyncedAt = new Date(now()).toISOString();
+      await upsertChunks(admin, "brighthr_clockings", clockings.map((c) => ({
+        connection_id: connectionId,
+        external_clocking_id: c.externalClockingId,
+        external_employee_id: employeeId,
+        clock_in_at: c.clockInAt,
+        clock_out_at: c.clockOutAt,
+        start_time_zone: c.startTimeZone,
+        end_time_zone: c.endTimeZone,
+        break_periods: c.breakPeriods,
+        synced_at: rowSyncedAt,
+      })), "connection_id,external_clocking_id");
+      result.clockings += clockings.length;
+
+      // An unreadable record may be one already stored, so nothing is removed on its account.
+      if (!complete) {
+        markPartial("clockings_incomplete");
+        return rowSyncedAt;
+      }
+      const { error } = await admin.from("brighthr_clockings").delete()
+        .eq("connection_id", connectionId).eq("external_employee_id", employeeId)
+        .gte("clock_in_at", `${clockingFrom}T00:00:00Z`).lt("clock_in_at", `${clockingTo}T00:00:00Z`)
+        .lt("synced_at", rowSyncedAt);
+      if (error) throw error;
+      return rowSyncedAt;
+    };
+
     for (const { external_employee_id: employeeId, staff_id: staffId } of mappings) {
       if (now() - startedAt > budget) {
         markPartial("time_budget_exhausted");
         break;
       }
+      // Saved independently: BrightHR grants absences and clock-ins separately, so failing to read
+      // one must not discard the other.
+      let savedAt: string | null = null;
       try {
-        const absences = await client.listAbsences(employeeId, absenceFrom, absenceTo);
-        const clockings = await client.listClockings(employeeId, clockingFrom, clockingTo, venueTimeZone);
-        const rowSyncedAt = new Date(now()).toISOString();
-
-        await upsertChunks(admin, "brighthr_absences", absences.map((a) => ({
-          connection_id: connectionId,
-          external_absence_id: a.externalAbsenceId,
-          external_employee_id: employeeId,
-          absence_type: a.absenceType,
-          display_name: a.displayName,
-          start_date: a.startDate,
-          start_part: a.startPart,
-          end_date: a.endDate,
-          end_part: a.endPart,
-          duration_days: a.durationDays,
-          duration_minutes: a.durationMinutes,
-          synced_at: rowSyncedAt,
-        })), "connection_id,external_absence_id");
-
-        await upsertChunks(admin, "brighthr_clockings", clockings.map((c) => ({
-          connection_id: connectionId,
-          external_clocking_id: c.externalClockingId,
-          external_employee_id: employeeId,
-          clock_in_at: c.clockInAt,
-          clock_out_at: c.clockOutAt,
-          start_time_zone: c.startTimeZone,
-          end_time_zone: c.endTimeZone,
-          break_periods: c.breakPeriods,
-          synced_at: rowSyncedAt,
-        })), "connection_id,external_clocking_id");
-
-        // Anything in the fetched windows that BrightHR did not return again was cancelled/removed.
-        const { error: deleteAbsencesError } = await admin.from("brighthr_absences").delete()
-          .eq("connection_id", connectionId).eq("external_employee_id", employeeId)
-          .lte("start_date", absenceTo).gte("end_date", absenceFrom)
-          .lt("synced_at", rowSyncedAt);
-        if (deleteAbsencesError) throw deleteAbsencesError;
-
-        const { error: deleteClockingsError } = await admin.from("brighthr_clockings").delete()
-          .eq("connection_id", connectionId).eq("external_employee_id", employeeId)
-          .gte("clock_in_at", `${clockingFrom}T00:00:00Z`).lt("clock_in_at", `${clockingTo}T00:00:00Z`)
-          .lt("synced_at", rowSyncedAt);
-        if (deleteClockingsError) throw deleteClockingsError;
-
-        const { error: updateMappingError } = await admin.from("brighthr_employee_mappings")
-          .update({ data_synced_at: rowSyncedAt })
-          .eq("connection_id", connectionId).eq("external_employee_id", employeeId)
-          .eq("staff_id", staffId);
-        if (updateMappingError) throw updateMappingError;
-
-        result.absences += absences.length;
-        result.clockings += clockings.length;
+        savedAt = await syncAbsences(employeeId);
       } catch (error) {
-        if (error instanceof BrightHrError && error.code === "invalid_credentials") throw error;
-        console.error("brighthr: employee data sync failed", error instanceof BrightHrError ? error.code : error);
-        markPartial(error instanceof BrightHrError ? error.code : "employee_sync_failed");
+        employeeFailed(error);
       }
+      try {
+        savedAt = await syncClockings(employeeId);
+      } catch (error) {
+        // Not a credential problem: this application was only refused the clock-in data.
+        if (error instanceof BrightHrError && error.code === "forbidden") markPartial("clockings_forbidden");
+        else employeeFailed(error);
+      }
+      if (!savedAt) continue;
+      // Also after half a sync, so an employee whose clock-ins always fail does not stay at the
+      // front of the queue and use up the time budget of those behind them.
+      const { error: updateMappingError } = await admin.from("brighthr_employee_mappings")
+        .update({ data_synced_at: savedAt })
+        .eq("connection_id", connectionId).eq("external_employee_id", employeeId)
+        .eq("staff_id", staffId);
+      if (updateMappingError) employeeFailed(updateMappingError);
     }
 
     // 4. Prune unlinked and expired data via the lease-fenced SQL RPC (no string-interpolated
@@ -317,7 +351,9 @@ export async function syncConnection(
     }
   }
   const credentialFailure = result.errorCode === "invalid_credentials" || result.errorCode === "forbidden";
-  const nextSyncMs = result.status === "succeeded"
+  // Neither clock-in problem is fixed by retrying sooner, and the rest of the sync worked.
+  const nextSyncMs = result.status === "succeeded" ||
+      result.errorCode === "clockings_forbidden" || result.errorCode === "clockings_incomplete"
     ? SYNC_INTERVAL_MS
     : credentialFailure
     ? CREDENTIAL_ERROR_BACKOFF_MS

@@ -20,7 +20,7 @@
 // Env: PAYROLL_TOKEN_ENCRYPTION_KEY (shared AES key, secrets are bound to venue:toast).
 import { handleCorsPreflight, serveWithCors } from "../_shared/cors.ts";
 import { createServiceClient, createUserClient } from "../_shared/supabase-clients.ts";
-import { getCallerVenueRoles, isManager, isUuid } from "../_shared/venue-auth.ts";
+import { getCallerVenueRoles, isManager, isUuid, venueLookupUnavailable } from "../_shared/venue-auth.ts";
 import { encryptToken } from "../_shared/crypto.ts";
 import { oauthJson as jsonResponse } from "../_shared/oauth-connections.ts";
 import { captureException, flushObservability, initObservability } from "../_shared/observability.ts";
@@ -116,7 +116,12 @@ export async function handleRequest(req: Request, deps: ToastDeps = defaultDeps)
   const { data: userData, error: userError } = await userClient.auth.getUser();
   if (userError || !userData?.user) return jsonResponse({ error: "invalid_or_expired_session" }, 401);
   const userId = userData.user.id;
-  const callerRoles = await deps.getCallerVenueRoles(userClient, userId, venueId);
+  let callerRoles;
+  try {
+    callerRoles = await deps.getCallerVenueRoles(userClient, userId, venueId);
+  } catch (error) {
+    return venueLookupUnavailable(error);
+  }
   if (!callerRoles || !isManager(callerRoles.roles)) {
     return jsonResponse({ error: "not_a_venue_manager" }, 403);
   }

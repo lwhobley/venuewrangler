@@ -106,10 +106,12 @@ export function classifyPunchRpcError(
   const message = error.message ?? "";
   switch (error.code) {
     case "42501":
+      // Before /accuracy/: this message also says "reports satellite-grade accuracy".
+      if (/identical to an earlier punch/i.test(message)) return { status: 403, error: "location_replayed" };
+      if (/venue location is not configured/i.test(message)) return { status: 403, error: "venue_geofence_required" };
       if (/geofence/i.test(message)) return { status: 403, error: "outside_geofence" };
       if (/accuracy/i.test(message)) return { status: 403, error: "location_accuracy_too_low" };
       if (/mock/i.test(message)) return { status: 403, error: "mocked_location" };
-      if (/identical to an earlier punch/i.test(message)) return { status: 403, error: "location_replayed" };
       if (/attested_punch_required/.test(message)) return { status: 403, error: "attested_punch_required" };
       return { status: 403, error: "forbidden" };
     case "P0002":

@@ -3,6 +3,7 @@ import { handleInvite, type InviteDeps } from "./index.ts";
 function fixture(
   options: {
     forbidden?: boolean;
+    rpcError?: { code: string; message: string };
     emailFailure?: boolean;
     missingConfig?: boolean;
     limited?: boolean;
@@ -21,7 +22,7 @@ function fixture(
         rpc: () => {
           prepared++;
           return Promise.resolve(
-            options.forbidden ? { data: null, error: { code: "42501" } } : {
+            options.rpcError ? { data: null, error: options.rpcError } : options.forbidden ? { data: null, error: { code: "42501" } } : {
               data: { id: "invite-id", email: "stored@example.test" },
               error: null,
             },
@@ -173,4 +174,25 @@ Deno.test("invite rejects a venue_id that is not a UUID before the RPC", async (
   }
   equal(f.prepared(), 0);
   equal(f.sent.length, 0);
+});
+
+// Codes and texts as Postgres, PostgREST and supabase-js report them.
+Deno.test("invite tells a two-factor step-up, a refusal and a database problem apart", async () => {
+  for (
+    const [code, message, status, error] of [
+      ["42501", "mfa_required", 403, "mfa_required"],
+      ["42501", "Only managers may invite staff", 403, "invite_not_allowed"],
+      ["22023", "Invalid invite email or role", 400, "invite_not_allowed"],
+      ["23505", "duplicate key value", 400, "invite_not_allowed"],
+      ["P0001", "raised by a trigger", 400, "invite_not_allowed"],
+      ["57014", "canceling statement due to statement timeout", 503, "temporarily_unavailable"],
+      ["PGRST002", "Could not query the database for the schema cache", 503, "temporarily_unavailable"],
+      ["", "TypeError: fetch failed", 503, "temporarily_unavailable"],
+    ] as const
+  ) {
+    const f = fixture({ rpcError: { code, message } });
+    const response = await handleInvite(f.request(), f.deps);
+    equal([response.status, await response.json()], [status, { error }]);
+    equal(f.sent.length, 0);
+  }
 });

@@ -1,3 +1,6 @@
+import { encryptToken } from "../_shared/crypto.ts";
+import { dbDown, jsonReply, testClient, withFetch } from "../_shared/test-http.ts";
+import { VenueLookupError } from "../_shared/venue-auth.ts";
 import { handleRequest, type SquareOAuthDeps } from "./index.ts";
 
 const VENUE_ID = "11111111-1111-4111-8111-111111111111";
@@ -126,4 +129,80 @@ Deno.test("square-oauth /disconnect checks manager role before MFA and succeeds 
   equal((await res.json()).disconnected, true, "disconnected");
   equal(ok.mfaCalls(), 1, "MFA checked");
   equal(ok.payrollWrites(), 1, "payroll_connections updated");
+});
+
+Deno.test("square-oauth answers 503, not a role refusal, when the role lookup fails", async () => {
+  const f = makeFixture();
+  f.deps.getCallerVenueRoles = () => Promise.reject(new VenueLookupError("down"));
+  const res = await handleRequest(f.disconnectRequest(), f.deps);
+  equal(res.status, 503, "status");
+  equal((await res.json()).error, "temporarily_unavailable", "error");
+  equal(f.payrollWrites(), 0, "nothing changed");
+});
+
+// The real supabase-js client over a stand-in PostgREST that applies the lookup's own filters.
+const ENCRYPTION_KEY = btoa("e".repeat(32));
+const OTHER_VENUE = "99999999-9999-4999-8999-999999999999";
+type Row = { venue_id: string; status: string; external_account_id: string | null };
+
+async function disconnect(rows: Row[], lookupFails = false) {
+  const f = makeFixture();
+  const env = f.deps.env;
+  f.deps.env = (name) => name === "PAYROLL_TOKEN_ENCRYPTION_KEY" ? ENCRYPTION_KEY : env(name);
+  f.deps.createServiceClient = testClient;
+  const token = await encryptToken("stored-token", ENCRYPTION_KEY, { venueId: VENUE_ID, provider: "square" });
+  const revokes: Record<string, unknown>[] = [];
+  let cleared = 0;
+  let body: Record<string, unknown> = {};
+  await withFetch((call) => {
+    if (call.url.pathname.endsWith("/revoke")) {
+      revokes.push(JSON.parse(call.body));
+      return jsonReply({});
+    }
+    const q = call.url.searchParams;
+    if (call.method === "PATCH") {
+      cleared++;
+      return new Response(null, { status: 204 });
+    }
+    if (!q.has("external_account_id")) {
+      return jsonReply([{ encrypted_access_token: token, external_account_id: rows[0].external_account_id }]);
+    }
+    if (lookupFails) return dbDown();
+    return jsonReply(rows.filter((row) =>
+      q.get("external_account_id") === `eq.${row.external_account_id}` &&
+      q.get("status") === `eq.${row.status}` && q.get("venue_id") !== `neq.${row.venue_id}` &&
+      q.get("provider") === "eq.square"
+    ));
+  }, async () => {
+    const res = await handleRequest(f.disconnectRequest(), f.deps);
+    equal(res.status, 200, "status");
+    body = await res.json();
+  });
+  equal(cleared, 1, "this venue's tokens are cleared");
+  return { revokes, revoked: body.revoked };
+}
+
+const mine: Row = { venue_id: VENUE_ID, status: "connected", external_account_id: "account-1" };
+
+const accessTokenOnly = (revokes: Record<string, unknown>[]) => revokes.map((r) => r.revoke_only_access_token ?? false);
+
+Deno.test("square-oauth /disconnect ends the whole authorization when no other venue uses the merchant", async () => {
+  for (const others of [
+    [],
+    [{ ...mine, venue_id: OTHER_VENUE, external_account_id: "account-2" }],
+    [{ ...mine, venue_id: OTHER_VENUE, status: "disconnected" }],
+  ]) {
+    const { revokes, revoked } = await disconnect([mine, ...others]);
+    equal([accessTokenOnly(revokes), revoked], [[false], true], "account-wide revoke");
+  }
+});
+
+Deno.test("square-oauth /disconnect revokes only this venue's token when another venue shares the merchant", async () => {
+  const { revokes, revoked } = await disconnect([mine, { ...mine, venue_id: OTHER_VENUE }]);
+  equal([accessTokenOnly(revokes), revoked], [[true], true], "single-token revoke");
+});
+
+Deno.test("square-oauth /disconnect revokes nothing when it cannot check for other venues", async () => {
+  const { revokes, revoked } = await disconnect([mine], true);
+  equal([revokes.length, revoked], [0, false], "no revoke");
 });

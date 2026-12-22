@@ -25,7 +25,7 @@ import {
   type OAuthProvider,
   type OAuthStatePayload,
 } from "./crypto.ts";
-import { getCallerVenueRoles, isManager, isUuid } from "./venue-auth.ts";
+import { getCallerVenueRoles, isManager, isUuid, venueLookupUnavailable } from "./venue-auth.ts";
 import { enforceRateLimit } from "./rate-limit.ts";
 import { requireCallerMfa } from "./mfa.ts";
 
@@ -99,6 +99,31 @@ async function revokeAbandonedPending(
   } catch (error) {
     console.error("abandoned pending grant cleanup failed", error);
   }
+}
+
+/**
+ * Whether another connected venue uses the same provider account. Square and Intuit can revoke a
+ * whole account-to-app authorization, which would disconnect that venue too, so check this before
+ * any account-wide revoke. An unknown account counts as shared. Throws when the lookup fails: the
+ * caller must then not revoke.
+ */
+export async function accountUsedByAnotherVenue(
+  serviceClient: SupabaseClient,
+  provider: OAuthProvider,
+  venueId: string,
+  externalAccountId: string | null,
+): Promise<boolean> {
+  if (!externalAccountId) return true;
+  const { data, error } = await serviceClient
+    .from("payroll_connections")
+    .select("venue_id")
+    .eq("provider", provider)
+    .eq("external_account_id", externalAccountId)
+    .eq("status", "connected")
+    .neq("venue_id", venueId)
+    .limit(1);
+  if (error) throw error;
+  return Boolean(data?.length);
 }
 
 export function oauthJson(body: Record<string, unknown>, status = 200): Response {
@@ -284,7 +309,12 @@ export async function handleCompleteRequest(args: {
     return oauthJson({ error: "pending_connection_not_found" }, 404);
   }
 
-  const callerRoles = await lookupRoles(userClient, userId, pending.venue_id as string);
+  let callerRoles;
+  try {
+    callerRoles = await lookupRoles(userClient, userId, pending.venue_id as string);
+  } catch (error) {
+    return venueLookupUnavailable(error);
+  }
   if (!callerRoles || !isManager(callerRoles.roles)) {
     return oauthJson({ error: "not_a_venue_manager" }, 403);
   }

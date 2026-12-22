@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { decryptToken, encryptToken, signOAuthState, verifyOAuthState } from "./crypto.ts";
 import { handleCompleteRequest, storePendingConnection, withQuery } from "./oauth-connections.ts";
-import { isUuid } from "./venue-auth.ts";
+import { isUuid, VenueLookupError } from "./venue-auth.ts";
 
 const encryptionKey = btoa("e".repeat(32));
 const signingKey = btoa("s".repeat(32));
@@ -353,4 +353,28 @@ Deno.test("oauth /complete requires the MFA step-up before consuming the nonce",
   if (calls.includes("update:oauth_pending_connections")) {
     throw new Error("the pending connection must not be consumed when MFA is required");
   }
+});
+
+Deno.test("oauth /complete answers 503 without consuming the nonce when the role lookup fails", async () => {
+  const calls: string[] = [];
+  const res = await handleCompleteRequest({
+    req: new Request("https://example.test/square-oauth/complete", {
+      method: "POST",
+      headers: { Authorization: "Bearer user-jwt", "Content-Type": "application/json" },
+      body: JSON.stringify({ nonce: "44444444-4444-4444-8444-444444444444" }),
+    }),
+    provider: "square",
+    serviceClient: completeServiceClient(calls),
+    encryptionKey,
+    revokePrevious: () => Promise.resolve(true),
+    createUserClient: () =>
+      ({
+        auth: { getUser: () => Promise.resolve({ data: { user: { id: USER } }, error: null }) },
+      }) as unknown as SupabaseClient,
+    getCallerVenueRoles: () => Promise.reject(new VenueLookupError("down")),
+    requireMfa: () => Promise.resolve(null),
+  });
+  if (res.status !== 503) throw new Error(`expected 503, got ${res.status}`);
+  if ((await res.json()).error !== "temporarily_unavailable") throw new Error("wrong error body");
+  if (calls.includes("update:oauth_pending_connections")) throw new Error("the nonce was consumed");
 });

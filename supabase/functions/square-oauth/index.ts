@@ -16,9 +16,16 @@
 // production, and adjust SQUARE_OAUTH_SCOPES to exactly what the payroll-push feature needs.
 import { corsHeaders, handleCorsPreflight, serveWithCors } from "../_shared/cors.ts";
 import { createServiceClient, createUserClient } from "../_shared/supabase-clients.ts";
-import { getCallerVenueRoles, isCurrentVenueManager, isManager, isUuid } from "../_shared/venue-auth.ts";
+import {
+  getCallerVenueRoles,
+  isCurrentVenueManager,
+  isManager,
+  isUuid,
+  venueLookupUnavailable,
+} from "../_shared/venue-auth.ts";
 import { decryptToken, signOAuthState, verifyOAuthState } from "../_shared/crypto.ts";
 import {
+  accountUsedByAnotherVenue,
   handleCompleteRequest,
   OAUTH_FETCH_TIMEOUT_MS,
   oauthJson as jsonResponse,
@@ -51,8 +58,9 @@ function redirectResponse(url: string): Response {
 // blocks disconnect: returns false on any failure and the caller reports it as `revoked: false`.
 //
 // Without `revoke_only_access_token`, Square's /oauth2/revoke ends the WHOLE merchant-to-app
-// authorization, which is what a user-initiated disconnect wants. Replacing a grant on reconnect,
-// or cleaning up an abandoned consent, must pass `onlyAccessToken = true`: the merchant's
+// authorization, which is what a user-initiated disconnect wants when no other connected venue
+// uses that merchant. Replacing a grant on reconnect, cleaning up an abandoned consent, or
+// disconnecting one of several venues must pass `onlyAccessToken = true`: the merchant's
 // newly issued (or still-live) grant shares that authorization and would be killed with it.
 async function postSquareRevoke(
   accessToken: string,
@@ -100,7 +108,7 @@ async function revokeSquareAccessToken(
   try {
     const { data: connection, error } = await serviceClient
       .from("payroll_connections")
-      .select("encrypted_access_token")
+      .select("encrypted_access_token, external_account_id")
       .eq("venue_id", venueId)
       .eq("provider", "square")
       .maybeSingle();
@@ -110,7 +118,9 @@ async function revokeSquareAccessToken(
       venueId,
       provider: "square",
     });
-    return await postSquareRevoke(accessToken, apiBase, clientId, clientSecret, onlyAccessToken);
+    const accessTokenOnly = onlyAccessToken ||
+      await accountUsedByAnotherVenue(serviceClient, "square", venueId, connection.external_account_id);
+    return await postSquareRevoke(accessToken, apiBase, clientId, clientSecret, accessTokenOnly);
   } catch (error) {
     console.error("Square token revoke threw", error);
     return false;
@@ -149,7 +159,12 @@ async function requireVenueManager(
     return { error: jsonResponse({ error: "invalid_or_expired_session" }, 401) };
   }
   // Org owners/admins hold org-level memberships (venue_id null) — cover both rows.
-  const callerRoles = await deps.getCallerVenueRoles(userClient, userData.user.id, venueId);
+  let callerRoles;
+  try {
+    callerRoles = await deps.getCallerVenueRoles(userClient, userData.user.id, venueId);
+  } catch (error) {
+    return { error: venueLookupUnavailable(error) };
+  }
   if (!callerRoles) {
     return { error: jsonResponse({ error: "not_a_venue_manager" }, 403) };
   }

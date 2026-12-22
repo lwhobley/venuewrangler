@@ -1,3 +1,4 @@
+import { VenueLookupError } from "../_shared/venue-auth.ts";
 import { handleRequest, type ToastDeps } from "./index.ts";
 import { ToastError } from "../_shared/toast.ts";
 
@@ -231,4 +232,12 @@ Deno.test("toast /sync warns when existing data was retained", async () => {
   const res = await handleRequest(f.request("/sync", { venue_id: VENUE_ID }), f.deps);
   equal(res.status, 409, "not a successful refresh");
   equal(await res.json(), { synced: false, error: "toast_sync_empty_snapshot" }, "actionable warning");
+});
+
+Deno.test("toast answers 503, not a role refusal, when the role lookup fails", async () => {
+  const f = makeFixture();
+  f.deps.getCallerVenueRoles = () => Promise.reject(new VenueLookupError("down"));
+  const res = await handleRequest(f.request("/sync", { venue_id: VENUE_ID }), f.deps);
+  equal(res.status, 503, "status");
+  equal((await res.json()).error, "temporarily_unavailable", "error");
 });

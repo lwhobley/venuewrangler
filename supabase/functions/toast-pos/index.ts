@@ -128,24 +128,26 @@ function jsonResponse(body: Record<string, unknown>, status = 200): Response {
   });
 }
 
-serveWithCors(async (req) => {
-  const preflight = handleCorsPreflight(req);
-  if (preflight) return preflight;
+if (import.meta.main) {
+  serveWithCors(async (req) => {
+    const preflight = handleCorsPreflight(req);
+    if (preflight) return preflight;
 
-  try {
-    return await handleRequest(req);
-  } catch (error) {
-    console.error("toast-pos: unexpected error", error);
-    captureException(error, {
-      function: "toast-pos",
-      path: new URL(req.url).pathname,
-    });
-    await flushObservability();
-    return jsonResponse({ error: "internal_error" }, 500);
-  }
-});
+    try {
+      return await handleRequest(req);
+    } catch (error) {
+      console.error("toast-pos: unexpected error", error);
+      captureException(error, {
+        function: "toast-pos",
+        path: new URL(req.url).pathname,
+      });
+      await flushObservability();
+      return jsonResponse({ error: "internal_error" }, 500);
+    }
+  });
+}
 
-async function handleRequest(req: Request): Promise<Response> {
+export async function handleRequest(req: Request): Promise<Response> {
   const url = new URL(req.url);
   const action = url.pathname.split("/").pop();
 
@@ -217,7 +219,12 @@ async function handleRequest(req: Request): Promise<Response> {
       .eq("provider", "toast")
       .eq("status", "active")
       .maybeSingle();
-    if (connectionError || !connection?.webhook_secret_hash) {
+    if (connectionError) {
+      // Not a verdict on the signature: the gateway should retry this check.
+      console.error("toast-pos: connection lookup failed", connectionError);
+      return jsonResponse({ error: "temporarily_unavailable" }, 503);
+    }
+    if (!connection?.webhook_secret_hash) {
       return jsonResponse({ error: "unauthorized_webhook" }, 401);
     }
     const expectedHash = await resolveWebhookSigningKey(

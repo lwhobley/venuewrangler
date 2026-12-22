@@ -27,6 +27,29 @@ const ZIP_MIME = new Set([
 
 export class DocumentValidationError extends Error {}
 
+// A multiple of 4, so every slice is a whole number of base64 groups.
+const BASE64_SLICE_CHARS = 32 * 1024;
+
+/**
+ * Decodes a base64 document into one preallocated array, a slice at a time. Uint8Array.from()
+ * with a mapping callback first collects every character in a list: hundreds of MB for a 10 MB
+ * file, more than an Edge Function is allowed.
+ */
+export function decodeDocumentBase64(b64: string): Uint8Array<ArrayBuffer> {
+  const cleaned = b64.replace(/\s/g, "");
+  if (!cleaned || cleaned.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(cleaned)) {
+    throw new DocumentValidationError("Document data is not valid base64");
+  }
+  const padding = cleaned.endsWith("==") ? 2 : cleaned.endsWith("=") ? 1 : 0;
+  const bytes = new Uint8Array(cleaned.length / 4 * 3 - padding);
+  let offset = 0;
+  for (let i = 0; i < cleaned.length; i += BASE64_SLICE_CHARS) {
+    const binary = atob(cleaned.slice(i, i + BASE64_SLICE_CHARS));
+    for (let j = 0; j < binary.length; j++) bytes[offset++] = binary.charCodeAt(j);
+  }
+  return bytes;
+}
+
 export function safeDocumentFileName(value: string): string {
   const leaf = value.split(/[\\/]/).pop()?.trim() ?? "";
   // Slug so the result always satisfies is_safe_storage_deletion_path

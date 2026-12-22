@@ -9,7 +9,13 @@
 // this in production. GUSTO_API_BASE has no default and must be set explicitly.
 import { corsHeaders, handleCorsPreflight, serveWithCors } from "../_shared/cors.ts";
 import { createServiceClient, createUserClient } from "../_shared/supabase-clients.ts";
-import { getCallerVenueRoles, isCurrentVenueManager, isManager, isUuid } from "../_shared/venue-auth.ts";
+import {
+  getCallerVenueRoles,
+  isCurrentVenueManager,
+  isManager,
+  isUuid,
+  venueLookupUnavailable,
+} from "../_shared/venue-auth.ts";
 import { decryptToken, signOAuthState, verifyOAuthState } from "../_shared/crypto.ts";
 import {
   handleCompleteRequest,
@@ -131,7 +137,12 @@ async function requireVenueManager(
     return { error: jsonResponse({ error: "invalid_or_expired_session" }, 401) };
   }
   // Org owners/admins hold org-level memberships (venue_id null) — cover both rows.
-  const callerRoles = await deps.getCallerVenueRoles(userClient, userData.user.id, venueId);
+  let callerRoles;
+  try {
+    callerRoles = await deps.getCallerVenueRoles(userClient, userData.user.id, venueId);
+  } catch (error) {
+    return { error: venueLookupUnavailable(error) };
+  }
   if (!callerRoles) {
     return { error: jsonResponse({ error: "not_a_venue_manager" }, 403) };
   }

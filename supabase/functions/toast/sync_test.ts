@@ -252,7 +252,8 @@ Deno.test("a connection read error records the failure and releases the lease", 
     "failure recorded and lease released",
   );
   equal(f.updates[0].values.last_sync_at, new Date(NOW).toISOString(), "finish time");
-  equal(typeof f.updates[0].values.last_error, "string", "message for the manager");
+  // Nothing retries a Toast sync by itself, so the message must not promise it.
+  equal(f.updates[0].values.last_error, "Could not read from Toast. Try again shortly.", "message for the manager");
   equal(f.updates[0].filters, FENCED, "fenced on our lease");
 });
 
