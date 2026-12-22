@@ -238,6 +238,9 @@ insert into public.shift_swaps(id,shift_id) values
   ('50000000-0000-0000-0000-000000000004',
    '40000000-0000-0000-0000-000000000002');
 reset role;
+-- Reassigning a shift closes its old swaps (close_superseded_swaps). Turn that off to check that
+-- approving a stale swap is refused in its own right.
+alter table public.shifts disable trigger close_superseded_swaps;
 set local role authenticated;
 set local "request.jwt.claim.sub" to '00000000-0000-0000-0000-000000000004';
 update public.shifts set staff_id = '00000000-0000-0000-0000-000000000008'
@@ -256,6 +259,10 @@ select throws_ok(
      where id='50000000-0000-0000-0000-000000000004' $$,
   '40001', null, 'stale swap cannot reassign a shift that changed owners'
 );
+reset role;
+alter table public.shifts enable trigger close_superseded_swaps;
+set local role authenticated;
+set local "request.jwt.claim.sub" to '00000000-0000-0000-0000-000000000004';
 -- Close the claimed swap so the next insert on this venue starts clean.
 update public.shift_swaps set status='cancelled'
   where id='50000000-0000-0000-0000-000000000004';
