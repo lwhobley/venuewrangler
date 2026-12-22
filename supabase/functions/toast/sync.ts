@@ -38,7 +38,7 @@ function userFacingError(code: string): string {
     case "forbidden":
       return "The Toast API client does not have access to labor data.";
     default:
-      return "Could not read from Toast. Sync will retry.";
+      return "Could not read from Toast. Try again shortly.";
   }
 }
 

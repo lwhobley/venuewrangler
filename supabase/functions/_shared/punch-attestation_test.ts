@@ -327,6 +327,29 @@ Deno.test("classifyPunchRpcError maps invalid text representation (22P02) to 400
   );
 });
 
+// Texts exactly as raised by record_attested_punch and the time_entries triggers
+// (supabase/migrations).
+Deno.test("classifyPunchRpcError reads the database's own 42501 messages", () => {
+  for (const [message, error] of [
+    [
+      "This location reading is identical to an earlier punch and reports satellite-grade accuracy",
+      "location_replayed",
+    ],
+    [
+      "Venue location is not configured. Ask a manager to set it in Settings before clocking in.",
+      "venue_geofence_required",
+    ],
+    ["You are outside the venue geofence", "outside_geofence"],
+    ["Location accuracy must be 50m or better", "location_accuracy_too_low"],
+    ["Clock-out location and accuracy are required", "location_accuracy_too_low"],
+    ["Mocked locations are not allowed", "mocked_location"],
+    ["attested_punch_required", "attested_punch_required"],
+    ["not a member of this venue", "forbidden"],
+  ]) {
+    assertEquals(classifyPunchRpcError({ code: "42501", message }), { status: 403, error });
+  }
+});
+
 Deno.test("classifyPunchRpcError keeps the existing mappings", () => {
   assertEquals(classifyPunchRpcError({ code: "42501", message: "outside venue geofence" }), {
     status: 403,

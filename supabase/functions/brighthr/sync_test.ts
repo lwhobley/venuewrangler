@@ -22,6 +22,7 @@ interface RecordedCall {
   table?: string;
   fn?: string;
   values?: Record<string, unknown>;
+  rows?: Record<string, unknown>[];
   filters?: Array<[string, string, unknown]>;
   params?: Record<string, unknown>;
 }
@@ -98,8 +99,8 @@ async function buildAdmin(opts: {
           single: () => Promise.resolve({ data: { id: "run-1" }, error: null }),
         }),
       }),
-      upsert: () => {
-        calls.push({ op: "upsert", table });
+      upsert: (rows: Record<string, unknown>[]) => {
+        calls.push({ op: "upsert", table, rows });
         return Promise.resolve({ error: null });
       },
       delete: () => {
@@ -153,7 +154,7 @@ async function buildAdmin(opts: {
   return { admin: admin as unknown as SupabaseClient, calls };
 }
 
-function fakeFetch(): typeof fetch {
+function fakeFetch(data: { absences?: () => Response; clockings?: () => Response } = {}): typeof fetch {
   return ((input: string | URL | Request) => {
     const url = String(input);
     if (url === TOKEN_URL) {
@@ -184,6 +185,8 @@ function fakeFetch(): typeof fetch {
         ),
       );
     }
+    const custom = url.includes("/absences") ? data.absences : url.includes("/clockings") ? data.clockings : undefined;
+    if (custom) return Promise.resolve(custom());
     return Promise.resolve(
       new Response(JSON.stringify({ items: [], continuationToken: null }), {
         status: 200,
@@ -279,4 +282,64 @@ Deno.test("syncConnection surfaces prune_brighthr_sync_cache lease loss (55000) 
 
   equal(result.status, "failed", "status");
   equal(result.errorCode, "lease_lost", "errorCode");
+});
+
+const page = (...items: unknown[]) => new Response(JSON.stringify({ items, continuationToken: null }), { status: 200 });
+const refused = () => new Response("{}", { status: 403 });
+const absence = { id: "abs-1", $type: "Holiday", start: { date: "2026-12-10" }, end: { date: "2026-12-11" } };
+const clocking = { id: "clk-1", start: "2026-12-02T09:00:00Z", end: "2026-12-02T17:00:00Z" };
+
+async function syncWith(data: Parameters<typeof fakeFetch>[0]) {
+  const { admin, calls } = await buildAdmin();
+  const result = await syncConnection(admin, CONNECTION_ID, "scheduled", {
+    encryptionKey: ENC_KEY,
+    leaseUntil: LEASE_UNTIL,
+    now: () => Date.parse("2026-12-03T12:00:00.000Z"),
+    clientOptions: { tokenUrl: TOKEN_URL, apiBase: API_BASE, fetchFn: fakeFetch(data) },
+  });
+  const saved = (table: string, idColumn: string) =>
+    calls.filter((c) => c.op === "upsert" && c.table === table).flatMap((c) => c.rows ?? []).map((row) => row[idColumn]);
+  return {
+    result,
+    absences: saved("brighthr_absences", "external_absence_id"),
+    clockings: saved("brighthr_clockings", "external_clocking_id"),
+    prunedTables: calls.filter((c) => c.op === "delete").map((c) => c.table),
+    employeeSynced: calls.some((c) => c.op === "update" && "data_synced_at" in (c.values ?? {})),
+    connection: calls.find((c) => c.op === "update" && c.table === "brighthr_connections")?.values ?? {},
+  };
+}
+
+Deno.test("a refused clock-in read keeps the absences and is not a credential failure", async () => {
+  const s = await syncWith({ absences: () => page(absence), clockings: refused });
+  equal(s.absences, ["abs-1"], "absences saved");
+  equal(s.prunedTables, ["brighthr_absences"], "stored clock-ins left alone");
+  equal(s.employeeSynced, true, "the employee does not block the queue");
+  equal(s.result, { status: "partial", employees: 1, absences: 1, clockings: 0, errorCode: "clockings_forbidden" }, "result");
+  equal([s.connection.status, s.connection.last_sync_status], ["connected", "partial"], "connection stays usable");
+  equal(s.connection.next_sync_at, "2026-12-03T12:30:00.000Z", "normal interval, not the credential back-off");
+  equal(String(s.connection.last_error).includes("only absences are synced"), true, "the manager is told");
+});
+
+Deno.test("an unusable clock-in reply keeps the absences", async () => {
+  const s = await syncWith({ absences: () => page(absence), clockings: () => new Response("<html>") });
+  equal(s.absences, ["abs-1"], "absences saved");
+  equal([s.result.status, s.result.errorCode], ["partial", "bad_response"], "reported");
+});
+
+Deno.test("one unreadable clock-in does not lose the others or remove stored ones", async () => {
+  const s = await syncWith({ absences: () => page(absence), clockings: () => page(clocking, { id: "clk-2", start: "?" }) });
+  equal([s.absences, s.clockings], [["abs-1"], ["clk-1"]], "the rest is saved");
+  equal(s.prunedTables, ["brighthr_absences"], "no clock-in pruned from an incomplete list");
+  equal([s.result.status, s.result.errorCode], ["partial", "clockings_incomplete"], "reported");
+});
+
+Deno.test("failed absences do not discard clock-ins, and refused absences still need attention", async () => {
+  const s = await syncWith({ absences: refused, clockings: () => page(clocking) });
+  equal(s.clockings, ["clk-1"], "clock-ins saved");
+  equal([s.result.errorCode, s.connection.status], ["forbidden", "error"], "credential failure");
+});
+
+Deno.test("access refused to both kinds of data is a credential failure", async () => {
+  const s = await syncWith({ absences: refused, clockings: refused });
+  equal([s.result.errorCode, s.connection.status, s.employeeSynced], ["forbidden", "error", false], "outcome");
 });

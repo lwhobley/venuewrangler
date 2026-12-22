@@ -46,6 +46,19 @@ export interface PushResult {
   delivered_count: number;
   dead_tokens_disabled: number;
   reason?: string;
+  /** True when a database lookup failed, so nobody was reached for a reason other than "no devices". */
+  failed?: boolean;
+}
+
+/** A recipient lookup failed: report it, rather than let it pass for an empty result. */
+async function lookupFailure(reason: string, error: unknown): Promise<PushResult> {
+  console.error(`push-delivery: ${reason}`, error);
+  captureException(new Error(reason, { cause: error }), {
+    component: "push-delivery",
+    code: (error as { code?: string } | null)?.code,
+  });
+  await flushObservability();
+  return { targeted_tokens: 0, delivered_count: 0, dead_tokens_disabled: 0, reason, failed: true };
 }
 
 export async function deliverPush(adminClient: SupabaseClient, req: PushRequest): Promise<PushResult> {
@@ -70,8 +83,7 @@ export async function deliverPush(adminClient: SupabaseClient, req: PushRequest)
 
   const { data: memberships, error: membershipError } = await membershipQuery;
   if (membershipError || !memberships) {
-    console.error("Failed to resolve current push recipients", membershipError);
-    return { targeted_tokens: 0, delivered_count: 0, dead_tokens_disabled: 0, reason: "Could not verify recipient membership" };
+    return await lookupFailure("Could not verify recipient membership", membershipError);
   }
 
   const allowedUsers = new Set<string>();
@@ -97,7 +109,8 @@ export async function deliverPush(adminClient: SupabaseClient, req: PushRequest)
   tokensQuery = tokensQuery.in("user_id", [...allowedUsers]);
 
   const { data: tokens, error: tokensError } = await tokensQuery;
-  if (tokensError || !tokens || tokens.length === 0) {
+  if (tokensError) return await lookupFailure("Could not look up push tokens", tokensError);
+  if (!tokens || tokens.length === 0) {
     return { targeted_tokens: 0, delivered_count: 0, dead_tokens_disabled: 0, reason: "No active push tokens found" };
   }
 

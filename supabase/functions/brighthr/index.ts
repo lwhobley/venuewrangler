@@ -21,7 +21,7 @@
 // BRIGHTHR_SYNC_DISPATCH_SECRET (>= 32 chars), optional BRIGHTHR_TOKEN_URL / BRIGHTHR_API_BASE.
 import { handleCorsPreflight, serveWithCors } from "../_shared/cors.ts";
 import { createServiceClient, createUserClient } from "../_shared/supabase-clients.ts";
-import { getCallerVenueRoles, isManager, isUuid } from "../_shared/venue-auth.ts";
+import { getCallerVenueRoles, isManager, isUuid, venueLookupUnavailable } from "../_shared/venue-auth.ts";
 import { decryptToken, encryptToken } from "../_shared/crypto.ts";
 import { oauthJson as jsonResponse } from "../_shared/oauth-connections.ts";
 import { captureException, flushObservability, initObservability } from "../_shared/observability.ts";
@@ -126,7 +126,12 @@ async function requireVenueManager(
   if (userError || !userData?.user) {
     return { error: jsonResponse({ error: "invalid_or_expired_session" }, 401) };
   }
-  const callerRoles = await deps.getCallerVenueRoles(userClient, userData.user.id, venueId);
+  let callerRoles;
+  try {
+    callerRoles = await deps.getCallerVenueRoles(userClient, userData.user.id, venueId);
+  } catch (error) {
+    return { error: venueLookupUnavailable(error) };
+  }
   if (!callerRoles || !isManager(callerRoles.roles)) {
     return { error: jsonResponse({ error: "not_a_venue_manager" }, 403) };
   }

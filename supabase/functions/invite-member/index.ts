@@ -72,11 +72,21 @@ export async function handleInvite(
     p_role: body.role,
     p_display_name: body.display_name ?? null,
   });
+  if (error?.code === "42501") {
+    // prepare_staff_invite raises 'mfa_required' under the same code as a role refusal.
+    return json({
+      error: error.message === "mfa_required"
+        ? "mfa_required"
+        : "invite_not_allowed",
+    }, 403);
+  }
+  // Bad data (22), a constraint (23) or a rule raised in PL/pgSQL (P0) is about this invite.
+  if (error && /^(22|23|P0)/.test(error.code ?? "")) {
+    return json({ error: "invite_not_allowed" }, 400);
+  }
   if (error || !invite) {
-    return json(
-      { error: "invite_not_allowed" },
-      error?.code === "42501" ? 403 : 400,
-    );
+    console.error("invite-member: prepare_staff_invite failed", error);
+    return json({ error: "temporarily_unavailable" }, 503);
   }
   // No bearer token in this link: membership acceptance requires a confirmed session for
   // exactly the stored email. The configured URL is a deployment value, never request input.

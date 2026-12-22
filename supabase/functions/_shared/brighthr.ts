@@ -70,6 +70,12 @@ function parseSnapshot<T>(rows: unknown[], parse: (row: unknown) => T | null): T
   });
 }
 
+/** Clockings are not all-or-nothing: `complete` false means some rows could not be read. */
+export interface BrightHrClockingSnapshot {
+  clockings: BrightHrClocking[];
+  complete: boolean;
+}
+
 export class BrightHrClient {
   private readonly fetchFn: typeof fetch;
   private readonly tokenUrl: string;
@@ -202,16 +208,25 @@ export class BrightHrClient {
     return parseSnapshot(raw, (item) => parseAbsence(item, employeeId));
   }
 
+  /**
+   * Keeps every clocking it can read, so one bad record does not lose the rest. When `complete` is
+   * false the caller must not prune rows missing from the result.
+   */
   async listClockings(
     employeeId: string,
     from: string,
     to: string,
     fallbackTimeZone: string,
-  ): Promise<BrightHrClocking[]> {
+  ): Promise<BrightHrClockingSnapshot> {
     const raw = await this.queryAll("/blip/v1/clockings/query", {
       filters: { employeeId, from, to },
     });
-    return parseSnapshot(raw, (item) => parseClocking(item, employeeId, fallbackTimeZone));
+    const byId = new Map<string, BrightHrClocking>();
+    for (const item of raw) {
+      const clocking = parseClocking(item, employeeId, fallbackTimeZone);
+      if (clocking && !byId.has(clocking.externalClockingId)) byId.set(clocking.externalClockingId, clocking);
+    }
+    return { clockings: [...byId.values()], complete: byId.size === raw.length };
   }
 
   async setExternalReference(employeeId: string, externalReference: string): Promise<void> {

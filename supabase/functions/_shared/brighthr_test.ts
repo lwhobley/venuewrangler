@@ -56,7 +56,6 @@ Deno.test("malformed records reject snapshots before cache reconciliation", asyn
   for (const load of [
     () => c.listEmployees(),
     () => c.listAbsences("e", "2026-01-01", "2026-02-01"),
-    () => c.listClockings("e", "2026-01-01", "2026-02-01", "UTC"),
   ]) {
     try {
       await load();
@@ -65,6 +64,20 @@ Deno.test("malformed records reject snapshots before cache reconciliation", asyn
       throw error;
     }
     throw new Error("Accepted an incomplete snapshot");
+  }
+});
+
+Deno.test("listClockings keeps the readable records and says the snapshot is incomplete", async () => {
+  const good = { id: "c1", start: "2026-01-02T09:00:00Z" };
+  for (const [items, complete] of [
+    [[good], true],
+    [[good, { id: "c2", start: "not a time" }], false],
+    [[good, {}], false],
+    [[good, { ...good }], false], // A repeated id would fail the whole upsert.
+  ] as const) {
+    const { c } = client((url) => url === TOKEN_URL ? json({ access_token: "tok" }) : json({ items }));
+    const snapshot = await c.listClockings("e", "2026-01-01", "2026-02-01", "UTC");
+    eq([snapshot.clockings.map((x) => x.externalClockingId), snapshot.complete], [["c1"], complete], "snapshot");
   }
 });
 

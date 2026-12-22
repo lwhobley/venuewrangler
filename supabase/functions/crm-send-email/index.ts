@@ -16,6 +16,7 @@
 import { corsHeaders, handleCorsPreflight, serveWithCors } from "../_shared/cors.ts";
 import { createServiceClient, createUserClient } from "../_shared/supabase-clients.ts";
 import { enforceRateLimit, requireEntitlement } from "../_shared/rate-limit.ts";
+import { sha256Hex } from "../_shared/crypto.ts";
 import { initObservability, captureException, flushObservability } from "../_shared/observability.ts";
 
 initObservability();
@@ -36,21 +37,23 @@ function envInt(name: string, fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-serveWithCors(async (req) => {
-  const preflight = handleCorsPreflight(req);
-  if (preflight) return preflight;
+if (import.meta.main) {
+  serveWithCors(async (req) => {
+    const preflight = handleCorsPreflight(req);
+    if (preflight) return preflight;
 
-  try {
-    return await handleRequest(req);
-  } catch (error) {
-    console.error("crm-send-email: unexpected error", error);
-    captureException(error, { function: "crm-send-email", path: new URL(req.url).pathname });
-    await flushObservability();
-    return jsonResponse({ error: "internal_error" }, 500);
-  }
-});
+    try {
+      return await handleRequest(req);
+    } catch (error) {
+      console.error("crm-send-email: unexpected error", error);
+      captureException(error, { function: "crm-send-email", path: new URL(req.url).pathname });
+      await flushObservability();
+      return jsonResponse({ error: "internal_error" }, 500);
+    }
+  });
+}
 
-async function handleRequest(req: Request): Promise<Response> {
+export async function handleRequest(req: Request): Promise<Response> {
   if (req.method !== "POST") {
     return jsonResponse({ error: "method_not_allowed" }, 405);
   }
@@ -230,11 +233,19 @@ async function handleRequest(req: Request): Promise<Response> {
     emailPayload.headers = { "List-Unsubscribe": `<mailto:${unsubscribeAddress}>` };
   }
 
+  // As in invite-member, the minute keeps a double-submitted request to one email while a
+  // deliberate later send still goes out. The content is part of the key because Resend refuses
+  // a key reused with a different body, e.g. after the template was just edited.
+  const requestHash = await sha256Hex(new TextEncoder().encode(
+    JSON.stringify([payload.template_id, leadIdForEmail, payload.beo_id ?? null, emailPayload]),
+  ));
+
   const resendResponse = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${resendApiKey}`,
       "Content-Type": "application/json",
+      "Idempotency-Key": `crm-email-${requestHash}-${Math.floor(Date.now() / 60000)}`,
     },
     body: JSON.stringify(emailPayload),
     signal: AbortSignal.timeout(10000),

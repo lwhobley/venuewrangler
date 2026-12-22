@@ -66,6 +66,8 @@ Deno.serve(async (req) => {
       body: event.body,
       data: (event.data as Record<string, unknown>) ?? {},
     });
+    // Already logged and captured by deliverPush.
+    if (result.failed) return respond({ error: "dispatch_failed", ...result }, 500);
     return respond({ ok: true, ...result });
   } catch (err) {
     console.error("notifications-dispatch failed", err);

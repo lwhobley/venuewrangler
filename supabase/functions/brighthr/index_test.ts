@@ -1,3 +1,4 @@
+import { VenueLookupError } from "../_shared/venue-auth.ts";
 import { handleRequest, type BrightHrDeps } from "./index.ts";
 
 const VENUE_ID = "11111111-1111-4111-8111-111111111111";
@@ -302,4 +303,12 @@ Deno.test("brighthr /dispatch uses claim_brighthr_sync_lease and forwards leaseU
   equal(f.syncCalls, [
     { connectionId: CONNECTION_ID, trigger: "scheduled", leaseUntil: LEASE_UNTIL },
   ], "scheduled sync leaseUntil");
+});
+
+Deno.test("brighthr answers 503, not a role refusal, when the role lookup fails", async () => {
+  const f = makeFixture();
+  f.deps.getCallerVenueRoles = () => Promise.reject(new VenueLookupError("down"));
+  const res = await handleRequest(f.request("/sync", { venue_id: VENUE_ID }), f.deps);
+  equal(res.status, 503, "status");
+  equal((await res.json()).error, "temporarily_unavailable", "error");
 });

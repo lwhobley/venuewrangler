@@ -12,12 +12,13 @@
 // itself (Deno.connect to CLAMAV_HOST) has not been exercised against a real clamd.
 import { corsHeaders, handleCorsPreflight, serveWithCors } from "../_shared/cors.ts";
 import { createServiceClient, createUserClient } from "../_shared/supabase-clients.ts";
-import { getCallerVenueRoles, isManager, isUuid } from "../_shared/venue-auth.ts";
+import { getCallerVenueRoles, isManager, isUuid, venueLookupUnavailable } from "../_shared/venue-auth.ts";
 import { enforceRateLimit, requireEntitlement } from "../_shared/rate-limit.ts";
 import {
   MAX_DOCUMENT_BYTES,
   DocumentValidationError,
   assertAllowedDocumentBytes,
+  decodeDocumentBase64,
   safeDocumentFileName,
 } from "../_shared/document-bytes.ts";
 import { assertDocumentClean, DocumentScanRejectedError, DocumentScanUnavailableError } from "../_shared/malware-scan.ts";
@@ -32,14 +33,6 @@ function jsonResponse(body: Record<string, unknown>, status = 200): Response {
     status,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
-}
-
-function base64ToBytes(b64: string): Uint8Array {
-  const cleaned = b64.replace(/\s/g, "");
-  if (!cleaned || cleaned.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(cleaned)) {
-    throw new DocumentValidationError("Document data is not valid base64");
-  }
-  return Uint8Array.from(atob(cleaned), (c) => c.charCodeAt(0));
 }
 
 // Largest request body accepted: base64 inflates MAX_DOCUMENT_BYTES by 4/3, plus JSON field
@@ -60,7 +53,9 @@ async function readBoundedJson(req: Request, maxBytes: number): Promise<unknown>
   }
   if (!req.body) throw new SyntaxError("empty body");
   const reader = req.body.getReader();
-  const chunks: Uint8Array[] = [];
+  // Decoded as it arrives, so the raw body is never held as well as its text.
+  const decoder = new TextDecoder();
+  let text = "";
   let total = 0;
   while (true) {
     const { done, value } = await reader.read();
@@ -70,32 +65,28 @@ async function readBoundedJson(req: Request, maxBytes: number): Promise<unknown>
       await reader.cancel().catch(() => undefined);
       throw new RequestTooLargeError();
     }
-    chunks.push(value);
+    text += decoder.decode(value, { stream: true });
   }
-  const merged = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    merged.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return JSON.parse(new TextDecoder().decode(merged));
+  return JSON.parse(text + decoder.decode());
 }
 
-serveWithCors(async (req) => {
-  const preflight = handleCorsPreflight(req);
-  if (preflight) return preflight;
+if (import.meta.main) {
+  serveWithCors(async (req) => {
+    const preflight = handleCorsPreflight(req);
+    if (preflight) return preflight;
 
-  try {
-    return await handleRequest(req);
-  } catch (error) {
-    console.error("documents-upload: unexpected error", error);
-    captureException(error, { function: "documents-upload", path: new URL(req.url).pathname });
-    await flushObservability();
-    return jsonResponse({ error: "internal_error" }, 500);
-  }
-});
+    try {
+      return await handleRequest(req);
+    } catch (error) {
+      console.error("documents-upload: unexpected error", error);
+      captureException(error, { function: "documents-upload", path: new URL(req.url).pathname });
+      await flushObservability();
+      return jsonResponse({ error: "internal_error" }, 500);
+    }
+  });
+}
 
-async function handleRequest(req: Request): Promise<Response> {
+export async function handleRequest(req: Request): Promise<Response> {
   if (req.method !== "POST") {
     return jsonResponse({ error: "method_not_allowed" }, 405);
   }
@@ -161,7 +152,12 @@ async function handleRequest(req: Request): Promise<Response> {
   // Never trust venue_id/role from the client — verify the caller is an actual manager of this
   // venue via their own RLS-respecting client first. Org owners/admins hold org-level
   // memberships (venue_id null), so the lookup must cover both venue and org rows.
-  const callerRoles = await getCallerVenueRoles(userClient, userData.user.id, venue_id);
+  let callerRoles;
+  try {
+    callerRoles = await getCallerVenueRoles(userClient, userData.user.id, venue_id);
+  } catch (error) {
+    return venueLookupUnavailable(error);
+  }
   if (!callerRoles) {
     return jsonResponse({ error: "forbidden_not_a_member_of_this_venue" }, 403);
   }
@@ -188,7 +184,7 @@ async function handleRequest(req: Request): Promise<Response> {
   let trustedMime: string;
   try {
     safeFileName = safeDocumentFileName(file_name);
-    data = base64ToBytes(data_base64);
+    data = decodeDocumentBase64(data_base64);
     if (data.length === 0) throw new DocumentValidationError("Document is empty");
     if (data.length > MAX_DOCUMENT_BYTES) throw new DocumentValidationError("Document is too large (max 10MB)");
     trustedMime = assertAllowedDocumentBytes(data, mime_type, safeFileName);

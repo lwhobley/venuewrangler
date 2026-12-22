@@ -1,3 +1,4 @@
+import { VenueLookupError } from "../_shared/venue-auth.ts";
 import { handleRequest, type GustoOAuthDeps } from "./index.ts";
 
 const VENUE_ID = "11111111-1111-4111-8111-111111111111";
@@ -126,4 +127,13 @@ Deno.test("gusto-oauth /disconnect checks manager role before MFA and succeeds w
   equal((await res.json()).disconnected, true, "disconnected");
   equal(ok.mfaCalls(), 1, "MFA checked");
   equal(ok.payrollWrites(), 1, "payroll_connections updated");
+});
+
+Deno.test("gusto-oauth answers 503, not a role refusal, when the role lookup fails", async () => {
+  const f = makeFixture();
+  f.deps.getCallerVenueRoles = () => Promise.reject(new VenueLookupError("down"));
+  const res = await handleRequest(f.disconnectRequest(), f.deps);
+  equal(res.status, 503, "status");
+  equal((await res.json()).error, "temporarily_unavailable", "error");
+  equal(f.payrollWrites(), 0, "nothing changed");
 });

@@ -11,9 +11,16 @@
 // payroll-push vs. plain accounting access.
 import { corsHeaders, handleCorsPreflight, serveWithCors } from "../_shared/cors.ts";
 import { createServiceClient, createUserClient } from "../_shared/supabase-clients.ts";
-import { getCallerVenueRoles, isCurrentVenueManager, isManager, isUuid } from "../_shared/venue-auth.ts";
+import {
+  getCallerVenueRoles,
+  isCurrentVenueManager,
+  isManager,
+  isUuid,
+  venueLookupUnavailable,
+} from "../_shared/venue-auth.ts";
 import { decryptToken, signOAuthState, verifyOAuthState } from "../_shared/crypto.ts";
 import {
+  accountUsedByAnotherVenue,
   handleCompleteRequest,
   OAUTH_FETCH_TIMEOUT_MS,
   oauthJson as jsonResponse,
@@ -79,6 +86,9 @@ async function postQuickBooksRevoke(
   }
 }
 
+// Intuit has no single-token revoke: revoking drops the whole company connection. So it is skipped
+// (returns false) while another connected venue uses the same company, on disconnect and when a
+// reconnect replaces this venue's company with a different one.
 async function revokeQuickBooksRefreshToken(
   serviceClient: ReturnType<typeof createServiceClient>,
   venueId: string,
@@ -89,11 +99,14 @@ async function revokeQuickBooksRefreshToken(
   try {
     const { data: connection, error } = await serviceClient
       .from("payroll_connections")
-      .select("encrypted_refresh_token")
+      .select("encrypted_refresh_token, external_account_id")
       .eq("venue_id", venueId)
       .eq("provider", "quickbooks")
       .maybeSingle();
     if (error || !connection?.encrypted_refresh_token) return false;
+    if (await accountUsedByAnotherVenue(serviceClient, "quickbooks", venueId, connection.external_account_id)) {
+      return false;
+    }
 
     const refreshToken = await decryptToken(connection.encrypted_refresh_token, encryptionKey, {
       venueId,
@@ -138,7 +151,12 @@ async function requireVenueManager(
     return { error: jsonResponse({ error: "invalid_or_expired_session" }, 401) };
   }
   // Org owners/admins hold org-level memberships (venue_id null) — cover both rows.
-  const callerRoles = await deps.getCallerVenueRoles(userClient, userData.user.id, venueId);
+  let callerRoles;
+  try {
+    callerRoles = await deps.getCallerVenueRoles(userClient, userData.user.id, venueId);
+  } catch (error) {
+    return { error: venueLookupUnavailable(error) };
+  }
   if (!callerRoles) {
     return { error: jsonResponse({ error: "not_a_venue_manager" }, 403) };
   }
@@ -312,11 +330,14 @@ export async function handleRequest(
     return await handleCompleteRequest({
       req,
       provider: "quickbooks",
-      serviceClient: createServiceClient(),
+      serviceClient: deps.createServiceClient(),
+      createUserClient: deps.createUserClient,
+      getCallerVenueRoles: deps.getCallerVenueRoles,
+      requireMfa: deps.requireCallerMfa,
       encryptionKey,
       revokePrevious: (venueId) =>
         revokeQuickBooksRefreshToken(
-          createServiceClient(),
+          deps.createServiceClient(),
           venueId,
           encryptionKey,
           clientId,

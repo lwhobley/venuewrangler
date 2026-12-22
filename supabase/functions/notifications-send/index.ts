@@ -227,7 +227,9 @@ serveWithCors(async (req: Request) => {
       data,
     });
 
-    return new Response(JSON.stringify({ ok: true, ...result }), {
+    // Still 200 when only the push failed (`ok: false`): the in-app notification is saved, and a
+    // caller retrying on an error status would post it twice.
+    return new Response(JSON.stringify({ ok: !result.failed, ...result }), {
       status: 200,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
