@@ -76,4 +76,26 @@ describe('website onboarding routes', () => {
     expect(readSite('join/index.html')).not.toContain('fetch(');
     expect(readSite('support/index.html')).not.toContain('fetch(');
   });
+
+  it('tells customers to cancel through support, not only through Apple', () => {
+    // Subscriptions are not sold through Apple (docs/production-operations.md).
+    for (const [file, heading] of [
+      ['support/index.html', 'How do I manage or cancel my subscription?'],
+      ['terms/index.html', '<h2>Subscriptions</h2>'],
+    ]) {
+      const answer = readSite(file).split(heading)[1].split(/<\/(?:dd|p)>/)[0];
+      expect(answer).toContain('mailto:admin@venuewrangler.com');
+      expect(answer).toContain('If Apple bills you');
+      expect(readSite(file)).not.toContain('purchased in the iOS app');
+    }
+  });
+
+  it('does not advertise features the product does not have', () => {
+    const marketing = readFileSync(join(__dirname, '../packages/marketing/src/App.tsx'), 'utf8');
+    for (const page of [marketing, readSite('faq/index.html')]) {
+      expect(page).not.toMatch(/barcode|clover|\bresy\b|opentable|sevenrooms/i);
+      expect(page).not.toMatch(/vendor status|alerts for (late|missed)/i);
+      expect(page).not.toMatch(/copy (from )?previous|apply (shift )?templates|pay-period windows/i);
+    }
+  });
 });

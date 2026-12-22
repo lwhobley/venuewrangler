@@ -222,7 +222,7 @@
         "name": "How does Venue Wrangler handle staff scheduling?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Venue Wrangler provides a complete scheduling workflow: managers build weekly schedules with drag-and-drop, copy previous days or weeks, apply templates, and publish shifts. Staff submit their weekly availability in advance, and the system flags conflicts automatically. Open shifts can be posted for staff to claim, and shift swaps are handled through the app with manager approval. Published schedules trigger push notifications so staff always know when they work. The geofenced time clock verifies that clock-ins happen at the venue, and all hours flow into payroll-ready reports and exports."
+          "text": "Venue Wrangler provides a complete scheduling workflow: managers build schedules on a drag-and-drop board. Staff set their availability for the next two weeks and beyond, and managers are warned when a shift they assign conflicts with it. Open shifts can be posted for staff to request, and shift swaps are handled through the app with manager approval. Staff get a push notification when a shift is assigned to them. The geofenced time clock verifies that clock-ins happen at the venue, and worked hours can be exported as a CSV file."
         }
       },
       {
@@ -238,7 +238,7 @@
         "name": "Can scheduling software integrate with my POS or payroll system?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Most scheduling tools offer some form of payroll integration. Venue Wrangler provides payroll-ready exports that include regular hours, overtime, and pay period summaries, which can be imported into payroll systems like Gusto, ADP, or QuickBooks. The time clock captures clock-in and clock-out times with geofence verification, and managers receive alerts for late clock-ins or missed clock-outs so records are accurate before export."
+          "text": "Most scheduling tools offer some form of payroll integration. Venue Wrangler exports each month's clock-ins, clock-outs, and worked hours as a CSV file you can use when you run payroll. The time clock checks clock-ins against the venue's geofence, and managers can review hours and correct a missed clock-out before exporting. Venues that use Toast can connect it to see sales, tips, and estimated labor cost."
         }
       },
       {
@@ -254,7 +254,7 @@
         "name": "How do I handle shift swaps and last-minute schedule changes?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Venue Wrangler lets staff request shift swaps directly through the mobile app. Managers approve or deny swaps with one tap, and the schedule updates in real time for the whole team. Open shifts can be posted when coverage is needed, and available staff can claim them. All schedule changes trigger notifications so no one misses an update. The availability system also helps prevent swaps that would create conflicts with staff who have marked themselves as unavailable."
+          "text": "Venue Wrangler lets staff request shift swaps directly through the mobile app. Managers approve or deny swaps with one tap, and the schedule updates in real time for the whole team. Open shifts can be posted when coverage is needed, and staff can request them. Both people are notified when a swap is approved. Managers are also warned when they assign a shift to someone who has marked themselves as unavailable."
         }
       },
       {
@@ -355,12 +355,12 @@
           <button class="faq-question" type="button" aria-expanded="false">How does Venue Wrangler handle staff scheduling?</button>
           <div class="faq-answer">
             <p>Venue Wrangler provides an end-to-end scheduling workflow designed for hospitality operations:</p>
-            <p><strong>Building schedules:</strong> Managers create weekly schedules using drag-and-drop, copy from previous days or weeks, and apply shift templates. Schedules can be built for the entire team or by role and section.</p>
-            <p><strong>Availability:</strong> Staff submit their weekly availability through the mobile app ahead of time. Managers control pay-period windows and can unlock exceptions when needed. The system automatically flags conflicts when building schedules.</p>
-            <p><strong>Publishing and notifications:</strong> Once published, schedules trigger push notifications so every team member knows their shifts immediately. Any edits to published schedules also generate alerts.</p>
-            <p><strong>Swaps and open shifts:</strong> Staff can request shift swaps through the app, and managers approve or deny with a single tap. Open shifts can be posted for available staff to claim.</p>
-            <p><strong>Time clock:</strong> The geofenced time clock verifies staff are physically at the venue when clocking in. Mocked or inaccurate locations are rejected. Managers receive alerts for late clock-ins and missed clock-outs.</p>
-            <p><strong>Reporting:</strong> All scheduled and clocked hours flow into payroll summaries and exports, with visibility into regular hours, overtime, and labor costs.</p>
+            <p><strong>Building schedules:</strong> Managers add shifts on a drag-and-drop board that shows the whole team for the day, move or resize them, and reassign them from one person to another. Each shift can carry a role.</p>
+            <p><strong>Availability:</strong> Staff set the days and hours they can work in the app, two weeks at a time. Managers are warned when a shift they assign conflicts with it.</p>
+            <p><strong>Notifications:</strong> Staff get a push notification as soon as a shift is assigned to them, and the schedule updates live in the app.</p>
+            <p><strong>Swaps and open shifts:</strong> Staff can request shift swaps through the app, and managers approve or deny with a single tap. Open shifts can be posted for staff to request.</p>
+            <p><strong>Time clock:</strong> The geofenced time clock verifies staff are physically at the venue when clocking in. Mocked or inaccurate locations are rejected. Managers can review the month's hours and correct a missed clock-out.</p>
+            <p><strong>Reporting:</strong> Clocked hours can be exported as a CSV file with clock-in, clock-out, and worked hours for each person.</p>
           </div>
         </div>
 
@@ -451,8 +451,8 @@
           <button class="faq-question" type="button" aria-expanded="false">Can scheduling software integrate with my POS or payroll system?</button>
           <div class="faq-answer">
             <p>Most scheduling tools offer some form of payroll integration, either through direct connections to payroll providers or through exportable reports.</p>
-            <p>Venue Wrangler provides payroll-ready exports that include regular hours, overtime, and pay period summaries. These can be imported into payroll systems like Gusto, ADP, or QuickBooks. The geofenced time clock captures accurate clock-in and clock-out records, and managers receive alerts for late clock-ins or missed clock-outs so records are clean before export.</p>
-            <p>For POS integration, revenue and labor data in Venue Wrangler's reporting hub give managers visibility into labor costs relative to sales — a critical metric for controlling venue profitability.</p>
+            <p>Venue Wrangler exports each month's clock-ins, clock-outs, and worked hours as a CSV file you can use when you run payroll. The geofenced time clock checks that clock-ins happen at the venue, and managers can review hours and correct a missed clock-out before exporting.</p>
+            <p>For POS integration, venues that use Toast can connect it to see sales, tips, and estimated labor cost in Venue Wrangler.</p>
           </div>
         </div>
 
@@ -475,8 +475,7 @@
           <div class="faq-answer">
             <p>Last-minute changes are a fact of life in hospitality. A good scheduling tool should make them painless rather than chaotic.</p>
             <p>In Venue Wrangler, staff request shift swaps directly through the mobile app. The request goes to the manager, who can approve or deny with one tap. Once approved, the schedule updates in real time for the entire team, and both the original and new assignee receive notifications.</p>
-            <p>When coverage is needed urgently, managers can post open shifts that available staff can claim. The availability system prevents swaps or claims that would create conflicts — for example, a staff member who has marked themselves unavailable on that day won't be offered the shift.</p>
-            <p>All schedule changes are tracked, so there's always a clear record of who was originally scheduled, who swapped, and when the change was approved.</p>
+            <p>When coverage is needed urgently, managers can post open shifts that staff can request. When a manager assigns a shift, they are warned if that person has marked themselves unavailable that day.</p>
           </div>
         </div>
 
@@ -485,7 +484,7 @@
           <div class="faq-answer">
             <p>When scheduling lives in one app and reservations live in another, managers lose the connection between staffing and demand. Consider a typical scenario:</p>
             <p>Friday night has 200 covers booked, a private event in the back room, and a DJ set starting at 10 PM. The scheduling manager needs to know all of this to staff appropriately — more servers on the floor, extra bartenders, a dedicated event coordinator. But if that information is spread across three different tools, the manager is manually cross-referencing and hoping nothing slips.</p>
-            <p><strong>Venue Wrangler keeps it all in one workspace:</strong> reservations, floor plans, event details, and the schedule exist side by side. Managers can see expected covers while building the schedule. The floor plan shows which sections need coverage. Event notes from the CRM inform staffing for private dining. And the team sees the whole picture from the same app they use to check their shifts.</p>
+            <p><strong>Venue Wrangler keeps it all in one workspace:</strong> reservations, floor plans, event details, and the schedule exist side by side. Managers can check the night's reservations and event orders in the same app they use to build the schedule. And the team sees the whole picture from the same app they use to check their shifts.</p>
             <p>The result is fewer under-staffed services, less over-scheduling on slow nights, and a team that operates from a single source of truth.</p>
           </div>
         </div>
