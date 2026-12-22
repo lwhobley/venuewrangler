@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:venuewrangler_mobile/core/errors/app_error.dart';
 import 'package:venuewrangler_mobile/features/time_clock/data/attested_punch_client.dart';
@@ -160,6 +161,7 @@ void main() {
       'attestation_failed': 'could not be verified',
       'attested_punch_required': 'could not be verified',
       'location_replayed': 'identical replay',
+      'venue_geofence_required': "location isn't set up yet",
       'mocked_location': 'Mocked locations',
       'already_clocked_in': 'already clocked in',
     };
@@ -306,6 +308,56 @@ void main() {
     expect(bodies, hasLength(2));
     expect(bodies.last, equals(bodies.first));
     expect(proofs.payloads, hasLength(1));
+  });
+
+  // What functions_client throws when the connection drops: status 0, not a 5xx.
+  FunctionsFetchException dropped() =>
+      FunctionsFetchException(details: http.ClientException('offline'));
+
+  test('a dropped connection during the punch replays the same request',
+      () async {
+    final bodies = <Map<String, Object?>>[];
+    final client = _client(
+      (body) async {
+        if (body['action'] == 'challenge') return {'nonce': 'N' * 43};
+        bodies.add(body);
+        if (bodies.length == 1) throw dropped();
+        return {'reason': 'already_recorded', 'entry': _entryJson()};
+      },
+      _Proofs(null),
+    );
+
+    expect((await _punch(client)).id, _entryJson()['id']);
+    expect(bodies, hasLength(2));
+    expect(bodies.last, equals(bodies.first));
+  });
+
+  test('a punch that got no answer twice says to check time entries', () async {
+    var punches = 0;
+    final client = _client(
+      (body) async {
+        if (body['action'] == 'challenge') return {'nonce': 'N' * 43};
+        punches++;
+        throw dropped();
+      },
+      _Proofs(null),
+    );
+    await expectLater(
+      _punch(client),
+      throwsA(
+        isA<UnknownError>().having(
+          (e) => e.message,
+          'message',
+          contains('Check your time entries'),
+        ),
+      ),
+    );
+    expect(punches, 2);
+  });
+
+  test('no connection before the punch is sent is a network error', () async {
+    final client = _client((body) async => throw dropped(), _Proofs(null));
+    await expectLater(_punch(client), throwsA(isA<NetworkError>()));
   });
 
   test('requireAttested marks unavailable punches as fail-closed', () async {

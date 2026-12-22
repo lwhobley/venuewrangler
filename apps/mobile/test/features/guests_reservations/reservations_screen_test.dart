@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
+import 'package:venuewrangler_mobile/features/floor/application/floor_providers.dart';
+import 'package:venuewrangler_mobile/features/floor/data/floor_repository.dart';
+import 'package:venuewrangler_mobile/features/floor/domain/floor_table.dart';
 import 'package:venuewrangler_mobile/features/guests_reservations/application/guests_reservations_providers.dart';
 import 'package:venuewrangler_mobile/features/guests_reservations/data/guests_reservations_repository.dart';
 import 'package:venuewrangler_mobile/features/guests_reservations/domain/guest.dart';
@@ -33,6 +37,9 @@ class _FakeGuestsReservationsRepository
   String? updatedReservationId;
   String? updatedStatus;
   bool createReservationCalled = false;
+
+  /// Thrown by [updateReservationStatus] while set.
+  Object? statusError;
 
   @override
   Future<Guest> createGuest({
@@ -92,6 +99,7 @@ class _FakeGuestsReservationsRepository
     required String reservationId,
     required String status,
   }) async {
+    if (statusError != null) throw statusError!;
     updateStatusCalled = true;
     updatedReservationId = reservationId;
     updatedStatus = status;
@@ -113,6 +121,17 @@ class _FakeGuestsReservationsRepository
         updatedAt: DateTime.now(),
       );
     }
+  }
+}
+
+class _FakeFloorRepository extends Fake implements FloorRepository {
+  /// How many times the live table list was opened.
+  int streams = 0;
+
+  @override
+  Stream<List<FloorTable>> streamFloorTables({required String venueId}) {
+    streams++;
+    return Stream.value(const []);
   }
 }
 
@@ -193,6 +212,120 @@ void main() {
 
     expect(find.text('John Doe'), findsNothing);
     expect(find.text('Jane Smith'), findsOneWidget);
+  });
+
+  group('status menu', () {
+    Reservation booking({String status = 'confirmed', String? beoId}) =>
+        Reservation(
+          id: 'res-1',
+          organizationId: 'org-1',
+          venueId: 'venue-1',
+          guestName: 'John Doe',
+          partySize: 4,
+          reservationTime: DateTime.now().add(const Duration(hours: 2)),
+          status: status,
+          beoId: beoId,
+          createdAt: DateTime.now(),
+          updatedAt: DateTime.now(),
+        );
+
+    Future<ProviderContainer> openMenu(
+      WidgetTester tester,
+      Reservation reservation, {
+      FloorRepository? floor,
+      Object? statusError,
+    }) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            activeVenueProvider.overrideWith((ref) => testVenue),
+            guestsReservationsRepositoryProvider.overrideWithValue(
+              _FakeGuestsReservationsRepository(
+                initialReservations: [reservation],
+              )..statusError = statusError,
+            ),
+            if (floor != null) floorRepositoryProvider.overrideWithValue(floor),
+          ],
+          child: const MaterialApp(home: ReservationsScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pumpAndSettle();
+      return ProviderScope.containerOf(
+        tester.element(find.byType(ReservationsScreen)),
+        listen: false,
+      );
+    }
+
+    testWidgets('seating a party reloads a floor that is already loaded',
+        (tester) async {
+      final floor = _FakeFloorRepository();
+      final container = await openMenu(tester, booking(), floor: floor);
+      // The floor tab is open behind this screen.
+      final sub = container.listen(floorTablesStreamProvider, (_, __) {});
+      addTearDown(sub.close);
+      await tester.pumpAndSettle();
+      expect(floor.streams, 1);
+
+      await tester.tap(find.text('Seat'));
+      await tester.pumpAndSettle();
+      expect(floor.streams, 2);
+    });
+
+    testWidgets('a floor that is not loaded is left alone', (tester) async {
+      final floor = _FakeFloorRepository();
+      await openMenu(tester, booking(), floor: floor);
+      await tester.tap(find.text('Seat'));
+      await tester.pumpAndSettle();
+      expect(floor.streams, 0);
+    });
+
+    testWidgets('a cancelled private event cannot be seated or completed',
+        (tester) async {
+      await openMenu(tester, booking(status: 'cancelled', beoId: 'beo-1'));
+      expect(find.text('Assign to…'), findsOneWidget);
+      expect(find.text('Seat'), findsNothing);
+      expect(find.text('Complete'), findsNothing);
+    });
+
+    testWidgets('seating an event cancelled meanwhile says what to do',
+        (tester) async {
+      await openMenu(
+        tester,
+        booking(beoId: 'beo-1'),
+        statusError: const PostgrestException(
+          message: 'This event was cancelled. Confirm its event order again '
+              'first.',
+          code: '42501',
+        ),
+      );
+      await tester.tap(find.text('Seat'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'This event was cancelled. A manager must confirm its event order '
+          'again first.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('other cancelled bookings and open private events still can',
+        (tester) async {
+      await openMenu(tester, booking(status: 'cancelled'));
+      expect(find.text('Seat'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      await openMenu(tester, booking(beoId: 'beo-1'));
+      expect(find.text('Seat'), findsOneWidget);
+    });
+
+    test('the event order link is read from the row', () {
+      expect(
+        Reservation.fromJson({...booking().toJson(), 'beo_id': 'beo-1'}).beoId,
+        'beo-1',
+      );
+    });
   });
 
   group('new reservation form uses the venue clock', () {

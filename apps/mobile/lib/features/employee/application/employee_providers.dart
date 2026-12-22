@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_providers.dart';
@@ -9,12 +10,16 @@ import '../../venues/application/venue_clock.dart';
 import '../../venues/application/venues_providers.dart';
 import '../domain/employee_day.dart';
 
-/// All of today's reservations for the active venue (the business day, 6am–6am).
+/// All of today's reservations for the active venue (the business day, 6am–6am). Nothing
+/// streams them, so they reload when the app is resumed; the home screen also reloads them
+/// when the business day changes.
 final todaysReservationsProvider =
     FutureProvider.autoDispose<List<Reservation>>((ref) async {
   final venue = ref.watch(activeVenueProvider);
   if (venue == null) return const [];
   final w = businessDayWindow(ref.watch(venueClockProvider), DateTime.now());
+  final lifecycle = AppLifecycleListener(onResume: ref.invalidateSelf);
+  ref.onDispose(lifecycle.dispose);
   return ref.watch(guestsReservationsRepositoryProvider).getReservations(
         venueId: venue.id,
         from: w.start,

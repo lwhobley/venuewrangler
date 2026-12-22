@@ -2,6 +2,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/errors/app_error.dart';
 import '../../../core/errors/server_denials.dart';
+import '../../../core/network/paged_rows.dart';
 import '../domain/brighthr_models.dart';
 
 /// Reads imported BrightHR data directly (manager-tier RLS; the encrypted client secret is never
@@ -116,15 +117,18 @@ class SupabaseBrightHrRepository implements BrightHrRepository {
         .toUtc()
         .subtract(const Duration(days: 14))
         .toIso8601String();
-    final rows = await _client
-        .from('brighthr_clockings')
-        .select(
-          'external_clocking_id, external_employee_id, clock_in_at, clock_out_at, break_periods',
-        )
-        .eq('connection_id', connectionId)
-        .gte('clock_in_at', since)
-        .order('clock_in_at', ascending: false)
-        .limit(500);
+    final rows = await fetchAllRows(
+      (from, to) => _client
+          .from('brighthr_clockings')
+          .select(
+            'external_clocking_id, external_employee_id, clock_in_at, clock_out_at, break_periods',
+          )
+          .eq('connection_id', connectionId)
+          .gte('clock_in_at', since)
+          .order('clock_in_at', ascending: false)
+          .order('external_clocking_id')
+          .range(from, to),
+    );
     return rows.map(BrightHrClocking.fromJson).toList(growable: false);
   }
 

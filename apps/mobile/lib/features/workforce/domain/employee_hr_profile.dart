@@ -58,11 +58,24 @@ List<String> splitHrList(String text, {bool caseInsensitive = false}) {
   ];
 }
 
-bool canManageEmployeeDetails(String? actorRole, String targetRole) =>
+/// Mirrors the server's `app_hidden.can_manage_staff_profile`: an organization admin manages
+/// everyone except themselves and the other organization-level members.
+bool canManageEmployeeDetails(
+  String? actorRole,
+  String targetRole, {
+  required bool isSelf,
+}) =>
     actorRole == 'organization_owner' ||
-    actorRole == 'organization_admin' ||
+    (actorRole == 'organization_admin' &&
+        !isSelf &&
+        !isOrganizationLevelRole(targetRole)) ||
     (actorRole == 'venue_manager' &&
         (targetRole == 'supervisor' || targetRole == 'staff'));
+
+/// Roles held on the whole organization. These members sign in with a password only, so they
+/// never have a login PIN.
+bool isOrganizationLevelRole(String role) =>
+    role == 'organization_owner' || role == 'organization_admin';
 
 String? hrFieldProblem(String key, String text) {
   final value = text.trim();

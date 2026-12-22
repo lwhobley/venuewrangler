@@ -127,6 +127,15 @@ class _ChecklistCompletionScreenState
         ref.watch(checklistItemsForTemplateProvider(widget.templateId));
     final liveAsync = ref.watch(checklistLiveChecksProvider(widget.templateId));
     final live = liveAsync.valueOrNull ?? const <String, ChecklistItemCheck>{};
+    // Until today's checks have arrived every item reads as unticked, so a submission would
+    // record finished work as not done. A connection lost after that keeps the last known
+    // checks and can still be submitted (and queued). A failed or running business-day lookup
+    // means the checks on hand may be yesterday's.
+    final dateAsync =
+        ref.watch(checklistBusinessDateProvider(widget.templateId));
+    final checksLoading = liveAsync.isLoading || dateAsync.isLoading;
+    final checksReady =
+        liveAsync.hasValue && !checksLoading && !dateAsync.hasError;
     ref.listen(checklistLiveChecksProvider(widget.templateId), (_, next) {
       final checks = next.valueOrNull;
       if (checks == null || _pending.isEmpty) return;
@@ -206,10 +215,44 @@ class _ChecklistCompletionScreenState
                       ? null
                       : (checked) => _toggle(item.id, checked ?? false),
                 ),
+              if (!checksReady)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                  child: checksLoading
+                      ? const Text(
+                          "Loading today's checkmarks. You can submit once "
+                          'they appear.',
+                        )
+                      : Row(
+                          children: [
+                            const Expanded(
+                              child: Text(
+                                "Couldn't load today's checkmarks, so this "
+                                "checklist can't be submitted yet.",
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            OutlinedButton(
+                              onPressed: () => ref
+                                ..invalidate(
+                                  checklistBusinessDateProvider(
+                                    widget.templateId,
+                                  ),
+                                )
+                                ..invalidate(
+                                  checklistLiveChecksProvider(
+                                    widget.templateId,
+                                  ),
+                                ),
+                              child: const Text('Retry'),
+                            ),
+                          ],
+                        ),
+                ),
               Padding(
                 padding: const EdgeInsets.all(16),
                 child: FilledButton(
-                  onPressed: _submitting
+                  onPressed: _submitting || !checksReady
                       ? null
                       : () => _submit(items.map((i) => i.id)),
                   child: _submitting

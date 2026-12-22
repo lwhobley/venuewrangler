@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' show ClientException;
 import 'package:venuewrangler_mobile/core/auth/auth_providers.dart';
 import 'package:venuewrangler_mobile/core/theme/app_theme.dart';
 import 'package:venuewrangler_mobile/features/documents/application/documents_providers.dart';
@@ -31,12 +32,15 @@ class _Documents implements DocumentsRepository {
       throw Exception('Failed host lookup');
 
   @override
+  Future<void> deleteDocument({required String documentId}) async =>
+      throw ClientException('Failed host lookup');
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }
 
 void main() {
-  testWidgets('opening a document that fails offline is reported',
-      (tester) async {
+  Future<void> pump(WidgetTester tester) async {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -58,6 +62,30 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+  }
+
+  testWidgets('deleting a document that fails offline is reported',
+      (tester) async {
+    await pump(tester);
+
+    await tester.tap(find.byTooltip('Delete'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(
+      find.text(
+        'Could not delete the document. Check your connection and try again.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Opening checklist'), findsOneWidget);
+  });
+
+  testWidgets('opening a document that fails offline is reported',
+      (tester) async {
+    await pump(tester);
 
     await tester.tap(find.text('Opening checklist'));
     await tester.pumpAndSettle();

@@ -9,6 +9,7 @@ import '../../../core/theme/ops_colors.dart';
 import '../../../core/widgets/show_dialog_disposing.dart';
 import '../../../core/widgets/state_views.dart';
 import '../../../core/widgets/status_chip.dart';
+import '../../floor/application/floor_providers.dart';
 import '../../venues/application/venues_providers.dart';
 import '../../venues/application/venue_clock.dart';
 import '../../venues/domain/venue_timezone.dart';
@@ -26,6 +27,12 @@ String _reservationWriteErrorMessage(Object error, {required String fallback}) {
       error.code == '23505' &&
       error.message.contains('reservation_hold_conflict')) {
     return 'This time overlaps a confirmed event. Choose another time.';
+  }
+  // guard_private_event_reservation: another person cancelled the event since this list loaded.
+  if (error is PostgrestException &&
+      error.code == '42501' &&
+      error.message.contains('This event was cancelled')) {
+    return 'This event was cancelled. A manager must confirm its event order again first.';
   }
   return fallback;
 }
@@ -84,14 +91,21 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
   }
 
   Future<void> _updateStatus(String reservationId, String status) async {
+    // Captured while mounted: the floor still has to refresh if this screen closes first.
+    final container = ProviderScope.containerOf(context, listen: false);
     await _runReservationMutation(
       reservationId,
-      () => ref
-          .read(guestsReservationsRepositoryProvider)
-          .updateReservationStatus(
-            reservationId: reservationId,
-            status: status,
-          ),
+      () async {
+        await container
+            .read(guestsReservationsRepositoryProvider)
+            .updateReservationStatus(
+              reservationId: reservationId,
+              status: status,
+            );
+        // The database moves the tables held for this party with it. Does nothing when no
+        // screen has the floor loaded.
+        container.invalidate(floorTablesStreamProvider);
+      },
     );
   }
 
@@ -629,9 +643,11 @@ class _ReservationListTile extends StatelessWidget {
             itemBuilder: (context) => [
               if (onAssign != null)
                 const PopupMenuItem(value: 'assign', child: Text('Assign to…')),
-              if (reservation.status != 'seated')
+              if (reservation.status != 'seated' &&
+                  !reservation.isCancelledPrivateEvent)
                 const PopupMenuItem(value: 'seated', child: Text('Seat')),
-              if (reservation.status != 'completed')
+              if (reservation.status != 'completed' &&
+                  !reservation.isCancelledPrivateEvent)
                 const PopupMenuItem(
                   value: 'completed',
                   child: Text('Complete'),

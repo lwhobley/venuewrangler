@@ -57,8 +57,58 @@ final activeConversationIdProvider = StateProvider.autoDispose<String?>((ref) {
   return null;
 });
 
-final conversationMessagesProvider = FutureProvider.autoDispose
-    .family<List<ChatMessage>, String>((ref, conversationId) async {
-  final repo = ref.watch(chatRepositoryProvider);
-  return repo.getMessages(conversationId: conversationId);
-});
+/// The loaded part of a thread, oldest first; [hasOlder] when the server has more before it.
+typedef ChatThread = ({List<ChatMessage> messages, bool hasOlder});
+
+final conversationMessagesProvider = AsyncNotifierProvider.autoDispose
+    .family<ConversationMessages, ChatThread, String>(ConversationMessages.new);
+
+/// The newest messages of one conversation. The part already loaded is kept when the thread
+/// refreshes, so scrolling back is not undone by a new message.
+class ConversationMessages
+    extends AutoDisposeFamilyAsyncNotifier<ChatThread, String> {
+  int _limit = kChatPageSize;
+
+  /// Identifies the current build; null once it is out of date or the thread is closed.
+  Object? _run;
+
+  @override
+  Future<ChatThread> build(String conversationId) async {
+    _run = Object();
+    ref.onDispose(() => _run = null);
+    while (true) {
+      final limit = _limit;
+      final thread = await _fetch(limit);
+      // Older messages were asked for meanwhile; do not go back to the shorter part.
+      if (limit >= _limit) return thread;
+    }
+  }
+
+  Future<ChatThread> _fetch(int limit) async {
+    // One more than shown tells whether there is anything older.
+    final messages = await ref
+        .read(chatRepositoryProvider)
+        .getMessages(conversationId: arg, limit: limit + 1);
+    return messages.length > limit
+        ? (
+            messages: messages.sublist(messages.length - limit),
+            hasOlder: true,
+          )
+        : (messages: messages, hasOlder: false);
+  }
+
+  /// Loads the next older messages. Throws, leaving the thread as it was, when that fails.
+  Future<void> loadOlder() async {
+    final run = _run;
+    final before = _limit;
+    _limit = before + kChatPageSize;
+    try {
+      final thread = await _fetch(_limit);
+      // If the thread refreshed meanwhile, that refresh already uses the new limit.
+      if (run != null && identical(run, _run)) state = AsyncData(thread);
+    } catch (_) {
+      _limit = before;
+      rethrow;
+    }
+  }
+}

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:venuewrangler_mobile/core/auth/auth_providers.dart';
+import 'package:venuewrangler_mobile/core/errors/app_error.dart';
 import 'package:venuewrangler_mobile/core/theme/app_theme.dart';
 import 'package:venuewrangler_mobile/features/media/application/image_picker_service.dart';
 import 'package:venuewrangler_mobile/features/venues/application/venues_providers.dart';
@@ -15,6 +16,18 @@ import 'package:venuewrangler_mobile/features/workforce/domain/employee_hr_profi
 import 'package:venuewrangler_mobile/features/workforce/domain/workforce_models.dart';
 import 'package:venuewrangler_mobile/features/workforce/presentation/employee_profile_widgets.dart';
 import 'package:venuewrangler_mobile/features/workforce/presentation/workforce_roster_screen.dart';
+
+import '../mfa/fake_mfa_repository.dart';
+
+class _MfaGatedWorkforce extends _Workforce {
+  @override
+  Future<void> createInvite({
+    required String venueId,
+    required String email,
+    required WorkforceRole role,
+  }) async =>
+      throw const MfaRequiredError();
+}
 
 class _Workforce implements WorkforceRepository {
   _Workforce([this.roster = const []]);
@@ -203,6 +216,104 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(
       find.text('Could not revoke the invite. Please try again.'),
+      findsOneWidget,
+    );
+  });
+
+  final venue = Venue(
+    id: 'venue-1',
+    organizationId: 'org',
+    name: 'Venue',
+    createdAt: DateTime(2026),
+  );
+
+  testWidgets('an admin gets no HR or PIN actions the server would refuse',
+      (tester) async {
+    tester.view.physicalSize = const Size(900, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    Future<void> open(String actorRole, String name) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            activeVenueProvider.overrideWith((ref) => venue),
+            currentUserIdProvider.overrideWithValue('boss'),
+            myVenueRoleProvider.overrideWith((ref) async => actorRole),
+            workforceRepositoryProvider.overrideWithValue(
+              _Workforce(const [
+                RosterMember(
+                  userId: 'peer',
+                  role: 'organization_admin',
+                  displayName: 'Peer Admin',
+                ),
+                RosterMember(
+                  userId: 'server',
+                  role: 'staff',
+                  displayName: 'Sam Server',
+                ),
+              ]),
+            ),
+            employeeProfilesRepositoryProvider.overrideWithValue(_Profiles()),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: const WorkforceRosterScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(name));
+      await tester.pumpAndSettle();
+    }
+
+    await open('organization_admin', 'Peer Admin');
+    expect(find.byType(EmployeeHrCard), findsNothing);
+
+    await open('organization_admin', 'Sam Server');
+    expect(find.byType(EmployeeHrCard), findsOneWidget);
+    expect(find.text('Staff Login PIN'), findsOneWidget);
+
+    // An owner may edit an admin's details, but organization admins have no PIN.
+    await open('organization_owner', 'Peer Admin');
+    expect(find.byType(EmployeeHrCard), findsOneWidget);
+    expect(find.text('Staff Login PIN'), findsNothing);
+  });
+
+  testWidgets('an invite that needs two-factor offers to set it up',
+      (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          activeVenueProvider.overrideWith((ref) => venue),
+          currentUserIdProvider.overrideWithValue('boss'),
+          myVenueRoleProvider.overrideWith((ref) async => 'venue_manager'),
+          canManageActiveVenueProvider.overrideWith((ref) async => true),
+          workforceRepositoryProvider.overrideWithValue(_MfaGatedWorkforce()),
+          mfaRepositoryProvider.overrideWithValue(FakeMfaRepository()),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const WorkforceRosterScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add New Staff'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'new@example.com');
+    await tester.tap(find.widgetWithText(FilledButton, 'Invite'));
+    // The Invite button spins behind the dialog, so this never settles.
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(find.text('Two-factor authentication required'), findsOneWidget);
+    expect(find.text('Set up'), findsOneWidget);
+    await tester.tap(find.text('Not now'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Set up an authenticator app in'),
       findsOneWidget,
     );
   });

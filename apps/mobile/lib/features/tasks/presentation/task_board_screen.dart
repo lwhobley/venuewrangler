@@ -12,7 +12,9 @@ import '../../../core/theme/ops_colors.dart';
 import '../../../core/widgets/state_views.dart';
 import '../../../core/widgets/status_chip.dart';
 import '../../../core/widgets/tab_shortcuts.dart';
+import '../../venues/application/venue_clock.dart';
 import '../../venues/application/venues_providers.dart';
+import '../../venues/presentation/venue_time_widgets.dart';
 import '../../workforce/application/workforce_providers.dart';
 import '../../workforce/domain/workforce_models.dart';
 import '../application/task_status_change.dart';
@@ -35,8 +37,8 @@ const _months = [
   'Dec',
 ];
 
-String _dueLabel(DateTime d) {
-  final l = d.toLocal();
+/// "Jan 5, 7:00 PM" for a venue wall time.
+String _dueLabel(DateTime l) {
   final h = l.hour % 12 == 0 ? 12 : l.hour % 12;
   final m = l.minute.toString().padLeft(2, '0');
   return '${_months[l.month - 1]} ${l.day}, $h:$m ${l.hour < 12 ? 'AM' : 'PM'}';
@@ -81,6 +83,7 @@ class _TaskBoardScreenState extends ConsumerState<TaskBoardScreen> {
           bottom: MediaQuery.of(context).viewInsets.bottom,
         ),
         child: _NewTaskForm(
+          clock: container.read(venueClockProvider),
           save: (result) async {
             if (!mounted || ref.read(activeVenueProvider)?.id != venueId) {
               return 'Venue changed. Close this form and try again.';
@@ -116,6 +119,7 @@ class _TaskBoardScreenState extends ConsumerState<TaskBoardScreen> {
       context: context,
       showDragHandle: true,
       builder: (context) => _TaskDetails(
+        clock: container.read(venueClockProvider),
         task: task,
         shown: shown,
         assignee: assignee,
@@ -150,6 +154,7 @@ class _TaskBoardScreenState extends ConsumerState<TaskBoardScreen> {
       return const Scaffold(body: Center(child: Text('No venue selected.')));
     }
     final tasksAsync = ref.watch(tasksForVenueProvider(venue.id));
+    final clock = ref.watch(venueClockProvider);
     final queue = ref.watch(offlineQueueControllerProvider);
     final pending = pendingTaskStatuses(
       queue.pending,
@@ -194,6 +199,7 @@ class _TaskBoardScreenState extends ConsumerState<TaskBoardScreen> {
               Widget card(OperationalTask t) {
                 final shown = displayedStatus(t, pending);
                 return _TaskCard(
+                  clock: clock,
                   task: t,
                   shown: shown,
                   syncing: pending.containsKey(t.id),
@@ -420,6 +426,7 @@ class _LaneColumn extends StatelessWidget {
 
 class _TaskCard extends StatelessWidget {
   const _TaskCard({
+    required this.clock,
     required this.task,
     required this.shown,
     required this.syncing,
@@ -427,6 +434,7 @@ class _TaskCard extends StatelessWidget {
     required this.onTap,
   });
 
+  final VenueClock clock;
   final OperationalTask task;
   final TaskStatus shown;
   final bool syncing;
@@ -472,8 +480,8 @@ class _TaskCard extends StatelessWidget {
                   if (task.dueAt != null)
                     StatusChip(
                       label: overdue
-                          ? 'Overdue ${_dueLabel(task.dueAt!)}'
-                          : 'Due ${_dueLabel(task.dueAt!)}',
+                          ? 'Overdue ${_dueLabel(clock.wall(task.dueAt!))}'
+                          : 'Due ${_dueLabel(clock.wall(task.dueAt!))}',
                       tone: overdue ? Tone.danger : Tone.neutral,
                       icon: Icons.schedule,
                       dense: true,
@@ -524,11 +532,13 @@ class _TaskCard extends StatelessWidget {
 
 class _TaskDetails extends StatelessWidget {
   const _TaskDetails({
+    required this.clock,
     required this.task,
     required this.shown,
     required this.assignee,
   });
 
+  final VenueClock clock;
   final OperationalTask task;
   final TaskStatus shown;
   final String? assignee;
@@ -549,7 +559,8 @@ class _TaskDetails extends StatelessWidget {
               Text(task.description!),
             ],
             const SizedBox(height: 8),
-            if (task.dueAt != null) Text('Due ${_dueLabel(task.dueAt!)}'),
+            if (task.dueAt != null)
+              Text('Due ${_dueLabel(clock.wall(task.dueAt!))}'),
             if (assignee != null) Text('Assigned to $assignee'),
             const SizedBox(height: 16),
             Text('Move to', style: theme.textTheme.labelMedium),
@@ -593,7 +604,9 @@ class _NewTask {
 }
 
 class _NewTaskForm extends StatefulWidget {
-  const _NewTaskForm({required this.save});
+  const _NewTaskForm({required this.clock, required this.save});
+
+  final VenueClock clock;
   final Future<String?> Function(_NewTask) save;
 
   @override
@@ -603,7 +616,10 @@ class _NewTaskForm extends StatefulWidget {
 class _NewTaskFormState extends State<_NewTaskForm> {
   final _title = TextEditingController();
   final _description = TextEditingController();
+
+  /// A venue wall time; converted to an instant only when saved.
   DateTime? _due;
+  String? _dueError;
   String? _error;
 
   @override
@@ -614,23 +630,22 @@ class _NewTaskFormState extends State<_NewTaskForm> {
   }
 
   Future<void> _pickDue() async {
-    final now = DateTime.now();
-    final date = await showDatePicker(
-      context: context,
-      initialDate: _due ?? now,
-      firstDate: now.subtract(const Duration(days: 1)),
-      lastDate: now.add(const Duration(days: 365)),
+    final now = widget.clock.now;
+    final picked = await pickVenueDateTime(
+      context,
+      initial: _due ?? now,
+      nowWall: now,
     );
-    if (date == null || !mounted) return;
-    final time = await showTimePicker(
-      context: context,
-      initialTime: TimeOfDay.fromDateTime(_due ?? now),
-    );
-    if (time == null || !mounted) return;
-    setState(
-      () => _due =
-          DateTime(date.year, date.month, date.day, time.hour, time.minute),
-    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      if (widget.clock.instantOrNull(picked) == null) {
+        _dueError =
+            "That time doesn't exist on this date because clocks go forward. Choose another time.";
+      } else {
+        _due = picked;
+        _dueError = null;
+      }
+    });
   }
 
   bool _saving = false;
@@ -642,8 +657,14 @@ class _NewTaskFormState extends State<_NewTaskForm> {
       return;
     }
     setState(() => _saving = true);
-    final error =
-        await widget.save(_NewTask(title, _description.text.trim(), _due));
+    final due = _due;
+    final error = await widget.save(
+      _NewTask(
+        title,
+        _description.text.trim(),
+        due == null ? null : widget.clock.instant(due),
+      ),
+    );
     if (!mounted) return;
     if (error == null) {
       Navigator.pop(context);
@@ -688,7 +709,21 @@ class _NewTaskFormState extends State<_NewTaskForm> {
             ListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Due'),
-              subtitle: Text(_due == null ? 'No due date' : _dueLabel(_due!)),
+              // Without a known time zone a picked time would be saved wrongly, so a task can
+              // still be created here but not given a due time.
+              enabled: widget.clock.isSupported,
+              subtitle: _dueError != null
+                  ? Text(
+                      _dueError!,
+                      style: TextStyle(color: theme.colorScheme.error),
+                    )
+                  : Text(
+                      !widget.clock.isSupported
+                          ? unsupportedTimezoneMessage(widget.clock.timezoneId)
+                          : _due == null
+                              ? 'No due date'
+                              : _dueLabel(_due!),
+                    ),
               trailing: _due == null
                   ? const Icon(Icons.edit_calendar_outlined)
                   : IconButton(

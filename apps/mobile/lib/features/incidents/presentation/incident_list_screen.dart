@@ -123,7 +123,7 @@ class IncidentListScreen extends ConsumerWidget {
                         for (final title in draftTitlesById.values)
                           _DraftTile(title: title),
                         for (final incident in incidents)
-                          _IncidentTile(incident: incident, venueId: venue.id),
+                          _IncidentTile(incident: incident, venue: venue),
                       ],
                     );
                   },
@@ -194,16 +194,9 @@ class IncidentListScreen extends ConsumerWidget {
                   alignment: Alignment.centerLeft,
                   child: TextButton.icon(
                     onPressed: () async {
-                      final picked = await container
-                          .read(imagePickerServiceProvider)
-                          .pickImage(source: ImageSource.camera);
-                      if (picked == null || !context.mounted) return;
-                      // Let the reporter mark up the photo (circle the damage, add a label…)
-                      // before it's attached; backing out keeps the original.
-                      final annotate = container.read(photoAnnotatorProvider);
-                      final annotated = await annotate(context, picked);
-                      if (!context.mounted) return;
-                      setState(() => photoPath = annotated ?? picked);
+                      final photo = await _takePhoto(context, container);
+                      if (photo == null || !context.mounted) return;
+                      setState(() => photoPath = photo);
                     },
                     icon: const Icon(Icons.camera_alt_outlined),
                     label: Text(
@@ -316,92 +309,6 @@ class IncidentListScreen extends ConsumerWidget {
     return true;
   }
 
-  Future<void> _attachPhoto(
-    ScaffoldMessengerState messenger,
-    ProviderContainer container, {
-    required String incidentId,
-    required Venue venue,
-    required String photoPath,
-  }) async {
-    final attachmentId = _uuid.v4();
-    final extension =
-        photoPath.contains('.') ? photoPath.split('.').last : 'jpg';
-    // Path: {org}/{venue}/{incident_id}/{attachmentId}.ext — Storage RLS joins the
-    // incident id (see 20261123155616_incident_evidence_rls_alignment.sql).
-    final objectPath =
-        '${venue.organizationId}/${venue.id}/$incidentId/$attachmentId.$extension';
-
-    try {
-      await container.read(mediaRepositoryProvider).uploadIncidentEvidence(
-            attachmentId: attachmentId,
-            incidentId: incidentId,
-            objectPath: objectPath,
-            localFilePath: photoPath,
-          );
-    } catch (error) {
-      if (error is PostgrestException && error.code == '42501') {
-        messenger.showSnackBar(
-          const SnackBar(
-            content: Text(
-              "Incident reported, but you don't have permission to attach evidence to it.",
-            ),
-          ),
-        );
-        return;
-      }
-      if (!isTransportFailure(error)) {
-        messenger.showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Incident reported, but the photo could not be attached. Please try again.',
-            ),
-          ),
-        );
-        return;
-      }
-      await _attachPhotoOffline(
-        container,
-        incidentId: incidentId,
-        venue: venue,
-        photoPath: photoPath,
-        attachmentId: attachmentId,
-        objectPath: objectPath,
-      );
-      messenger.showSnackBar(
-        const SnackBar(
-          content: Text(
-            "Incident reported. The photo will upload once you're back online.",
-          ),
-        ),
-      );
-    }
-  }
-
-  Future<void> _attachPhotoOffline(
-    ProviderContainer container, {
-    required String incidentId,
-    required Venue venue,
-    required String photoPath,
-    String? attachmentId,
-    String? objectPath,
-  }) async {
-    final resolvedAttachmentId = attachmentId ?? _uuid.v4();
-    final extension =
-        photoPath.contains('.') ? photoPath.split('.').last : 'jpg';
-    final resolvedObjectPath = objectPath ??
-        '${venue.organizationId}/${venue.id}/$incidentId/$resolvedAttachmentId.$extension';
-
-    final mutation = buildIncidentEvidenceUploadMutation(
-      attachmentId: resolvedAttachmentId,
-      incidentId: incidentId,
-      objectPath: resolvedObjectPath,
-      localFilePath: photoPath,
-    );
-    await container
-        .read(offlineQueueControllerProvider.notifier)
-        .enqueue(mutation);
-  }
-
   Future<void> _queueIncidentOffline(
     ScaffoldMessengerState messenger,
     ProviderContainer container,
@@ -431,6 +338,117 @@ class IncidentListScreen extends ConsumerWidget {
   }
 }
 
+/// Takes a photo and lets the reporter mark it up (circle the damage, add a label…) before it is
+/// attached; backing out of that keeps the original. Null when no photo was taken.
+Future<String?> _takePhoto(
+  BuildContext context,
+  ProviderContainer container,
+) async {
+  final picked = await container
+      .read(imagePickerServiceProvider)
+      .pickImage(source: ImageSource.camera);
+  if (picked == null || !context.mounted) return null;
+  final annotated =
+      await container.read(photoAnnotatorProvider)(context, picked);
+  return annotated ?? picked;
+}
+
+/// Uploads [photoPath] as evidence, or queues it when offline. [justReported] picks the wording:
+/// the photo goes with a report being filed now, or is added to an existing one.
+Future<void> _attachPhoto(
+  ScaffoldMessengerState messenger,
+  ProviderContainer container, {
+  required String incidentId,
+  required Venue venue,
+  required String photoPath,
+  bool justReported = true,
+}) async {
+  final attachmentId = _uuid.v4();
+  final extension = photoPath.contains('.') ? photoPath.split('.').last : 'jpg';
+  // Path: {org}/{venue}/{incident_id}/{attachmentId}.ext — Storage RLS joins the
+  // incident id (see 20261123155616_incident_evidence_rls_alignment.sql).
+  final objectPath =
+      '${venue.organizationId}/${venue.id}/$incidentId/$attachmentId.$extension';
+
+  try {
+    await container.read(mediaRepositoryProvider).uploadIncidentEvidence(
+          attachmentId: attachmentId,
+          incidentId: incidentId,
+          objectPath: objectPath,
+          localFilePath: photoPath,
+        );
+    if (!justReported) {
+      messenger.showSnackBar(const SnackBar(content: Text('Photo attached.')));
+    }
+  } catch (error) {
+    if (error is PostgrestException && error.code == '42501') {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            justReported
+                ? "Incident reported, but you don't have permission to attach evidence to it."
+                : "You don't have permission to attach evidence to this incident.",
+          ),
+        ),
+      );
+      return;
+    }
+    if (!isTransportFailure(error)) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            justReported
+                ? 'Incident reported, but the photo could not be attached. Open the incident to try again.'
+                : 'The photo could not be attached. Please try again.',
+          ),
+        ),
+      );
+      return;
+    }
+    await _attachPhotoOffline(
+      container,
+      incidentId: incidentId,
+      venue: venue,
+      photoPath: photoPath,
+      attachmentId: attachmentId,
+      objectPath: objectPath,
+    );
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          justReported
+              ? "Incident reported. The photo will upload once you're back online."
+              : "The photo will upload once you're back online.",
+        ),
+      ),
+    );
+  }
+}
+
+Future<void> _attachPhotoOffline(
+  ProviderContainer container, {
+  required String incidentId,
+  required Venue venue,
+  required String photoPath,
+  String? attachmentId,
+  String? objectPath,
+}) async {
+  final resolvedAttachmentId = attachmentId ?? _uuid.v4();
+  final extension = photoPath.contains('.') ? photoPath.split('.').last : 'jpg';
+  final resolvedObjectPath = objectPath ??
+      '${venue.organizationId}/${venue.id}/$incidentId/$resolvedAttachmentId.$extension';
+
+  final mutation = buildIncidentEvidenceUploadMutation(
+    attachmentId: resolvedAttachmentId,
+    incidentId: incidentId,
+    objectPath: resolvedObjectPath,
+    localFilePath: photoPath,
+  );
+  await container
+      .read(offlineQueueControllerProvider.notifier)
+      .enqueue(mutation);
+}
+
 class _DraftTile extends StatelessWidget {
   const _DraftTile({required this.title});
 
@@ -448,10 +466,10 @@ class _DraftTile extends StatelessWidget {
 }
 
 class _IncidentTile extends ConsumerWidget {
-  const _IncidentTile({required this.incident, required this.venueId});
+  const _IncidentTile({required this.incident, required this.venue});
 
   final Incident incident;
-  final String venueId;
+  final Venue venue;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -470,12 +488,14 @@ class _IncidentTile extends ConsumerWidget {
   }
 
   Future<void> _showDetails(BuildContext context, WidgetRef ref) async {
+    final container = ProviderScope.containerOf(context, listen: false);
+    final messenger = ScaffoldMessenger.of(context);
     final evidenceFuture =
         ref.read(incidentsRepositoryProvider).fetchEvidenceUrls(incident.id);
     // The dialog's FutureBuilder reports a failure; this only stops a failure that lands before
     // the dialog's first build from also surfacing as an unhandled error.
     unawaited(evidenceFuture.then((_) {}, onError: (_) {}));
-    await showDialog<void>(
+    final attach = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(incident.title),
@@ -528,12 +548,42 @@ class _IncidentTile extends ConsumerWidget {
           ),
         ),
         actions: [
+          // Everyone the server shows an incident to (its reporter, supervisors and managers)
+          // may add evidence to it. Native-only, as in the report form.
+          if (!kIsWeb)
+            TextButton.icon(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              icon: const Icon(Icons.camera_alt_outlined),
+              label: const Text('Attach photo'),
+            ),
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(),
             child: const Text('Close'),
           ),
         ],
       ),
+    );
+    if (attach != true || !context.mounted) return;
+    final String? photo;
+    try {
+      photo = await _takePhoto(context, container);
+    } catch (_) {
+      // Such as no camera permission.
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Could not take a photo. Check camera access.'),
+        ),
+      );
+      return;
+    }
+    if (photo == null) return;
+    await _attachPhoto(
+      messenger,
+      container,
+      incidentId: incident.id,
+      venue: venue,
+      photoPath: photo,
+      justReported: false,
     );
   }
 
@@ -543,7 +593,7 @@ class _IncidentTile extends ConsumerWidget {
       await ref
           .read(incidentsRepositoryProvider)
           .updateStatus(incident.id, IncidentStatus.resolved);
-      container.invalidate(incidentsForVenueProvider(venueId));
+      container.invalidate(incidentsForVenueProvider(venue.id));
     } catch (error) {
       // Any failure (permission, constraint, or network) must surface, or the button would
       // seem to do nothing.

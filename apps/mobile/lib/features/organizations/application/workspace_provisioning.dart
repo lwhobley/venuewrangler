@@ -43,7 +43,7 @@ class WorkspaceProvisioningController
 
   /// Creates a workspace named [name] in [timezone]. Returns whether it now exists.
   Future<bool> create({required String name, required String timezone}) =>
-      _start(name, timezone, fromPendingMetadata: false);
+      _start(name, timezone, fromPendingMetadata: false, isRetry: false);
 
   /// Finishes a "Launch Workspace" sign-up whose name is waiting in auth user metadata. A
   /// no-op if the account already has an organization (the metadata is just cleared), which
@@ -52,9 +52,10 @@ class WorkspaceProvisioningController
     required String name,
     required String timezone,
   }) =>
-      _start(name, timezone, fromPendingMetadata: true);
+      _start(name, timezone, fromPendingMetadata: true, isRetry: false);
 
-  /// Re-runs the last attempt, for the Retry button after a failure.
+  /// Re-runs the last attempt, for the Retry button after a failure. The failed attempt may
+  /// have created the workspace and only lost its reply, so this looks for it first.
   Future<bool> retry() {
     final last = _lastRequest;
     if (last == null) return Future.value(false);
@@ -62,6 +63,7 @@ class WorkspaceProvisioningController
       last.name,
       last.timezone,
       fromPendingMetadata: last.fromPendingMetadata,
+      isRetry: true,
     );
   }
 
@@ -69,12 +71,17 @@ class WorkspaceProvisioningController
     String name,
     String timezone, {
     required bool fromPendingMetadata,
+    required bool isRetry,
   }) {
     final running = _inFlight;
     if (running != null) return running;
     late final Future<bool> attempt;
-    attempt = _run(name, timezone, fromPendingMetadata: fromPendingMetadata)
-        .whenComplete(() {
+    attempt = _run(
+      name,
+      timezone,
+      fromPendingMetadata: fromPendingMetadata,
+      isRetry: isRetry,
+    ).whenComplete(() {
       if (identical(_inFlight, attempt)) _inFlight = null;
     });
     _inFlight = attempt;
@@ -85,6 +92,7 @@ class WorkspaceProvisioningController
     String name,
     String timezone, {
     required bool fromPendingMetadata,
+    required bool isRetry,
   }) async {
     _lastRequest = (
       name: name,
@@ -97,11 +105,13 @@ class WorkspaceProvisioningController
     try {
       final repo = _ref.read(organizationsRepositoryProvider);
 
-      if (fromPendingMetadata) {
+      if (fromPendingMetadata || isRetry) {
         final existing = await repo.fetchMyOrganizations();
         if (!mounted) return false;
-        if (existing.isNotEmpty) {
-          await _clearPendingMetadata();
+        if (fromPendingMetadata
+            ? existing.isNotEmpty
+            : existing.any((org) => org.name.trim() == name.trim())) {
+          if (fromPendingMetadata) await _clearPendingMetadata();
           if (!mounted) return false;
           _ref.invalidate(myOrganizationsProvider);
           state = const WorkspaceProvisioningState();

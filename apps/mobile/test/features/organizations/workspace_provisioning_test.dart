@@ -23,6 +23,9 @@ class _FakeOrganizationsRepository implements OrganizationsRepository {
   /// Errors thrown by successive createWorkspace calls, oldest first; empty means succeed.
   final List<Object> failures = [];
 
+  /// createWorkspace succeeds on the server but its answer never arrives.
+  bool replyLost = false;
+
   int fetches = 0;
   final List<({String organization, String venue, String timezone})> created =
       [];
@@ -43,6 +46,16 @@ class _FakeOrganizationsRepository implements OrganizationsRepository {
       (organization: organizationName, venue: venueName, timezone: timezone),
     );
     await gate?.future;
+    if (replyLost) {
+      existing = [
+        Organization(
+          id: 'org-new',
+          name: organizationName,
+          createdAt: DateTime(2026),
+        ),
+      ];
+      throw TimeoutException('lost reply');
+    }
     if (failures.isNotEmpty) throw failures.removeAt(0);
     final org = Organization(
       id: 'org-new',
@@ -159,6 +172,23 @@ void main() {
     expect(repo.created, hasLength(2));
     expect(repo.created.last.organization, 'Riverside');
     expect(container.read(activeVenueProvider)?.id, 'venue-new');
+  });
+
+  test(
+      'retry after a lost reply finds the workspace instead of making a second',
+      () async {
+    repo.replyLost = true;
+    expect(
+      await controller().create(name: 'Riverside', timezone: 'UTC'),
+      isFalse,
+    );
+
+    expect(await controller().retry(), isTrue);
+
+    expect(repo.created, hasLength(1));
+    expect(state().status, WorkspaceProvisioningStatus.idle);
+    final orgs = await container.read(myOrganizationsProvider.future);
+    expect(orgs.map((o) => o.id), ['org-new']);
   });
 
   test('an unexpected error gets a readable message, not a stack trace',

@@ -67,6 +67,10 @@ String? passwordPolicyProblem(String password) {
   return null;
 }
 
+/// Supabase Auth refuses a password change (`secure_password_change`) with this code when the
+/// session is more than 24 hours old.
+const passwordReauthRequiredCode = 'reauthentication_needed';
+
 /// UI/controllers depend on this interface, never on `SupabaseClient` directly — per the
 /// migration plan's requirement that "UI does not directly call Supabase clients." The only
 /// implementation today is [SupabaseAuthRepository]; a fake implementation backs widget
@@ -108,9 +112,13 @@ abstract interface class AuthRepository {
 }
 
 class SupabaseAuthRepository implements AuthRepository {
-  const SupabaseAuthRepository(this._client);
+  const SupabaseAuthRepository(this._client, {this.onStalePasswordFlag});
 
   final SupabaseClient _client;
+
+  /// Called with the current access token when the password was changed but the session could
+  /// not be refreshed, so that session still carries the old `must_change_password` flag.
+  final void Function(String accessToken)? onStalePasswordFlag;
 
   @override
   Session? get currentSession => _client.auth.currentSession;
@@ -205,12 +213,27 @@ class SupabaseAuthRepository implements AuthRepository {
     // The admin-set "change your starting password" flag lives in app_metadata, which only
     // the server can write: a database trigger on auth.users clears it when the password
     // actually changes. updateUser's response is the user as Auth loaded it before the write,
-    // so it still carries the flag: refresh the session to load the cleared metadata. Best
-    // effort, since the password is already changed and any later token refresh does the same.
-    await _client.auth.updateUser(UserAttributes(password: newPassword));
+    // so it still carries the flag: refresh the session to load the cleared metadata. If that
+    // fails the password is still changed, so report the stale flag instead of an error.
+    try {
+      await _client.auth.updateUser(UserAttributes(password: newPassword));
+    } on AuthException catch (error) {
+      if (error.code != passwordReauthRequiredCode) rethrow;
+      throw AuthException(
+        'You signed in more than a day ago. Sign out, sign in again, then '
+        'change your password.',
+        statusCode: error.statusCode,
+        code: error.code,
+      );
+    }
+    final token = currentSession?.accessToken;
     try {
       await _client.auth.refreshSession();
     } catch (_) {}
+    // Compared rather than caught: the client can also hand back the old session.
+    if (token != null && currentSession?.accessToken == token) {
+      onStalePasswordFlag?.call(token);
+    }
   }
 
   @override

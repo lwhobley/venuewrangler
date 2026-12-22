@@ -32,7 +32,11 @@ final passwordRecoveryStorageProvider = Provider<SecureSessionStorage>(
 
 final authRepositoryProvider = Provider<AuthRepository>((ref) {
   final client = ref.watch(supabaseClientProvider);
-  return SupabaseAuthRepository(client);
+  return SupabaseAuthRepository(
+    client,
+    onStalePasswordFlag: (token) =>
+        ref.read(passwordChangedTokenProvider.notifier).state = token,
+  );
 });
 
 /// `true` once `authStateChangesProvider` has confirmed there is a signed-in session.
@@ -54,6 +58,12 @@ final currentUserIdProvider = Provider<String?>((ref) {
   );
 });
 
+/// The access token of the session that just changed its password. If the refresh after the
+/// change fails (a dropped connection), that session still carries `must_change_password`,
+/// which no longer applies. A refreshed session has a new token, so the server's flag counts
+/// again.
+final passwordChangedTokenProvider = StateProvider<String?>((ref) => null);
+
 /// True while the signed-in account was created by an admin with a starting password
 /// (`app_metadata.must_change_password`, which only the server can write). The router holds
 /// the person on /reset-password until they choose their own; a database trigger clears the
@@ -71,7 +81,9 @@ final mustChangePasswordProvider = Provider<bool>((ref) {
     // No auth client (some tests): nothing to enforce.
     return false;
   }
-  return session?.user.appMetadata['must_change_password'] == true;
+  if (session == null) return false;
+  return session.user.appMetadata['must_change_password'] == true &&
+      ref.watch(passwordChangedTokenProvider) != session.accessToken;
 });
 
 /// True from the moment a password-reset link signs the user in until they set a new

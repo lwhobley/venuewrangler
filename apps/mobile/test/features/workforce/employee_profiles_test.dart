@@ -117,13 +117,28 @@ void main() {
     expect(profile.fieldText('job_roles'), 'Server, Bartender');
   });
   test('manager cannot edit peer manager employment details', () {
-    expect(canManageEmployeeDetails('venue_manager', 'venue_manager'), isFalse);
-    expect(canManageEmployeeDetails('venue_manager', 'staff'), isTrue);
+    bool can(String actor, String target) =>
+        canManageEmployeeDetails(actor, target, isSelf: false);
+    expect(can('venue_manager', 'venue_manager'), isFalse);
+    expect(can('venue_manager', 'staff'), isTrue);
+    expect(can('organization_owner', 'venue_manager'), isTrue);
+    expect(can('staff', 'staff'), isFalse);
+  });
+  test('organization admin rights match can_manage_staff_profile', () {
+    bool can(String actor, String target, {bool isSelf = false}) =>
+        canManageEmployeeDetails(actor, target, isSelf: isSelf);
+    expect(can('organization_admin', 'staff'), isTrue);
+    expect(can('organization_admin', 'venue_manager'), isTrue);
+    expect(can('organization_admin', 'organization_admin'), isFalse);
+    expect(can('organization_admin', 'organization_owner'), isFalse);
     expect(
-      canManageEmployeeDetails('organization_owner', 'venue_manager'),
+      can('organization_admin', 'organization_admin', isSelf: true),
+      isFalse,
+    );
+    expect(
+      can('organization_owner', 'organization_owner', isSelf: true),
       isTrue,
     );
-    expect(canManageEmployeeDetails('staff', 'staff'), isFalse);
   });
   test('photo bytes reject unsupported types and files above 5 MB', () {
     expect(

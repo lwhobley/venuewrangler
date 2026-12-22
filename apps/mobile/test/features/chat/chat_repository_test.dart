@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -43,6 +45,116 @@ void main() {
     expect(requests, hasLength(3));
     // A unique tie-breaker keeps the pages stable.
     expect(requests.first.url.queryParameters['order'], contains(',id.'));
+  });
+
+  test('the newest messages come oldest first, in parts the API can return',
+      () async {
+    final ranges = <(int, int)>[];
+    final client = SupabaseClient(
+      'https://chat.test',
+      'public-test-key',
+      httpClient: MockClient((r) async {
+        final params = r.url.queryParameters;
+        final offset = int.parse(params['offset']!);
+        final limit = int.parse(params['limit']!);
+        ranges.add((offset, limit));
+        expect(params['order'], contains(',id.'));
+        // 1,300 messages, newest first.
+        return http.Response(
+          jsonEncode([
+            for (var i = offset; i < offset + limit && i < 1300; i++)
+              {
+                'id': 'msg-${1299 - i}',
+                'organization_id': 'org-1',
+                'venue_id': 'venue-1',
+                'conversation_id': 'conv-1',
+                'text': 'hi',
+                'created_at': '2026-10-07T12:00:00Z',
+                'updated_at': '2026-10-07T12:00:00Z',
+              },
+          ]),
+          200,
+          request: r,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+    addTearDown(client.dispose);
+    final repo = SupabaseChatRepository(client);
+
+    final latest = await repo.getMessages(conversationId: 'conv-1', limit: 51);
+    expect(latest, hasLength(51));
+    expect(latest.first.id, 'msg-1249');
+    expect(latest.last.id, 'msg-1299');
+    expect(ranges, [(0, 51)]);
+
+    ranges.clear();
+    final many = await repo.getMessages(conversationId: 'conv-1', limit: 1201);
+    expect(many, hasLength(1201));
+    expect(many.first.id, 'msg-99');
+    expect(ranges, [(0, 500), (500, 500), (1000, 201)]);
+  });
+
+  test('watchMessages emits each time the live channel connects', () async {
+    // A real socket server, so the library's own reconnect is what is tested. The test
+    // binding blocks HTTP clients by default.
+    final overrides = HttpOverrides.current;
+    HttpOverrides.global = null;
+    addTearDown(() => HttpOverrides.global = overrides);
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final sockets = <WebSocket>[];
+    server.listen((request) async {
+      final socket = await WebSocketTransformer.upgrade(request);
+      sockets.add(socket);
+      socket.listen((frame) {
+        final [joinRef, ref, topic, event, payload] =
+            jsonDecode(frame as String) as List<dynamic>;
+        Object? response = <String, Object?>{};
+        if (event == 'phx_join') {
+          final changes =
+              ((payload as Map)['config'] as Map)['postgres_changes'];
+          response = {
+            'postgres_changes': [
+              for (final (i, change) in (changes as List).indexed)
+                {...change as Map, 'id': i + 1},
+            ],
+          };
+        }
+        socket.add(
+          jsonEncode([
+            joinRef,
+            ref,
+            topic,
+            'phx_reply',
+            {'status': 'ok', 'response': response},
+          ]),
+        );
+      });
+    });
+    final client = SupabaseClient(
+      'http://127.0.0.1:${server.port}',
+      'public-test-key',
+    );
+    addTearDown(client.dispose);
+
+    var emitted = 0;
+    final events = StreamController<void>.broadcast();
+    addTearDown(events.close);
+    final sub =
+        SupabaseChatRepository(client).watchMessages('conv-1').listen((_) {
+      emitted++;
+      events.add(null);
+    });
+    addTearDown(sub.cancel);
+    await events.stream.first.timeout(const Duration(seconds: 10));
+    expect(emitted, 1);
+
+    // The connection drops, as it does when the app goes to the background.
+    final reconnected = events.stream.first;
+    await sockets.single.close();
+    await reconnected.timeout(const Duration(seconds: 20));
+    expect(emitted, 2);
   });
 
   group('sendMessage', () {

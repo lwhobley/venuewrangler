@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:venuewrangler_mobile/core/auth/auth_providers.dart';
 import 'package:venuewrangler_mobile/features/staff_requests/application/staff_requests_providers.dart';
 import 'package:venuewrangler_mobile/features/staff_requests/data/staff_requests_repository.dart';
@@ -44,6 +45,9 @@ class _FakeStaffRequestsRepository implements StaffRequestsRepository {
     lastCreatedKind = kind;
   }
 
+  /// Thrown by [reviewRequest] when set.
+  Object? reviewError;
+
   final createRequestIds = <String?>[];
 
   /// Thrown by [createRequest] when set, after the attempt is recorded.
@@ -60,6 +64,7 @@ class _FakeStaffRequestsRepository implements StaffRequestsRepository {
     required StaffRequestStatus status,
     String? responseNotes,
   }) async {
+    if (reviewError != null) throw reviewError!;
     lastReviewedId = requestId;
     lastReviewedStatus = status;
     lastResponseNotes = responseNotes;
@@ -277,5 +282,63 @@ void main() {
 
     expect(fakeRepo.lastReviewedId, 'r1');
     expect(fakeRepo.lastReviewedStatus, StaffRequestStatus.approved);
+  });
+
+  Future<void> pumpAs(
+    WidgetTester tester,
+    _FakeStaffRequestsRepository repo,
+    String role,
+  ) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        key: UniqueKey(),
+        overrides: [
+          activeVenueProvider.overrideWith((ref) => _testVenue),
+          currentUserIdProvider.overrideWithValue('u1'),
+          myVenueRoleProvider.overrideWith((ref) async => role),
+          canManageActiveVenueProvider.overrideWith((ref) async => true),
+          staffRequestsRepositoryProvider.overrideWithValue(repo),
+        ],
+        child: const MaterialApp(home: StaffRequestsScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('an approval the schedule rejects says why', (tester) async {
+    const reasons = {
+      '23P01': 'already have a shift at this time',
+      '40001': 'The shift changed since this request was made',
+    };
+    for (final MapEntry(key: code, value: reason) in reasons.entries) {
+      final repo = _FakeStaffRequestsRepository([
+        _makeRequest(id: 'r1', title: 'Shift pickup', userId: 'u2'),
+      ])
+        ..reviewError = PostgrestException(message: 'refused', code: code);
+      await pumpAs(tester, repo, 'venue_manager');
+
+      await tester.tap(find.byType(PopupMenuButton<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Approve'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Approved'));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining(reason), findsOneWidget, reason: code);
+    }
+  });
+
+  testWidgets('only an organization owner can review their own request',
+      (tester) async {
+    final repo = _FakeStaffRequestsRepository([
+      _makeRequest(id: 'r1', title: 'My day off', userId: 'u1'),
+    ]);
+    for (final role in ['venue_manager', 'organization_admin']) {
+      await pumpAs(tester, repo, role);
+      expect(find.byType(PopupMenuButton<String>), findsNothing, reason: role);
+      expect(find.widgetWithText(TextButton, 'Cancel'), findsOneWidget);
+    }
+    await pumpAs(tester, repo, 'organization_owner');
+    expect(find.byType(PopupMenuButton<String>), findsOneWidget);
   });
 }

@@ -89,8 +89,20 @@ class _FakeChecklistsRepository implements ChecklistsRepository {
   @override
   Future<String> fetchBusinessDate(String templateId) async => '2026-12-09';
 
+  /// When set, the first read of today's checks waits for it.
+  Completer<void>? checksGate;
+
+  /// Thrown by the first read of today's checks while set.
+  Object? checksError;
+
+  /// Simulates the live connection dropping after the checks have loaded.
+  void dropLiveConnection() =>
+      _changes.addError(const SocketException('network unreachable'));
+
   @override
   Stream<List<ChecklistItemCheck>> streamChecks(String businessDate) async* {
+    await checksGate?.future;
+    if (checksError != null) throw checksError!;
     yield List.of(checks);
     yield* _changes.stream;
   }
@@ -289,6 +301,82 @@ void main() {
     expect(fakeRepo.lastSubmittedResults, isNull);
     expect(find.textContaining('Saved offline'), findsOneWidget);
     expect(find.text('Back on list'), findsOneWidget);
+  });
+
+  group('submitting waits for the live checks', () {
+    Finder submit() => find.widgetWithText(FilledButton, 'Submit');
+    bool submitEnabled(WidgetTester tester) =>
+        tester.widget<FilledButton>(submit()).onPressed != null;
+
+    Future<void> open(
+      WidgetTester tester,
+      _FakeChecklistsRepository repo,
+    ) async {
+      await tester.pumpWidget(buildHarness(repo));
+      await tester.pumpAndSettle();
+      final router = GoRouter.of(tester.element(find.byType(Scaffold)));
+      unawaited(router.push<void>('/detail'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('disabled while they load, then records them as ticked',
+        (tester) async {
+      final repo = _FakeChecklistsRepository(items)
+        ..checkFromAnotherDevice('item-1', by: 'user-2')
+        ..checksGate = Completer<void>();
+      await open(tester, repo);
+
+      expect(find.text('Unlock door'), findsOneWidget);
+      expect(submitEnabled(tester), isFalse);
+      expect(
+        find.textContaining("Loading today's checkmarks"),
+        findsOneWidget,
+      );
+
+      repo.checksGate!.complete();
+      await tester.pumpAndSettle();
+      expect(submitEnabled(tester), isTrue);
+      await tester.tap(submit());
+      await tester.pumpAndSettle();
+      expect(
+        {for (final r in repo.lastSubmittedResults!) r.itemId: r.checked},
+        {'item-1': true, 'item-2': false},
+      );
+    });
+
+    testWidgets('a failed load says so and can be retried', (tester) async {
+      final repo = _FakeChecklistsRepository(items)
+        ..checksError = const SocketException('network unreachable');
+      await open(tester, repo);
+
+      expect(submitEnabled(tester), isFalse);
+      expect(
+        find.textContaining("Couldn't load today's checkmarks"),
+        findsOneWidget,
+      );
+
+      repo.checksError = null;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(submitEnabled(tester), isTrue);
+      expect(find.textContaining("Couldn't load"), findsNothing);
+    });
+
+    testWidgets('losing the connection after they loaded still submits',
+        (tester) async {
+      final repo = _FakeChecklistsRepository(items)..simulateOffline = true;
+      await open(tester, repo);
+      repo.dropLiveConnection();
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Live updates are unavailable right now.'),
+        findsOneWidget,
+      );
+      await tester.tap(submit());
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Saved offline'), findsOneWidget);
+    });
   });
 
   testWidgets(

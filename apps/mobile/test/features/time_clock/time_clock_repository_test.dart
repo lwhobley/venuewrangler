@@ -242,4 +242,26 @@ void main() {
       throwsA(isA<NetworkError>()),
     );
   });
+
+  test('the clock board pages through every open entry', () async {
+    final requests = <http.Request>[];
+    const open = 1203;
+    final repo = SupabaseTimeClockRepository(
+      _supabase(requests, (r) {
+        final offset = int.parse(r.url.queryParameters['offset'] ?? '0');
+        final limit = int.parse(r.url.queryParameters['limit'] ?? '1000');
+        return _json(r, [
+          for (var i = offset; i < open && i < offset + limit; i++)
+            _entryJson(open: true)..['id'] = 'entry-$i',
+        ]);
+      }),
+    );
+
+    final entries = await repo.getVenueEntries(venueId: _venueId);
+
+    expect(entries.map((e) => e.id).toSet(), hasLength(open));
+    expect(requests.length, greaterThan(1));
+    // A unique tie-breaker, so equal clock-in times cannot shift between pages.
+    expect(requests.first.url.queryParameters['order'], contains('id'));
+  });
 }

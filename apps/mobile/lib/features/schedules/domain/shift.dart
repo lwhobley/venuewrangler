@@ -42,6 +42,8 @@ class Shift {
   final DateTime endTime;
   final ShiftStatus status;
 
+  bool hasEnded(DateTime now) => !endTime.isAfter(now);
+
   Shift copyWith({
     String? staffId,
     bool clearStaff = false,

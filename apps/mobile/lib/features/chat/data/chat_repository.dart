@@ -10,12 +10,20 @@ import '../domain/chat_contact.dart';
 import '../domain/chat_message.dart';
 import '../domain/conversation.dart';
 
+/// How many messages a thread opens with, and how many more each "load older" adds.
+const int kChatPageSize = 50;
+
 abstract class ChatRepository {
+  /// Emits when a message in the conversation changes, and each time the live channel
+  /// (re)connects: changes made while it was down, such as with the app in the background, are
+  /// not replayed, so the caller has to fetch again.
   Stream<void> watchMessages(String conversationId);
   Future<List<Conversation>> getConversations({required String venueId});
+
+  /// The newest [limit] messages, oldest first.
   Future<List<ChatMessage>> getMessages({
     required String conversationId,
-    int limit = 50,
+    int limit = kChatPageSize,
   });
 
   /// A retry with the same [requestId] returns the message already saved under it instead of
@@ -68,7 +76,12 @@ class SupabaseChatRepository implements ChatRepository {
                 if (!controller.isClosed) controller.add(null);
               },
             )
-            .subscribe();
+            .subscribe((status, _) {
+          if (status == RealtimeSubscribeStatus.subscribed &&
+              !controller.isClosed) {
+            controller.add(null);
+          }
+        });
       },
       onCancel: () {
         unawaited(_client.removeChannel(channel));
@@ -95,19 +108,25 @@ class SupabaseChatRepository implements ChatRepository {
   @override
   Future<List<ChatMessage>> getMessages({
     required String conversationId,
-    int limit = 50,
+    int limit = kChatPageSize,
   }) async {
-    final response = await _client
-        .from('messages')
-        .select()
-        .eq('conversation_id', conversationId)
-        .order('created_at', ascending: false)
-        .limit(limit);
-
-    return (response as List<dynamic>)
-        .reversed
-        .map((row) => ChatMessage.fromJson(row as Map<String, dynamic>))
-        .toList();
+    // In parts: the API returns at most 1,000 rows at a time.
+    const partSize = 500;
+    final rows = <Map<String, dynamic>>[];
+    while (rows.length < limit) {
+      final from = rows.length;
+      final to = from + partSize < limit ? from + partSize : limit;
+      final part = await _client
+          .from('messages')
+          .select()
+          .eq('conversation_id', conversationId)
+          .order('created_at', ascending: false)
+          .order('id')
+          .range(from, to - 1);
+      rows.addAll(part);
+      if (part.length < to - from) break;
+    }
+    return rows.reversed.map(ChatMessage.fromJson).toList();
   }
 
   @override

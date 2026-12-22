@@ -1,9 +1,14 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:venuewrangler_mobile/core/network/supabase_providers.dart';
+import 'package:venuewrangler_mobile/features/schedules/application/schedules_providers.dart';
 import 'package:venuewrangler_mobile/features/schedules/data/schedules_repository.dart';
 
 /// A Supabase client whose REST calls are answered by [respond] and recorded in [requests].
@@ -146,5 +151,79 @@ void main() {
 
     expect(requests.single.url.path, '/rest/v1/shifts');
     expect(jsonDecode(requests.single.body), containsPair('id', 'request-1'));
+  });
+
+  test('shifts are fetched again each time the live channel connects',
+      () async {
+    // A real socket server, so the library's own reconnect is what is tested. The test
+    // binding blocks HTTP clients by default.
+    final overrides = HttpOverrides.current;
+    HttpOverrides.global = null;
+    addTearDown(() => HttpOverrides.global = overrides);
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final sockets = <WebSocket>[];
+    server.listen((request) async {
+      final socket = await WebSocketTransformer.upgrade(request);
+      sockets.add(socket);
+      socket.listen((frame) {
+        final [joinRef, ref, topic, event, payload] =
+            jsonDecode(frame as String) as List<dynamic>;
+        Object? response = <String, Object?>{};
+        if (event == 'phx_join') {
+          final changes =
+              ((payload as Map)['config'] as Map)['postgres_changes'];
+          response = {
+            'postgres_changes': [
+              for (final (i, change) in (changes as List).indexed)
+                {...change as Map, 'id': i + 1},
+            ],
+          };
+        }
+        socket.add(
+          jsonEncode([
+            joinRef,
+            ref,
+            topic,
+            'phx_reply',
+            {'status': 'ok', 'response': response},
+          ]),
+        );
+      });
+    });
+    var fetches = 0;
+    final events = StreamController<void>.broadcast();
+    addTearDown(events.close);
+    final client = SupabaseClient(
+      'http://127.0.0.1:${server.port}',
+      'public-test-key',
+      httpClient: MockClient((r) async {
+        fetches++;
+        events.add(null);
+        return _json(r, <Object?>[]);
+      }),
+    );
+    addTearDown(client.dispose);
+    final container = ProviderContainer(
+      overrides: [supabaseClientProvider.overrideWithValue(client)],
+    );
+    addTearDown(container.dispose);
+    Future<void> fetched(int count) async {
+      while (fetches < count) {
+        await events.stream.first.timeout(const Duration(seconds: 20));
+      }
+      // Longer than the provider's debounce: a fetch must not cause another one.
+      await Future<void>.delayed(const Duration(seconds: 1));
+      expect(fetches, count);
+    }
+
+    // Once to load, once when the channel is live.
+    container.listen(shiftsForVenueProvider('venue-1'), (_, __) {});
+    await fetched(2);
+    expect(sockets, hasLength(1));
+
+    // The connection drops, as it does when the app goes to the background.
+    await sockets.single.close();
+    await fetched(3);
   });
 }

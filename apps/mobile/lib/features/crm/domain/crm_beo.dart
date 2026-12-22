@@ -68,6 +68,23 @@ class CrmBeo {
   final DateTime createdAt;
   final DateTime updatedAt;
 
+  /// The columns the edit form can change.
+  Map<String, Object?> toEditableColumns() => {
+        'event_name': eventName,
+        'event_date': eventDate?.toUtc().toIso8601String(),
+        'event_type': eventType,
+        'guest_count': guestCount,
+        'venue_space': venueSpace,
+        'setup_style': setupStyle,
+        'fb_minimum_cents': fbMinimumCents,
+        'menu_appetizers': menuAppetizers,
+        'menu_entrees': menuEntrees,
+        'menu_desserts': menuDesserts,
+        'menu_bar_package': menuBarPackage,
+        'special_requirements': specialRequirements,
+        'internal_notes': internalNotes,
+      };
+
   static const statuses = [
     'draft',
     'sent',

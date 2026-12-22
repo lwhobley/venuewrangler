@@ -19,6 +19,9 @@ import '../../workforce/domain/workforce_models.dart';
 import '../application/schedules_providers.dart';
 import '../domain/shift.dart';
 
+/// Whether the list also shows shifts that have ended. Off each time the screen opens.
+final _showPastShiftsProvider = StateProvider.autoDispose<bool>((ref) => false);
+
 /// Shift schedule for the active venue. Every venue member can view; only a manager tier can
 /// create/delete (see schedules_schema.sql). The AI "Suggest coverage" action is advisory
 /// only — every suggestion still goes through the same manual "Add shift" dialog a manager
@@ -38,6 +41,7 @@ class ScheduleListScreen extends ConsumerWidget {
     final currentUserId = ref.watch(currentUserIdProvider);
     final canManage =
         ref.watch(canManageActiveVenueProvider).valueOrNull ?? false;
+    final showPast = ref.watch(_showPastShiftsProvider);
 
     return Scaffold(
       appBar: AppBar(
@@ -95,6 +99,16 @@ class ScheduleListScreen extends ConsumerWidget {
                       ),
                     );
                   }
+                  final now = DateTime.now();
+                  final upcoming = [
+                    for (final shift in shifts)
+                      if (!shift.hasEnded(now)) shift,
+                  ];
+                  // Most recent first; the repository returns oldest first.
+                  final past = [
+                    for (final shift in shifts.reversed)
+                      if (shift.hasEnded(now)) shift,
+                  ];
                   return ListView(
                     children: [
                       if (pendingSwaps.isNotEmpty) ...[
@@ -113,12 +127,35 @@ class ScheduleListScreen extends ConsumerWidget {
                           ),
                         const Divider(),
                       ],
-                      for (final shift in shifts)
+                      if (upcoming.isEmpty)
+                        const ListTile(title: Text('No upcoming shifts.')),
+                      for (final shift in upcoming)
                         _ShiftTile(
                           shift: shift,
                           currentUserId: currentUserId,
                           canManage: canManage,
                         ),
+                      if (past.isNotEmpty) ...[
+                        const Divider(),
+                        TextButton.icon(
+                          onPressed: () => ref
+                              .read(_showPastShiftsProvider.notifier)
+                              .state = !showPast,
+                          icon: Icon(
+                            showPast ? Icons.expand_less : Icons.history,
+                          ),
+                          label: Text(
+                            showPast ? 'Hide past shifts' : 'Show past shifts',
+                          ),
+                        ),
+                        if (showPast)
+                          for (final shift in past)
+                            _ShiftTile(
+                              shift: shift,
+                              currentUserId: currentUserId,
+                              canManage: canManage,
+                            ),
+                      ],
                     ],
                   );
                 },
@@ -540,7 +577,7 @@ class _ShiftTile extends ConsumerWidget {
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (isMine)
+          if (isMine && !shift.hasEnded(DateTime.now()))
             IconButton(
               icon: const Icon(Icons.swap_horiz_outlined),
               tooltip: 'Request a swap',

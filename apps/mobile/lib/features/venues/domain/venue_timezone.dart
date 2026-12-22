@@ -1,6 +1,6 @@
 import 'package:flutter/foundation.dart';
 
-enum _DstRule { none, us, eu, au, nz }
+enum _DstRule { none, us, usEnded2026, eu, au, nz }
 
 /// Utilities for translating UTC instants into venue wall-clock time and business days.
 /// Handles standard Daylight Saving Time (DST) rules for supported IANA timezones.
@@ -26,9 +26,11 @@ class VenueTimezone {
     'America/Toronto': (stdMinutes: -300, rule: _DstRule.us),
     'America/Detroit': (stdMinutes: -300, rule: _DstRule.us),
     'America/Halifax': (stdMinutes: -240, rule: _DstRule.us),
-    'America/Winnipeg': (stdMinutes: -360, rule: _DstRule.us),
-    'America/Edmonton': (stdMinutes: -420, rule: _DstRule.us),
-    'America/Vancouver': (stdMinutes: -480, rule: _DstRule.us),
+    // Moved their clocks forward in March 2026 for the last time and stay there all year
+    // (tzdata 2026e).
+    'America/Winnipeg': (stdMinutes: -360, rule: _DstRule.usEnded2026),
+    'America/Edmonton': (stdMinutes: -420, rule: _DstRule.usEnded2026),
+    'America/Vancouver': (stdMinutes: -480, rule: _DstRule.usEnded2026),
     // No daylight saving.
     'America/Phoenix': (stdMinutes: -420, rule: _DstRule.none),
     'Pacific/Honolulu': (stdMinutes: -600, rule: _DstRule.none),
@@ -256,6 +258,10 @@ class VenueTimezone {
     switch (zone.rule) {
       case _DstRule.us:
         return _isUsDst(zone.stdMinutes, utc);
+      case _DstRule.usEnded2026:
+        // On US dates until March 2026; no change back that November or since.
+        return !utc.isBefore(DateTime.utc(2026, 11)) ||
+            _isUsDst(zone.stdMinutes, utc);
       case _DstRule.eu:
         return _isEuDst(utc);
       case _DstRule.au:

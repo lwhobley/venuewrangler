@@ -15,7 +15,10 @@ import 'package:venuewrangler_mobile/features/tasks/domain/task_board.dart';
 import 'package:venuewrangler_mobile/features/tasks/presentation/task_board_screen.dart';
 import 'package:venuewrangler_mobile/features/venues/application/venues_providers.dart';
 import 'package:venuewrangler_mobile/features/venues/domain/venue.dart';
+import 'package:venuewrangler_mobile/features/venues/domain/venue_clock.dart';
 import 'package:venuewrangler_mobile/features/workforce/application/workforce_providers.dart';
+
+import '../guests_reservations/spring_forward_gap.dart';
 
 class _Store implements OfflineQueueStore {
   List<PendingMutation> saved = const [];
@@ -57,7 +60,10 @@ class _Repo implements TasksRepository {
     createdRequestId = requestId;
     if (writeError != null) throw writeError!;
     createdTitle = title;
+    createdDueAt = dueAt;
   }
+
+  DateTime? createdDueAt;
 
   String? createdRequestId;
 
@@ -139,7 +145,11 @@ void main() {
       createdAt: DateTime(2026),
     );
 
-    Future<_Repo> pump(WidgetTester tester, List<OperationalTask> tasks) async {
+    Future<_Repo> pump(
+      WidgetTester tester,
+      List<OperationalTask> tasks, {
+      String timezone = 'UTC',
+    }) async {
       tester.view.physicalSize = const Size(1000, 1200);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -147,7 +157,15 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
-            activeVenueProvider.overrideWith((ref) => venue),
+            activeVenueProvider.overrideWith(
+              (ref) => Venue(
+                id: venue.id,
+                organizationId: venue.organizationId,
+                name: venue.name,
+                timezone: timezone,
+                createdAt: venue.createdAt,
+              ),
+            ),
             currentUserIdProvider.overrideWith((ref) => 'user-1'),
             tasksRepositoryProvider.overrideWithValue(repo),
             offlineQueueStoreProvider.overrideWithValue(_Store()),
@@ -257,6 +275,79 @@ void main() {
         find.text('Something went wrong. Please try again.'),
         findsOneWidget,
       );
+    });
+
+    // UTC+9 all year, so no test machine in Europe or the Americas agrees with it by luck.
+    const tokyo = 'Asia/Tokyo';
+
+    testWidgets('due times are shown on the venue clock', (tester) async {
+      await pump(
+        tester,
+        [
+          _task(
+            't1',
+            'Restock ice',
+            TaskStatus.open,
+            due: DateTime.utc(2100, 1, 5, 20, 30),
+          ),
+        ],
+        timezone: tokyo,
+      );
+
+      expect(find.text('Due Jan 6, 5:30 AM'), findsOneWidget);
+      await tester.tap(find.text('Restock ice'));
+      await tester.pumpAndSettle();
+      expect(find.text('Due Jan 6, 5:30 AM'), findsNWidgets(2));
+    });
+
+    testWidgets('a picked due time is saved as that time at the venue',
+        (tester) async {
+      const clock = VenueClock(tokyo);
+      final repo = await pump(tester, const [], timezone: tokyo);
+      final day = clock.now.add(const Duration(days: 3));
+      final wall = DateTime.utc(day.year, day.month, day.day, 21, 15);
+
+      await tester.tap(find.text('New task'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'Polish glasses');
+      await tester.tap(find.text('No due date'));
+      await tester.pumpAndSettle();
+      await enterPickedDateTime(tester, wall);
+      expect(find.textContaining('9:15 PM'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+      await tester.pumpAndSettle();
+
+      expect(repo.createdDueAt, clock.instant(wall));
+    });
+
+    testWidgets('a due time inside the spring-forward gap is refused',
+        (tester) async {
+      final gap = nextSpringForwardGap();
+      await pump(tester, const [], timezone: gap.zone);
+
+      await tester.tap(find.text('New task'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('No due date'));
+      await tester.pumpAndSettle();
+      await enterPickedDateTime(tester, gap.wall);
+      expect(find.text(springForwardGapMessage), findsOneWidget);
+    });
+
+    testWidgets('an unsupported venue zone allows a task without a due time',
+        (tester) async {
+      final repo = await pump(tester, const [], timezone: 'Mars/Olympus_Mons');
+
+      await tester.tap(find.text('New task'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining("isn't supported"), findsOneWidget);
+      await tester.tap(find.text('Due'));
+      await tester.pumpAndSettle();
+      expect(find.byType(DatePickerDialog), findsNothing);
+      await tester.enterText(find.byType(TextField).first, 'Polish glasses');
+      await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+      await tester.pumpAndSettle();
+      expect(repo.createdTitle, 'Polish glasses');
+      expect(repo.createdDueAt, isNull);
     });
   });
 }
