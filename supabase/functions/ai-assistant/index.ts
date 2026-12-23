@@ -402,7 +402,10 @@ async function handleRequest(
       userPrompt: input,
       maxOutputTokens,
       timeoutMs: groqTimeoutMs,
-      ...(isPhoto ? { imageUrl, reasoningEffort: "none" } : {}),
+      ...(isPhoto ? { imageUrl } : {}),
+      // Qwen thinks out loud by default, which only adds delay and cost here. Other image models
+      // may refuse the setting, so it is sent to Qwen alone.
+      ...(isPhoto && model.startsWith("qwen/") ? { reasoningEffort: "none" } : {}),
     });
   } catch (err) {
     console.error(`[${correlationId}]`, "Groq call failed");
@@ -470,24 +473,24 @@ async function loadDrinkProducts(
   venueId: string,
   organizationId: string,
 ): Promise<Product[] | null> {
-  const [items, categories] = await Promise.all([
-    userClient
-      .from("inventory_items")
-      .select("id,name,category_id")
-      .eq("venue_id", venueId)
-      .eq("is_active", true)
-      .order("name")
-      .limit(1000),
-    userClient
-      .from("inventory_categories")
-      .select("id")
-      .eq("organization_id", organizationId)
-      .in("inventory_group", ["Food", "Non-Food"]),
-  ]);
-  if (items.error || categories.error) return null;
-  const excluded = new Set((categories.data ?? []).map((c) => c.id as string));
-  return (items.data ?? [])
-    .filter((i) => !excluded.has(i.category_id as string))
-    .slice(0, MAX_PRODUCTS)
-    .map((i) => ({ id: i.id as string, name: String(i.name).slice(0, 120) }));
+  const categories = await userClient
+    .from("inventory_categories")
+    .select("id")
+    .eq("organization_id", organizationId)
+    .in("inventory_group", ["Food", "Non-Food"]);
+  if (categories.error) return null;
+  // Left out in the query, not afterwards, so a long food list cannot use up the limit.
+  const excluded = (categories.data ?? []).map((c) => c.id as string);
+  let query = userClient
+    .from("inventory_items")
+    .select("id,name")
+    .eq("venue_id", venueId)
+    .eq("is_active", true);
+  if (excluded.length > 0) {
+    query = query.or(`category_id.is.null,category_id.not.in.(${excluded.join(",")})`);
+  }
+  // Beyond the limit a bottle is simply not matched, and the person picks it from the count.
+  const items = await query.order("name").limit(MAX_PRODUCTS);
+  if (items.error) return null;
+  return (items.data ?? []).map((i) => ({ id: i.id as string, name: String(i.name).slice(0, 120) }));
 }

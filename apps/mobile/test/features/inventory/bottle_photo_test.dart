@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -79,5 +80,36 @@ void main() {
       prepareBottlePhoto(Uint8List.fromList(utf8.encode('not a photo at all'))),
       throwsA(isA<UnsupportedImageFormatException>()),
     );
+  });
+
+  test('a detailed photo that has to be converted still fits the upload limit',
+      () async {
+    // Random pixels do not compress, so this is as large as a converted photo can get.
+    const width = 1280, height = 960;
+    final random = Random(1);
+    final pixels = Uint8List(width * height * 4);
+    for (var i = 0; i < pixels.length; i++) {
+      pixels[i] = i % 4 == 3 ? 255 : random.nextInt(256);
+    }
+    final buffer = await ui.ImmutableBuffer.fromUint8List(pixels);
+    final descriptor = ui.ImageDescriptor.raw(
+      buffer,
+      width: width,
+      height: height,
+      pixelFormat: ui.PixelFormat.rgba8888,
+    );
+    final codec = await descriptor.instantiateCodec();
+    final image = (await codec.getNextFrame()).image;
+    final png = (await image.toByteData(format: ui.ImageByteFormat.png))!
+        .buffer
+        .asUint8List();
+    expect(png.length, greaterThan(3000000));
+
+    final photo = await prepareBottlePhoto(png);
+    expect(photo.bytes.length, lessThanOrEqualTo(2500000));
+    expect(photo.aspectRatio, closeTo(width / height, 0.01));
+    final (w, h, _) = await _decode(photo.bytes);
+    expect(w, greaterThan(640));
+    expect(w / h, closeTo(width / height, 0.01));
   });
 }
