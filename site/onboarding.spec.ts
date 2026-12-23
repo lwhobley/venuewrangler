@@ -77,7 +77,7 @@ describe('website onboarding routes', () => {
     expect(readSite('support/index.html')).not.toContain('fetch(');
   });
 
-  it('tells customers to cancel through support, not only through Apple', () => {
+  it('tells customers to cancel through support; Apple never bills for the service', () => {
     // Subscriptions are not sold through Apple (docs/production-operations.md).
     for (const [file, heading] of [
       ['support/index.html', 'How do I manage or cancel my subscription?'],
@@ -85,7 +85,7 @@ describe('website onboarding routes', () => {
     ]) {
       const answer = readSite(file).split(heading)[1].split(/<\/(?:dd|p)>/)[0];
       expect(answer).toContain('mailto:admin@venuewrangler.com');
-      expect(answer).toContain('If Apple bills you');
+      expect(answer).not.toContain('Apple bills');
       expect(readSite(file)).not.toContain('purchased in the iOS app');
     }
   });

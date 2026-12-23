@@ -27,7 +27,7 @@ Known gaps (tracked, not yet closed): no deprovisioning or ownership-transfer fl
 | Item | Current state | Status |
 |---|---|---|
 | Hashing | Supabase Auth (bcrypt-based salted hashes); the application never sees or stores passwords | Implemented |
-| Minimum length and complexity | `supabase/config.toml` requires 12 characters with lower case, upper case and digits for the local stack. **The hosted project's setting must be applied by hand** (`docs/security/hosted-auth-settings.md`); until then the hosted default (6 characters) applies | Partial **[verify in dashboard]** |
+| Minimum length and complexity | `supabase/config.toml` requires 12 characters with lower case, upper case, digits and symbols for the local stack. **The hosted project's setting must be applied by hand** (`docs/security/hosted-auth-settings.md`); until then the hosted default (6 characters) applies | Partial **[verify in dashboard]** |
 | Leaked-password check | Hosted-only, Pro plan; not enabled | Planned |
 | Brute-force protection | Supabase Auth rate limits; no CAPTCHA | Partial |
 | Reauthentication for password change | `secure_password_change` set locally; app-side reauthentication flow is being added | Planned |
@@ -36,7 +36,7 @@ The previous version of this policy described PBKDF2 hashing, an 8-attempt locko
 
 ### 2.3 Multi-factor authentication
 
-MFA (TOTP) is available in the Supabase project configuration. **It is not enforced in the app or by database policy today.** Roadmap: in-app TOTP enrolment, mandatory for owners and admins, and RLS requiring `aal2` for HR pay data, billing, payroll/POS connections and account deletion.
+MFA (TOTP) can be enrolled in the app (Settings). **It is optional today:** `require_mfa_for_admin_actions` in `app_hidden.platform_settings` would require it for sensitive admin actions and is off. Roadmap: mandatory for owners and admins, and RLS requiring `aal2` for HR pay data, billing, payroll/POS connections and account deletion.
 
 ### 2.4 Sessions and tokens
 

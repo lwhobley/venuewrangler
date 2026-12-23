@@ -538,6 +538,16 @@ void main() {
         "You don't have permission to change this table.",
       );
       expect(
+        floorActionErrorMessage(
+          const PostgrestException(
+            message: 'merge_booking_conflict: these tables are held',
+            code: '23P01',
+          ),
+          mergeOrSplit: true,
+        ),
+        contains('booked by different parties'),
+      );
+      expect(
         floorActionErrorMessage(Exception('offline'), mergeOrSplit: true),
         'Could not update the floor. Please try again.',
       );

@@ -85,7 +85,7 @@ Venue data is visible to members of that venue according to their role: for exam
 | Wage and time records the law requires venues to keep | 3 years, held in a restricted legal-hold store separate from the venue and the account |
 | Raw point-of-sale webhook payloads | 90 days (parsed check data remains) |
 | Guest personal details on past reservations | Anonymized after 24 months |
-| Invitations (accepted, declined or expired) | 90 days after resolution; unaccepted pending invitations 30 days after expiry |
+| Invitations | Accepted, declined or cancelled: 90 days after they were sent. Unaccepted: 30 days after they expire |
 | Notification events | 180 days |
 | Device attestation challenges | Minutes (single use) |
 | Database backups | 30 days, stored encrypted (see Security) |
@@ -99,7 +99,7 @@ When a venue deletes data or an account, copies in backups age out within the ba
 Depending on where you live (for example the EU/UK under GDPR, California under CCPA/CPRA, South Africa under POPIA) **[counsel to confirm which regimes apply]**, you may have the right to **access** your personal data, **correct** it, **delete** it, **object** to or **restrict** certain processing, **receive a portable copy**, and **withdraw consent**. We do not make decisions about you based solely on automated processing, and we do not sell or "share" personal information for advertising.
 
 **How to ask.**
-- **Delete your account:** in the app, **Settings, then Delete account**. Your sign-in and profile are removed; wage records a venue must legally keep are retained as described above.
+- **Delete your account:** in the app, **Profile (or Settings, for managers), then Delete account**. Your sign-in and profile are removed; wage records a venue must legally keep are retained as described above.
 - **Anything else:** email **admin@venuewrangler.com** from the address on your account. We may ask you to verify your identity.
 - If your data was entered by a venue (a staff or guest record), tell us which venue; we will pass the request to the venue as controller and assist it, and we will respond to you about our own data.
 

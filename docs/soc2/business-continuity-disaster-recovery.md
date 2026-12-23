@@ -23,7 +23,7 @@ This plan states the recovery capability that exists **today** and the roadmap t
 - **File storage**: Supabase Storage buckets (photos, documents, chat attachments, incident evidence).
 - **Web app and marketing site**: Cloudflare Pages (`dist-site`, built by `.github/workflows/deploy-cloudflare-pages.yml`).
 - **Backups**: Cloudflare R2 bucket (database dumps and Storage mirror).
-- **Mobile apps**: built and signed in Codemagic and distributed through TestFlight/App Store and Google Play. Signing identities live in Codemagic and Play App Signing.
+- **Mobile apps**: iOS is built and signed in Codemagic and distributed through TestFlight/App Store. Android has no pipeline: it is built and signed locally with an upload key (`apps/mobile/README.md`). iOS signing identities live in Codemagic; Google holds the Android app signing key (Play App Signing).
 - **Other providers** (Stripe, Resend, Groq, Firebase/APNs, Sentry): replaceable; their configuration is in Supabase secrets.
 
 There is **no staging environment**. There is a single production Supabase project.

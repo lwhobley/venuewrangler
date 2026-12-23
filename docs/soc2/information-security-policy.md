@@ -1,6 +1,6 @@
 # Information Security Policy (ISP)
 
-**Document Owner**: Security & Engineering Leadership  
+**Document Owner**: Principal, Loungeability LLC (one-person company; there are no other employees today)  
 **Effective Date**: August 2026  
 **Review Cycle**: Annual  
 
@@ -51,4 +51,4 @@ Current state, with gaps stated plainly (see [soc2-controls-matrix.md](./soc2-co
 
 ## 6. Policy Review & Enforcement
 
-This policy is reviewed annually by engineering leadership. Non-compliance by personnel may result in disciplinary action up to and including termination of employment or contractual agreements.
+This policy is reviewed annually by the principal. Non-compliance by personnel may result in disciplinary action up to and including termination of employment or contractual agreements.
