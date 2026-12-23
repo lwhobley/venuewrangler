@@ -103,7 +103,12 @@ select is(pg_temp.st(4) || ' ' || pg_temp.holds(pg_temp.r(3)), 'seated none', 'a
 -- ------------------------------------------------------------------ merged tables
 select pg_temp.book(5, '40 minutes'), pg_temp.book(6, '60 minutes');
 select pg_temp.hold('{5}', pg_temp.r(5)), pg_temp.hold('{6}', pg_temp.r(6));
-select public.merge_floor_tables('c1300000-0000-4000-8000-000000000001', array[pg_temp.t(5), pg_temp.t(6)], 4);
+select throws_ok($$ select public.merge_floor_tables('c1300000-0000-4000-8000-000000000001', array[pg_temp.t(5), pg_temp.t(6)], 4) $$,
+  '23P01', null, 'tables held for different parties at the same time cannot be merged');
+-- Tables merged before that was refused can still be in this state.
+reset role;
+update public.floor_tables set merge_group_id = 'c1900000-0000-4000-8000-000000000001' where id in (pg_temp.t(5), pg_temp.t(6));
+set local role authenticated;
 update public.reservations set status = 'seated' where id = pg_temp.r(5);
 select is(pg_temp.st(5) || ' ' || pg_temp.st(6), 'available available',
   'seating one party does not take a merged table held for another');
