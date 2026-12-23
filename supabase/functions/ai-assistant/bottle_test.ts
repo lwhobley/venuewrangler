@@ -129,10 +129,15 @@ function fixture(opts: {
   const rpcs: Array<{ fn: string; params: Record<string, unknown> }> = [];
   const groq: Array<Parameters<typeof callGroqJson>[0]> = [];
   const filters: string[] = [];
+  const userReads: string[] = [];
+  const serviceReads: string[] = [];
   const rows: Record<string, unknown> = {
     venues: { id: VENUE_ID, organization_id: ORG_ID },
     memberships: [{ venue_id: VENUE_ID, role: opts.role ?? "venue_manager" }],
-    inventory_categories: [{ id: "food" }],
+    inventory_categories: [
+      { id: "food", inventory_group: "Food" },
+      { id: "liquor", inventory_group: "Beverage" },
+    ],
     inventory_items: opts.items ?? [
       { id: "item-a", name: "Titos", category_id: "liquor" },
       { id: "item-x", name: "Chicken", category_id: "food" },
@@ -152,6 +157,10 @@ function fixture(opts: {
     for (const method of ["select", "eq", "in", "or", "order", "limit"]) {
       query[method] = (...args: unknown[]) => {
         if (method === "eq") filters.push(`${table}.${args[0]}=${args[1]}`);
+        if (method === "in" && args[0] === "inventory_group") {
+          result.data = (result.data as Array<{ inventory_group: string }>)
+            .filter((r) => (args[1] as string[]).includes(r.inventory_group));
+        }
         if (method === "or") {
           // Applied like the database would, so later steps only see what it returns.
           filters.push(`${table}.or(${args[0]})`);
@@ -167,7 +176,10 @@ function fixture(opts: {
   };
   const client = {
     auth: { getUser: () => Promise.resolve({ data: { user: { id: USER_ID } }, error: null }) },
-    from,
+    from: (table: string) => {
+      userReads.push(table);
+      return from(table);
+    },
     rpc: (fn: string, params: Record<string, unknown>) => {
       rpcs.push({ fn, params });
       return Promise.resolve({ data: fn === "reserve_ai_budget" ? "reservation" : null, error: null });
@@ -176,7 +188,13 @@ function fixture(opts: {
   const deps = {
     env: (name: string) => ({ GROQ_API_KEY: "k", GROQ_MODEL: "text-model", ...opts.env })[name],
     createUserClient: () => client,
-    createServiceClient: () => client,
+    createServiceClient: () => ({
+      ...client,
+      from: (table: string) => {
+        serviceReads.push(table);
+        return from(table);
+      },
+    }),
     checkEntitlement: () => Promise.resolve("entitled"),
     callGroqJson: (call: Parameters<typeof callGroqJson>[0]) => {
       groq.push(call);
@@ -197,7 +215,7 @@ function fixture(opts: {
       }),
       deps,
     );
-  return { call, rpcs, groq, filters };
+  return { call, rpcs, groq, filters, userReads, serviceReads };
 }
 
 Deno.test("bottle_photo reads the venue's own drinks, uses the image model and meters the cost", async () => {
@@ -213,7 +231,11 @@ Deno.test("bottle_photo reads the venue's own drinks, uses the image model and m
   equal(f.groq[0].reasoningEffort, "none", "no paid thinking");
   equal(f.groq[0].userPrompt.includes("Chicken"), false, "no food names sent");
   equal(f.filters.includes(`inventory_items.venue_id=${VENUE_ID}`), true, "scoped to the venue");
+  equal(f.filters.includes("inventory_items.is_active=true"), true, "archived products are left out");
+  equal(f.userReads.includes("inventory_items"), true, "products are read as the caller, through RLS");
+  equal(f.serviceReads, ["organizations"], "and never with the service role");
   const reserve = f.rpcs.find((r) => r.fn === "reserve_ai_budget")!;
+  equal(reserve.params.p_rate_class, "photo", "photos have their own allowance");
   equal(reserve.params.p_rate_limit_max, BOTTLE_RATE_LIMIT_MAX_CALLS, "rate limit");
   equal((reserve.params.p_estimated_usd as number) > 2048 * 0.8 / 1e6, true, "estimate covers the image");
   const commit = f.rpcs.find((r) => r.fn === "commit_ai_reservation")!;
@@ -237,6 +259,11 @@ Deno.test("GROQ_VISION_MODEL changes the photo model only", async () => {
   await f.call({ task: "wrangler_ask", input: "Hello" });
   equal(f.groq.map((g) => g.model), ["other/vision", "text-model"], "models");
   equal([f.groq[1].imageUrl, f.groq[1].reasoningEffort], [undefined, undefined], "text calls unchanged");
+  equal(
+    f.rpcs.filter((r) => r.fn === "reserve_ai_budget").map((r) => r.params.p_rate_class),
+    ["photo", "text"],
+    "rate classes",
+  );
   equal(f.groq[0].reasoningEffort, undefined, "a setting other models may refuse is left out");
   equal(pricingFor("other/vision", { vision: true }), pricingFor("qwen/qwen3.8-27b"), "unknown vision price");
 });
@@ -255,6 +282,28 @@ Deno.test("bottle_photo keeps the manager, opt-in and image checks ahead of any 
     equal([res.status, (await res.json()).error], [status, error], error);
     equal([f.groq.length, f.rpcs.length], [0, 0], `${error} spends nothing`);
   }
+});
+
+Deno.test("a body over the cap is refused, and nobody signed out gets one read", async () => {
+  const f = fixture();
+  const res = await f.call({ image: "A".repeat(6 * 1024 * 1024) });
+  equal([res.status, (await res.json()).error], [413, "payload_too_large"], "too large");
+  let pulled = 0;
+  const signedOut = {
+    env: () => undefined,
+    createUserClient: () => ({ auth: { getUser: () => Promise.resolve({ data: { user: null }, error: null }) } }),
+  } as unknown as AiAssistantDeps;
+  const body = new ReadableStream({
+    pull(controller) {
+      pulled++;
+      controller.enqueue(new Uint8Array(1024));
+    },
+  }, { highWaterMark: 0 });
+  const refused = await handleAiAssistant(
+    new Request("https://functions.test/ai-assistant", { method: "POST", headers: { Authorization: "Bearer x" }, body }),
+    signedOut,
+  );
+  equal([refused.status, pulled], [401, 0], "signed out");
 });
 
 Deno.test("the Groq request carries the photo only when there is one", async () => {

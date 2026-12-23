@@ -260,9 +260,11 @@ Deno.test("ToastClient lists employees and time entries with the restaurant head
     if (url.includes("/labor/v1/employees")) {
       return Promise.resolve(new Response(JSON.stringify([{ guid: "e1", deleted: false }]), { status: 200 }));
     }
+    // Like Toast: deleted entries are returned only when they are asked for.
+    const archived = new URL(url).searchParams.get("includeArchived") === "true";
     return Promise.resolve(new Response(JSON.stringify([
       { guid: "t1", employeeReference: { guid: "e1" }, businessDate: "20261210", inDate: "2026-12-10T17:00:00.000+0000", outDate: null },
-      { guid: "t2", deleted: true },
+      ...(archived ? [{ guid: "t2", deleted: true }] : []),
     ]), { status: 200 }));
   });
   equal((await c.listEmployees()).length, 1, "employees");

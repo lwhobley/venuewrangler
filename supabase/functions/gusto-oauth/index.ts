@@ -21,6 +21,7 @@ import {
   handleCompleteRequest,
   OAUTH_FETCH_TIMEOUT_MS,
   oauthJson as jsonResponse,
+  recheckAfterExchange,
   storePendingConnection,
   withQuery,
 } from "../_shared/oauth-connections.ts";
@@ -164,8 +165,8 @@ if (import.meta.main) {
       captureException(error, { function: "gusto-oauth", path: new URL(req.url).pathname });
       await flushObservability();
       // The browser is waiting on /callback, so send it to the error page rather than JSON.
-      const oauthErrorUrl = Deno.env.get("PAYROLL_OAUTH_ERROR_URL");
-      if (oauthErrorUrl && new URL(req.url).pathname.endsWith("/callback")) {
+      const oauthErrorUrl = Deno.env.get("PAYROLL_OAUTH_ERROR_URL") ?? "venuewrangler://integrations/error";
+      if (new URL(req.url).pathname.endsWith("/callback")) {
         return redirectResponse(withQuery(oauthErrorUrl, { provider: "gusto", reason: "internal_error" }));
       }
       return jsonResponse({ error: "internal_error" }, 500);
@@ -282,9 +283,11 @@ export async function handleRequest(
       console.error("Gusto token exchange returned no access_token");
       return redirectResponse(withQuery(errorUrl, { provider: "gusto", reason: "token_exchange_failed" }));
     }
-    if (!await isCurrentVenueManager(serviceClient, statePayload.user_id, statePayload.venue_id)) {
-      return redirectResponse(withQuery(errorUrl, { provider: "gusto", reason: "authorization_revoked" }));
-    }
+    const refused = await recheckAfterExchange(
+      () => isCurrentVenueManager(serviceClient, statePayload.user_id, statePayload.venue_id),
+      () => postGustoRevoke(tokenData.access_token, apiBase, clientId, clientSecret),
+    );
+    if (refused) return redirectResponse(withQuery(errorUrl, { provider: "gusto", reason: refused }));
 
     // Park the encrypted tokens; the connection is activated only by POST /complete.
     const stored = await storePendingConnection(serviceClient, {

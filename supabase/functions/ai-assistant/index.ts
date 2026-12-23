@@ -15,6 +15,7 @@ import {
   pricingFor,
 } from "../_shared/groq.ts";
 import { checkEntitlement } from "../_shared/rate-limit.ts";
+import { readBoundedJson, RequestTooLargeError } from "../_shared/request-body.ts";
 import { systemPromptFor, TASK_TYPES, type TaskType } from "./prompts.ts";
 import {
   BOTTLE_MAX_OUTPUT_TOKENS,
@@ -31,6 +32,8 @@ import { initObservability, captureException, flushObservability } from "../_sha
 initObservability();
 
 const MAX_INPUT_CHARS = 20_000;
+// Room for the largest accepted photo (MAX_IMAGE_CHARS in bottle.ts) and the other fields.
+const MAX_REQUEST_BODY_BYTES = 5 * 1024 * 1024;
 const RATE_LIMIT_MAX_CALLS = 20;
 const RATE_LIMIT_WINDOW_MINUTES = 10;
 // Headroom between the Groq timeout and the reservation TTL: the provider call must always
@@ -114,6 +117,14 @@ async function handleRequest(
     return jsonResponse({ error: "missing_authorization_header" }, 401);
   }
 
+  // Signed in before the body is read: a photo makes it megabytes.
+  const userClient = deps.createUserClient(authHeader);
+  const { data: userData, error: userError } = await userClient.auth.getUser();
+  if (userError || !userData?.user) {
+    return jsonResponse({ error: "invalid_or_expired_session" }, 401);
+  }
+  const userId = userData.user.id;
+
   let payload: {
     task?: string;
     venue_id?: string;
@@ -123,8 +134,9 @@ async function handleRequest(
     max_output_tokens?: number;
   };
   try {
-    payload = await req.json();
-  } catch {
+    payload = await readBoundedJson(req, MAX_REQUEST_BODY_BYTES) as typeof payload;
+  } catch (error) {
+    if (error instanceof RequestTooLargeError) return jsonResponse({ error: "payload_too_large" }, 413);
     return jsonResponse({ error: "invalid_json_body" }, 400);
   }
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
@@ -162,13 +174,6 @@ async function handleRequest(
     }
     input = payload.input;
   }
-
-  const userClient = deps.createUserClient(authHeader);
-  const { data: userData, error: userError } = await userClient.auth.getUser();
-  if (userError || !userData?.user) {
-    return jsonResponse({ error: "invalid_or_expired_session" }, 401);
-  }
-  const userId = userData.user.id;
 
   // Derive organization_id from the venue the caller actually belongs to — RLS
   // (venues_select_members) returns this row only if the caller has a membership on it, so a
@@ -314,6 +319,8 @@ async function handleRequest(
       p_rate_limit_max: rateLimitMaxCalls,
       p_rate_limit_window_minutes: RATE_LIMIT_WINDOW_MINUTES,
       p_ttl_seconds: reservationTtlSeconds,
+      // Photos have their own allowance, so counting a bar does not lock out the other AI tools.
+      p_rate_class: isPhoto ? "photo" : "text",
     },
   );
 

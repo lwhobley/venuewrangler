@@ -123,7 +123,38 @@ export async function accountUsedByAnotherVenue(
     .neq("venue_id", venueId)
     .limit(1);
   if (error) throw error;
-  return Boolean(data?.length);
+  if (data?.length) return true;
+  // A consent that finished but is not activated yet holds a live grant for the same account.
+  const { data: pending, error: pendingError } = await serviceClient
+    .from("oauth_pending_connections")
+    .select("id")
+    .eq("provider", provider)
+    .eq("external_account_id", externalAccountId)
+    .is("consumed_at", null)
+    .gt("expires_at", new Date().toISOString())
+    .limit(1);
+  if (pendingError) throw pendingError;
+  return Boolean(pending?.length);
+}
+
+/**
+ * Checks again that the person is still a manager once the provider has issued tokens. Returns
+ * null when they are, otherwise the reason to redirect with. The new grant has no stored copy, so
+ * [revoke] ends it here or nothing ever would; it must not throw.
+ */
+export async function recheckAfterExchange(
+  isManager: () => Promise<boolean>,
+  revoke: (() => Promise<unknown>) | null,
+): Promise<"authorization_revoked" | "temporarily_unavailable" | null> {
+  let reason: "authorization_revoked" | "temporarily_unavailable" = "authorization_revoked";
+  try {
+    if (await isManager()) return null;
+  } catch (error) {
+    console.error("manager recheck after token exchange failed", error);
+    reason = "temporarily_unavailable";
+  }
+  await revoke?.();
+  return reason;
 }
 
 export function oauthJson(body: Record<string, unknown>, status = 200): Response {
