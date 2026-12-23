@@ -121,6 +121,7 @@ Deno.test("product names are quoted and ids never reach the provider", () => {
 function fixture(opts: {
   role?: string;
   aiEnabled?: boolean;
+  items?: Array<Record<string, unknown>>;
   content?: unknown;
   itemsError?: boolean;
   env?: Record<string, string>;
@@ -132,7 +133,7 @@ function fixture(opts: {
     venues: { id: VENUE_ID, organization_id: ORG_ID },
     memberships: [{ venue_id: VENUE_ID, role: opts.role ?? "venue_manager" }],
     inventory_categories: [{ id: "food" }],
-    inventory_items: [
+    inventory_items: opts.items ?? [
       { id: "item-a", name: "Titos", category_id: "liquor" },
       { id: "item-x", name: "Chicken", category_id: "food" },
       { id: "item-b", name: "Patron Silver", category_id: null },
@@ -148,9 +149,17 @@ function fixture(opts: {
       then: (resolve: (r: unknown) => void) => resolve(result),
       maybeSingle: () => Promise.resolve(result),
     };
-    for (const method of ["select", "eq", "in", "order", "limit"]) {
+    for (const method of ["select", "eq", "in", "or", "order", "limit"]) {
       query[method] = (...args: unknown[]) => {
         if (method === "eq") filters.push(`${table}.${args[0]}=${args[1]}`);
+        if (method === "or") {
+          // Applied like the database would, so later steps only see what it returns.
+          filters.push(`${table}.or(${args[0]})`);
+          const out = String(args[0]).match(/^category_id\.is\.null,category_id\.not\.in\.\((.+)\)$/)![1].split(",");
+          result.data = (result.data as Array<{ category_id: string }>)
+            .filter((r) => !out.includes(r.category_id));
+        }
+        if (method === "limit") result.data = (result.data as unknown[]).slice(0, args[0] as number);
         return query;
       };
     }
@@ -201,6 +210,7 @@ Deno.test("bottle_photo reads the venue's own drinks, uses the image model and m
   equal(f.groq.length, 1, "one provider call");
   equal(f.groq[0].model, "qwen/qwen3.8-27b", "model");
   equal(f.groq[0].imageUrl, `data:image/jpeg;base64,${JPEG}`, "image");
+  equal(f.groq[0].reasoningEffort, "none", "no paid thinking");
   equal(f.groq[0].userPrompt.includes("Chicken"), false, "no food names sent");
   equal(f.filters.includes(`inventory_items.venue_id=${VENUE_ID}`), true, "scoped to the venue");
   const reserve = f.rpcs.find((r) => r.fn === "reserve_ai_budget")!;
@@ -211,12 +221,23 @@ Deno.test("bottle_photo reads the venue's own drinks, uses the image model and m
   equal(commit.params.p_cost_usd, 3000 * (0.8 / 1e6) + 100 * (4 / 1e6), "cost");
 });
 
+Deno.test("a long food list does not push drinks out of the product list", async () => {
+  const food = Array.from({ length: 1200 }, (_, i) => ({ id: `f${i}`, name: `Aaa ${i}`, category_id: "food" }));
+  const f = fixture({
+    items: [...food, { id: "titos", name: "Titos", category_id: "liquor" }],
+    content: { ...SEEN, product: 1 },
+  });
+  equal((await (await f.call()).json()).result.item_id, "titos", "drink still matched");
+  equal(f.groq[0].userPrompt, 'Products:\n1. "Titos"', "only the drink is sent");
+});
+
 Deno.test("GROQ_VISION_MODEL changes the photo model only", async () => {
   const f = fixture({ env: { GROQ_VISION_MODEL: "other/vision" } });
   await f.call();
   await f.call({ task: "wrangler_ask", input: "Hello" });
   equal(f.groq.map((g) => g.model), ["other/vision", "text-model"], "models");
   equal([f.groq[1].imageUrl, f.groq[1].reasoningEffort], [undefined, undefined], "text calls unchanged");
+  equal(f.groq[0].reasoningEffort, undefined, "a setting other models may refuse is left out");
   equal(pricingFor("other/vision", { vision: true }), pricingFor("qwen/qwen3.8-27b"), "unknown vision price");
 });
 

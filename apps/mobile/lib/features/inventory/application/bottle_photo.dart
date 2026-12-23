@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -41,18 +42,49 @@ Future<BottlePhoto> prepareBottlePhoto(Uint8List original) async {
     // needs rotating.
     final rotated = jpeg && bytes[2] == 0xFF && bytes[3] == 0xE1;
     final ready = (jpeg || png) && !rotated && bytes.length <= _maxBytes;
-    final data = ready
-        ? bytes
-        : (await image.toByteData(format: ui.ImageByteFormat.png))!
-            .buffer
-            .asUint8List();
     return BottlePhoto(
-      bytes: data,
+      bytes: ready ? bytes : await _pngWithinLimit(image),
       aspectRatio: image.width / image.height,
     );
   } finally {
     image.dispose();
     codec.dispose();
+  }
+}
+
+/// PNG is the only format Flutter can write, and a detailed photo saved that way can be larger
+/// than the server accepts, so it is shrunk until it fits.
+Future<Uint8List> _pngWithinLimit(ui.Image source) async {
+  var scale = 1.0;
+  while (true) {
+    final image = scale == 1 ? source : await _scaled(source, scale);
+    final ByteData data;
+    try {
+      data = (await image.toByteData(format: ui.ImageByteFormat.png))!;
+    } finally {
+      if (!identical(image, source)) image.dispose();
+    }
+    if (data.lengthInBytes <= _maxBytes) return data.buffer.asUint8List();
+    // Size follows the pixel count. The margin makes sure every round gets smaller.
+    scale *= sqrt(_maxBytes / data.lengthInBytes) * 0.95;
+  }
+}
+
+Future<ui.Image> _scaled(ui.Image source, double scale) async {
+  final width = max(1, (source.width * scale).round());
+  final height = max(1, (source.height * scale).round());
+  final recorder = ui.PictureRecorder();
+  ui.Canvas(recorder).drawImageRect(
+    source,
+    ui.Rect.fromLTWH(0, 0, source.width.toDouble(), source.height.toDouble()),
+    ui.Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
+    ui.Paint()..filterQuality = ui.FilterQuality.medium,
+  );
+  final picture = recorder.endRecording();
+  try {
+    return await picture.toImage(width, height);
+  } finally {
+    picture.dispose();
   }
 }
 
