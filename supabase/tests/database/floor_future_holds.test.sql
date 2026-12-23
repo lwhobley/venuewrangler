@@ -1,9 +1,8 @@
 -- pgTAP for 20261216100000_floor_future_holds_brighthr_disconnect: later holds may go on a busy
--- table, clashing windows are still rejected, clearing a table keeps later holds, and the
--- BrightHR disconnect fence uses the database clock.
+-- table, clashing windows are still rejected, and clearing a table keeps later holds.
 
 begin;
-select plan(11);
+select plan(10);
 
 insert into auth.users (id, email, email_confirmed_at) values
   ('c1000000-0000-4000-8000-0000000000a1', 'fh-mgr@example.com', now());
@@ -12,8 +11,7 @@ insert into public.organizations (id, name) values
   ('c2000000-0000-4000-8000-0000000000a1', 'Future Holds Org');
 
 insert into public.venues (id, organization_id, name, timezone) values
-  ('c3000000-0000-4000-8000-0000000000a1', 'c2000000-0000-4000-8000-0000000000a1', 'Future Holds Venue', 'America/Chicago'),
-  ('c3000000-0000-4000-8000-0000000000a2', 'c2000000-0000-4000-8000-0000000000a1', 'Second Venue', 'America/Chicago');
+  ('c3000000-0000-4000-8000-0000000000a1', 'c2000000-0000-4000-8000-0000000000a1', 'Future Holds Venue', 'America/Chicago');
 
 insert into public.memberships (id, user_id, organization_id, venue_id, role) values
   ('c4000000-0000-4000-8000-0000000000a1', 'c1000000-0000-4000-8000-0000000000a1', 'c2000000-0000-4000-8000-0000000000a1', 'c3000000-0000-4000-8000-0000000000a1', 'venue_manager');
@@ -133,21 +131,6 @@ select ok(
   'clearing a table keeps the later booking'
 );
 reset role;
-
--- 7. BrightHR disconnect fence: a live lease blocks, an expired one deletes.
-insert into public.brighthr_connections (organization_id, venue_id, client_id, encrypted_client_secret, sync_lease_until)
-values
-  ('c2000000-0000-4000-8000-0000000000a1', 'c3000000-0000-4000-8000-0000000000a1', 'client-a', 'x.y', now() + interval '5 minutes'),
-  ('c2000000-0000-4000-8000-0000000000a1', 'c3000000-0000-4000-8000-0000000000a2', 'client-b', 'x.y', now() - interval '1 minute');
-select is(
-  array[
-    public.disconnect_brighthr_if_idle('c3000000-0000-4000-8000-0000000000a1'),
-    public.disconnect_brighthr_if_idle('c3000000-0000-4000-8000-0000000000a2'),
-    public.disconnect_brighthr_if_idle('c3000000-0000-4000-8000-0000000000a2')
-  ],
-  array['busy', 'deleted', 'none'],
-  'disconnect_brighthr_if_idle: live lease is busy, expired lease deletes, then none'
-);
 
 select * from finish();
 rollback;

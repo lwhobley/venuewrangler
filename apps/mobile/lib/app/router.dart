@@ -27,7 +27,6 @@ import '../features/floor/presentation/floor_plan_screen.dart';
 import '../features/guests_reservations/presentation/reservations_screen.dart';
 import '../features/incidents/presentation/incident_list_screen.dart';
 import '../features/insights/presentation/shift_insights_screen.dart';
-import '../features/integrations/presentation/brighthr_screen.dart';
 import '../features/integrations/presentation/toast_sales_screen.dart';
 import '../features/integrations/presentation/toast_screen.dart';
 import '../features/integrations/presentation/integration_complete_screen.dart';
@@ -559,10 +558,6 @@ StatefulShellRoute _fullShell(GlobalKey<NavigatorState> rootKey) {
           GoRoute(
             path: '/integrations',
             builder: (context, state) => const IntegrationsScreen(),
-          ),
-          GoRoute(
-            path: '/integrations/brighthr',
-            builder: (context, state) => const BrightHrScreen(),
           ),
           GoRoute(
             path: '/integrations/toast',

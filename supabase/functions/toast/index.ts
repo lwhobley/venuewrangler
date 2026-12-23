@@ -14,7 +14,7 @@
 //               member, or (null) removes the employee and blocks them from syncing again
 //               (public.link_toast_employee enforces the rules).
 //
-// /connect and /disconnect need the caller's MFA step-up (like BrightHR and the payroll
+// /connect and /disconnect need the caller's MFA step-up (like the payroll
 // providers); /sync and /link are routine and stay ungated.
 //
 // Env: PAYROLL_TOKEN_ENCRYPTION_KEY (shared AES key, secrets are bound to venue:toast).
