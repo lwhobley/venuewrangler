@@ -19,7 +19,7 @@ This plan states the recovery capability that exists **today** and the roadmap t
 
 ## 2. System architecture (what must be recovered)
 
-- **Database, authentication and Edge Functions**: Supabase (Postgres 15). Schema is reproducible from `supabase/migrations`; Edge Functions from `supabase/functions`.
+- **Database, authentication and Edge Functions**: Supabase (Postgres 17). Schema is reproducible from `supabase/migrations`; Edge Functions from `supabase/functions`.
 - **File storage**: Supabase Storage buckets (photos, documents, chat attachments, incident evidence).
 - **Web app and marketing site**: Cloudflare Pages (`dist-site`, built by `.github/workflows/deploy-cloudflare-pages.yml`).
 - **Backups**: Cloudflare R2 bucket (database dumps and Storage mirror).

@@ -25,10 +25,11 @@ jobs:
       # of which are available in vanilla Postgres (no contrib/apt package installs them into
       # a *service container*, as opposed to the runner itself - `apt-get install
       # postgresql-16-pgtap` on the runner VM has no effect on a separate Docker container's
-      # filesystem, which is what this used to do here). Tag matches supabase/config.toml's
-      # major_version (15).
+      # filesystem, which is what this used to do here). Tag is the exact version the hosted
+      # project runs (Supabase dashboard > Settings > Infrastructure); after an upgrade there,
+      # change it here, in supabase-restore-drill.yml and in supabase/config.toml's major_version.
       postgres:
-        image: supabase/postgres:15.19.0.004@sha256:1d141ea194ba9c8d14c64cb93e72704887cd4b011732f122ace1576d29635c17
+        image: supabase/postgres:17.11.0.002@sha256:0450166354dc9c1d25f0322ac8b580774d4fb0184d2b087f6e4fe9499c66cf53
         env:
           # This image's own bootstrap (/docker-entrypoint-initdb.d/migrate.sh, which sets up
           # pgtap/pg_net/pg_cron, the auth/storage schemas, etc.) is hardcoded to connect as

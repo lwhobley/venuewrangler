@@ -46,11 +46,12 @@ jobs:
     environment: backup-restore-drill
 
     services:
-      # Same image as supabase-ci.yml (major_version 15 in supabase/config.toml). It already
-      # provides the Supabase roles (anon, authenticated, service_role, ...) a restore expects.
+      # Same image as supabase-ci.yml: the exact version the hosted project runs, so the drill
+      # restores into what a real recovery would use. It already provides the Supabase roles
+      # (anon, authenticated, service_role, ...) a restore expects.
       # Pinned by digest: the decrypted production dump is restored into this container.
       postgres:
-        image: supabase/postgres:15.19.0.004@sha256:1d141ea194ba9c8d14c64cb93e72704887cd4b011732f122ace1576d29635c17
+        image: supabase/postgres:17.11.0.002@sha256:0450166354dc9c1d25f0322ac8b580774d4fb0184d2b087f6e4fe9499c66cf53
         env:
           POSTGRES_USER: supabase_admin
           POSTGRES_PASSWORD: postgres
