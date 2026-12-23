@@ -1,10 +1,10 @@
 # Production operations
 
-Venue Wrangler runs on **Supabase** (Postgres, Auth, Storage, Edge Functions) and **Cloudflare** (Pages for the website and the Flutter web app at `/app`, R2 for backups). Mobile apps are built and signed in **Codemagic**. Earlier versions of this document described a NestJS/Prisma API on Google Cloud Run deployed by `deploy-api.yml`; that is decommissioned (see "Legacy" at the end).
+Venue Wrangler runs on **Supabase** (Postgres, Auth, Storage, Edge Functions) and **Cloudflare** (Pages for the website and the Flutter web app at `/app`, R2 for backups). The iOS app is built and signed in **Codemagic**; the Android app is built and signed locally (`apps/mobile/README.md`). Earlier versions of this document described a NestJS/Prisma API on Google Cloud Run deployed by `deploy-api.yml`; that is decommissioned (see "Legacy" at the end).
 
 ## Subprocessors
 
-This list must match `docs/privacy-policy.md`, `site/privacy/index.html` and `docs/soc2/vendor-management-policy.md`. Change all four together.
+This list must match `docs/privacy-policy.md`, `site/privacy/index.html` and `docs/soc2/vendor-management-policy.md`. Change all four together. The vendor policy also lists Codemagic and GitHub, which hold credentials but process no customer data.
 
 | Subprocessor | Use |
 |---|---|
@@ -35,7 +35,7 @@ Not used by the current product and not to be listed: AWS S3, Google Cloud Run/C
 
 **Database and Edge Functions.** There is no automated deployment. Migrations (`supabase db push` or the SQL editor) and functions (`supabase functions deploy`) are applied by hand by the principal. Migrations are forward-only; to undo one, write a new forward migration. Take a manual backup (run `Supabase Database Backup` via `workflow_dispatch`) before a risky migration.
 
-**Mobile apps.** Codemagic builds TestFlight/Play builds from tags on `main`; store review and phased rollout are the rollback levers (expedited review for fixes).
+**Mobile apps.** Codemagic builds iOS for TestFlight from `ios-v*` tags on `main`. There is no Android pipeline: build and sign the bundle locally (`apps/mobile/README.md`) and upload it to Play. Store review and phased rollout are the rollback levers (expedited review for fixes).
 
 **Release checklist**
 1. CI is green: Site CI, Supabase CI (pgTAP + Deno), Flutter CI.

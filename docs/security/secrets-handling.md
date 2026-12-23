@@ -25,8 +25,9 @@ is only safe because RLS is correct; treat RLS test failures as security inciden
    Google Drive). Sync clients copy `.env`, keystores and credentials to a third party and to
    every other synced device, and keep deleted-file history. Move the working copy to a local,
    non-synced, encrypted-disk path (for example `C:\dev\venuewrangler`) and re-clone.
-2. **Signing identities exist only in Codemagic and Play App Signing.** Delete `.p12`,
-   `.mobileprovision`, `.p8`, `.jks`/`.keystore` and `credentials.json` copies from workstations
+2. **iOS signing identities exist only in Codemagic. The Android upload key is the one exception:** Android
+   is built locally, so keep its keystore in a password manager and an encrypted, non-synced folder. Delete `.p12`,
+   `.mobileprovision`, `.p8`, other `.jks`/`.keystore` and `credentials.json` copies from workstations
    after confirming Codemagic holds them. `.gitignore` blocks them from being committed; it does
    not stop them being synced or read by tools.
 3. **Use the narrowest credential that works**, per environment, and prefer keyless auth

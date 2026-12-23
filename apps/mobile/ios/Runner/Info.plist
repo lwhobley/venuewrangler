@@ -52,13 +52,11 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>Venue Wrangler uses the camera to attach photos to incident reports and to photograph bottles for inventory counts.</string>
+	<string>Venue Wrangler uses the camera for your profile photo, to attach photos to incident reports, and to photograph bottles for inventory counts.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Venue Wrangler uses your location to verify you are at the venue when you clock in or out.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Venue Wrangler lets managers choose bottle and other inventory photos from the photo library.</string>
-	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>Venue Wrangler saves inventory photos to your library for backup and sharing.</string>
+	<string>Venue Wrangler lets you choose a profile photo, incident photos, and bottle or other inventory photos from your photo library.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
