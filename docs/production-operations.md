@@ -76,6 +76,19 @@ The `documents-upload` Edge Function scans every validated file (ClamAV daemon v
 
 POS webhook secrets are stored only as SHA-256 digests; rotate a stale or exposed one through the app's POS connection settings (the new secret is displayed once). OAuth client secrets for Square, QuickBooks and Gusto live in Supabase secrets; rotation steps are in `docs/security/secrets-handling.md`. Never paste plaintext secrets into source control, tickets or logs.
 
+## Hourly Toast sync
+
+pg_cron job `toast-hourly-sync` runs `app_hidden.dispatch_toast_syncs()` at seven minutes past every hour. It sends one request per due connection to the `toast-dispatch` Edge Function (`verify_jwt = false`). A connection is skipped when it was tried in the last 30 minutes, is syncing now, or needs new credentials.
+
+Setup, once per project, in the SQL editor. The secret stays in Vault and is never shown:
+
+```sql
+select vault.create_secret('https://<ref>.supabase.co/functions/v1/toast-dispatch', 'toast_sync_dispatch_url');
+select vault.create_secret(encode(extensions.gen_random_bytes(32), 'hex'), 'toast_sync_dispatch_secret');
+```
+
+To rotate, set a new random value with `vault.update_secret`. To pause, `select cron.unschedule('toast-hourly-sync');`. The result of each sync is on `toast_connections` (`last_sync_status`, `last_error`, `last_successful_sync_at`), which managers see on the Toast screen.
+
 ## Clock behavior
 
 Clock punches require an online response. Failed requests display an error and are never replayed later under another identity or time; staff should check their status before retrying and request a time correction for a missed punch. Punch location is reported by the client and can be spoofed, so geofencing is a deterrent rather than proof. Punches are refused at a venue that has no coordinates set (trigger `app_hidden.require_clock_in_location`, since `20261023101510`); managers set the location in the app's Settings (`set_venue_location`).
