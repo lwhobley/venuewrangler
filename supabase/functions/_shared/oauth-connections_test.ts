@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { decryptToken, encryptToken, signOAuthState, verifyOAuthState } from "./crypto.ts";
-import { handleCompleteRequest, storePendingConnection, withQuery } from "./oauth-connections.ts";
+import { handleCompleteRequest, recheckAfterExchange, storePendingConnection, withQuery } from "./oauth-connections.ts";
 import { isUuid, VenueLookupError } from "./venue-auth.ts";
 
 const encryptionKey = btoa("e".repeat(32));
@@ -377,4 +377,19 @@ Deno.test("oauth /complete answers 503 without consuming the nonce when the role
   if (res.status !== 503) throw new Error(`expected 503, got ${res.status}`);
   if ((await res.json()).error !== "temporarily_unavailable") throw new Error("wrong error body");
   if (calls.includes("update:oauth_pending_connections")) throw new Error("the nonce was consumed");
+});
+
+Deno.test("recheckAfterExchange ends the new grant unless the person is still a manager", async () => {
+  for (
+    const [check, expected, ends] of [
+      [() => Promise.resolve(true), null, 0],
+      [() => Promise.resolve(false), "authorization_revoked", 1],
+      [() => Promise.reject(new VenueLookupError("down")), "temporarily_unavailable", 1],
+    ] as const
+  ) {
+    let revokes = 0;
+    const reason = await recheckAfterExchange(check, () => Promise.resolve(revokes++));
+    if (reason !== expected || revokes !== ends) throw new Error(`${reason}, ${revokes} revokes`);
+    if (await recheckAfterExchange(check, null) !== expected) throw new Error("without a revoke");
+  }
 });

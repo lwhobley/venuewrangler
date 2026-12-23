@@ -299,7 +299,9 @@ Deno.test("a missing directory employee is not silently dropped before validatio
     encryptionKey: KEY, leaseUntil: LEASE, now: () => NOW,
     makeClient: () => ({ ...goodClient, listEmployees: () => Promise.resolve([person("e1", "e1@example.com")]) }),
   });
+  // The database decides; what matters here is that it is given the entries and the shorter directory.
   equal((f.rpcs[0].params.p_entries as unknown[]).length, 4, "all entries checked");
+  equal((f.rpcs[0].params.p_employees as Array<{ guid: string }>).map((e) => e.guid), ["e1"], "directory as returned");
   equal(result.status, "partial", "no false success");
   equal(result.errorCode, "incomplete_snapshot", "warning");
 });

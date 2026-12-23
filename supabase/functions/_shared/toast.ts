@@ -200,11 +200,16 @@ export class ToastClient {
     return parseToastSnapshot(raw, parseToastEmployee);
   }
 
-  /** Time entries whose clock-in falls in [from, to). Collect explicit deletions separately from missing rows. */
+  /**
+   * Time entries whose clock-in falls in [from, to). Collect explicit deletions separately from
+   * missing rows. Toast leaves deleted entries out of a startDate/endDate query unless
+   * includeArchived is set; without it a deletion looks like missing data and blocks every sync.
+   */
   async listTimeEntries(from: Date, to: Date, deletedIds?: Set<string>): Promise<ToastTimeEntry[]> {
     const query = new URLSearchParams({
       startDate: toToastDate(from),
       endDate: toToastDate(to),
+      includeArchived: "true",
     });
     const raw = await this.getJson(`/labor/v1/timeEntries?${query}`);
     if (!Array.isArray(raw)) throw new ToastError("bad_response");

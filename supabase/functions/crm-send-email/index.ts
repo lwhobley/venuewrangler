@@ -240,12 +240,13 @@ export async function handleRequest(req: Request): Promise<Response> {
     JSON.stringify([payload.template_id, leadIdForEmail, payload.beo_id ?? null, emailPayload]),
   ));
 
+  const minute = Math.floor(Date.now() / 60000);
   const resendResponse = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${resendApiKey}`,
       "Content-Type": "application/json",
-      "Idempotency-Key": `crm-email-${requestHash}-${Math.floor(Date.now() / 60000)}`,
+      "Idempotency-Key": `crm-email-${requestHash}-${minute}`,
     },
     body: JSON.stringify(emailPayload),
     signal: AbortSignal.timeout(10000),
@@ -253,6 +254,10 @@ export async function handleRequest(req: Request): Promise<Response> {
 
   if (!resendResponse.ok) {
     const errBody = await resendResponse.text().catch(() => "");
+    // The other half of a double tap is still sending this same email, and will log it.
+    if (resendResponse.status === 409 && errBody.includes("concurrent_idempotent_requests")) {
+      return jsonResponse({ ok: true, resend_id: null });
+    }
     console.error("Resend send failed", resendResponse.status, errBody);
     return jsonResponse({ error: "email_send_failed" }, 502);
   }
@@ -269,14 +274,26 @@ export async function handleRequest(req: Request): Promise<Response> {
       .eq("id", activityLeadId)
       .eq("venue_id", template.venue_id)
       .maybeSingle();
-    if (lead) {
+    const detail = `Sent "${rendered.subject}" to ${storedRecipient}`;
+    // Within one minute Resend answers a repeat with the first email, so it is one activity too.
+    const { data: logged } = await serviceClient
+      .from("crm_activity_log")
+      .select("id")
+      .eq("venue_id", template.venue_id)
+      .eq("lead_id", activityLeadId)
+      .eq("actor_id", userData.user.id)
+      .eq("kind", "email_sent")
+      .eq("detail", detail)
+      .gte("created_at", new Date(minute * 60000).toISOString())
+      .limit(1);
+    if (lead && !logged?.length) {
       const { error: logError } = await serviceClient.from("crm_activity_log").insert({
         organization_id: lead.organization_id,
         venue_id: lead.venue_id,
         lead_id: activityLeadId,
         actor_id: userData.user.id,
         kind: "email_sent",
-        detail: `Sent "${rendered.subject}" to ${storedRecipient}`,
+        detail,
       });
       if (logError) console.error("failed to log crm email activity", logError);
     }

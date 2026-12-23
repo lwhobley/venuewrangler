@@ -144,7 +144,8 @@ const ENCRYPTION_KEY = btoa("e".repeat(32));
 const OTHER_VENUE = "99999999-9999-4999-8999-999999999999";
 type Row = { venue_id: string; status: string; external_account_id: string | null };
 
-async function disconnect(rows: Row[], lookupFails = false) {
+/** [pending]: a finished consent for account-1 that has not been activated yet. */
+async function disconnect(rows: Row[], lookupFails = false, pending = false) {
   const f = makeFixture();
   const env = f.deps.env;
   f.deps.env = (name) => name === "PAYROLL_TOKEN_ENCRYPTION_KEY" ? ENCRYPTION_KEY : env(name);
@@ -167,6 +168,11 @@ async function disconnect(rows: Row[], lookupFails = false) {
       return jsonReply([{ encrypted_refresh_token: token, external_account_id: rows[0].external_account_id }]);
     }
     if (lookupFails) return dbDown();
+    if (call.url.pathname.endsWith("/oauth_pending_connections")) {
+      const usable = q.get("consumed_at") === "is.null" && (q.get("expires_at") ?? "").startsWith("gt.") &&
+        q.get("external_account_id") === "eq.account-1" && q.get("provider") === "eq.quickbooks";
+      return jsonReply(pending && usable ? [{ id: "pending-1" }] : []);
+    }
     return jsonReply(rows.filter((row) =>
       q.get("external_account_id") === `eq.${row.external_account_id}` &&
       q.get("status") === `eq.${row.status}` && q.get("venue_id") !== `neq.${row.venue_id}` &&
@@ -227,6 +233,7 @@ Deno.test("quickbooks-oauth /complete keeps the replaced company while another v
       }
       if (path.endsWith("/consume_rate_limit")) return jsonReply(true);
       if (path.endsWith("/oauth_pending_connections")) {
+        if (call.method === "GET" && call.url.searchParams.has("external_account_id")) return jsonReply([]);
         if (call.method === "GET") return jsonReply([{ venue_id: VENUE_ID, user_id: USER_ID, provider: "quickbooks" }]);
         return call.method === "PATCH" ? jsonReply([next]) : new Response(null, { status: 204 });
       }
@@ -251,4 +258,9 @@ Deno.test("quickbooks-oauth /complete keeps the replaced company while another v
     equal(revoked, expected, "revoked grants");
     equal(stored, 1, "new connection stored");
   }
+});
+
+Deno.test("quickbooks-oauth /disconnect keeps a company whose new consent is waiting to be activated", async () => {
+  const { revokes, revoked } = await disconnect([mine], false, true);
+  equal([revokes.length, revoked], [0, false], "the waiting grant is not killed");
 });
