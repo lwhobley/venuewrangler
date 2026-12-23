@@ -42,7 +42,6 @@ const _linked = [
   '/pos',
   '/billing',
   '/integrations',
-  '/integrations/brighthr',
   '/integrations/connected',
   '/integrations/error',
   '/settings',

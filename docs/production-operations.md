@@ -17,7 +17,7 @@ This list must match `docs/privacy-policy.md`, `site/privacy/index.html` and `do
 | Google Firebase Cloud Messaging, Apple APNs | Push notifications |
 | Google Play Integrity, Apple App Attest | Device/app integrity |
 | Cloudmersive, ClamAV | Malware scanning of uploaded documents |
-| Square, Toast, QuickBooks (Intuit), Gusto, BrightHR | Optional integrations a venue connects |
+| Square, Toast, QuickBooks (Intuit), Gusto | Optional integrations a venue connects |
 
 Not used by the current product and not to be listed: AWS S3, Google Cloud Run/Cloud Storage, Google Gemini, Apple In-App Purchase.
 
@@ -93,7 +93,7 @@ Platform flags live in the single row of `app_hidden.platform_settings`; change 
 
 | Setting | Where | Default | Effect |
 |---|---|---|---|
-| `require_mfa_for_admin_actions` | `app_hidden.platform_settings` | false | Requires an MFA (`aal2`) session for role changes, ownership transfer, wage edits, Stripe checkout/portal, payroll OAuth connect, and BrightHR connect/disconnect. |
+| `require_mfa_for_admin_actions` | `app_hidden.platform_settings` | false | Requires an MFA (`aal2`) session for role changes, ownership transfer, wage edits, Stripe checkout/portal, and payroll OAuth connect. |
 | `require_attested_punches` | `app_hidden.platform_settings` | false | The database refuses self-service punches that did not come through `time-clock-punch`. |
 | `TIME_CLOCK_ATTESTATION_MODE` | Edge Function secret (`time-clock-punch`) | `observe` | `enforce` refuses punches without a valid App Attest / Play Integrity proof and fails closed on verification errors. |
 | `TIME_CLOCK_REQUIRE_ATTESTED` | Flutter `--dart-define` (production build) | false | `true` makes the app fail closed instead of writing a punch directly when the function is unreachable. |
@@ -101,7 +101,7 @@ Platform flags live in the single row of `app_hidden.platform_settings`; change 
 | `CORS_ALLOWED_ORIGINS` | Edge Function secret | see the function code | Allowlist of browser origins the Edge Functions answer with CORS headers. Requests from other origins get no CORS grant. |
 | Auth redirect allowlist | Supabase dashboard | n/a | `https://venuewrangler.com/reset-password` for iOS/web; `venuewrangler://reset-password` for Android only, until `site/.well-known/assetlinks.json` has the real fingerprint. See `docs/security/hosted-auth-settings.md` section 5. |
 
-**`require_mfa_for_admin_actions`.** Owners and admins must enrol TOTP in the app before this is turned on; otherwise they cannot change roles, edit wages, manage billing, or connect payroll or BrightHR. Enable with `update app_hidden.platform_settings set require_mfa_for_admin_actions = true;`.
+**`require_mfa_for_admin_actions`.** Owners and admins must enrol TOTP in the app before this is turned on; otherwise they cannot change roles, edit wages, manage billing, or connect payroll. Enable with `update app_hidden.platform_settings set require_mfa_for_admin_actions = true;`.
 
 **Enforcing attested punches (rollout order).** Do these in order; doing them out of order blocks legitimate punches.
 1. Deploy `time-clock-punch` in `observe` mode and ship app builds that send per-punch proofs.

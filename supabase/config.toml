@@ -149,9 +149,6 @@ verify_jwt = false
 [functions.gusto-oauth]
 verify_jwt = false
 
-[functions.brighthr]
-verify_jwt = false
-
 [functions.toast]
 verify_jwt = true
 

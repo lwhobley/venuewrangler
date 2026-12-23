@@ -7,7 +7,6 @@ import 'package:venuewrangler_mobile/core/auth/auth_providers.dart';
 import 'package:venuewrangler_mobile/core/auth/mfa_step_up.dart';
 import 'package:venuewrangler_mobile/core/errors/app_error.dart';
 import 'package:venuewrangler_mobile/core/errors/server_denials.dart';
-import 'package:venuewrangler_mobile/features/integrations/data/brighthr_repository.dart';
 import 'package:venuewrangler_mobile/features/integrations/data/integrations_repository.dart';
 import 'package:venuewrangler_mobile/features/time_clock/data/time_clock_repository.dart';
 
@@ -45,8 +44,10 @@ void main() {
       expect(isMfaRequired(Exception('mfa_required')), isFalse);
     });
 
-    test('BrightHR maps it to the step-up message', () {
-      final error = mapBrightHrFunctionError(403, {'error': 'mfa_required'});
+    test('payroll connect maps it to the step-up message', () {
+      final error = mapPayrollFunctionException(
+        FunctionException(status: 403, details: {'error': 'mfa_required'}),
+      );
       expect(error, isA<MfaRequiredError>());
       expect(error.message, 'Verify with your authenticator to continue.');
     });
@@ -70,8 +71,12 @@ void main() {
     });
 
     test('an unavailable MFA check asks the person to try again', () {
-      final error =
-          mapBrightHrFunctionError(503, {'error': 'mfa_check_unavailable'});
+      final error = mapPayrollFunctionException(
+        FunctionException(
+          status: 503,
+          details: {'error': 'mfa_check_unavailable'},
+        ),
+      );
       expect(error, isNot(isA<MfaRequiredError>()));
       expect(
         error.message,

@@ -55,15 +55,6 @@ class IntegrationsScreen extends ConsumerWidget {
                   onTap: () => context.push('/pos'),
                 ),
                 ListTile(
-                  leading: const Icon(Icons.badge_outlined),
-                  title: const Text('BrightHR'),
-                  subtitle: const Text(
-                    'Employees, approved absences and Blip clock-ins',
-                  ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => context.push('/integrations/brighthr'),
-                ),
-                ListTile(
                   leading: const Icon(Icons.receipt_long_outlined),
                   title: const Text('Toast'),
                   subtitle: const Text('Connect your Toast API credentials'),

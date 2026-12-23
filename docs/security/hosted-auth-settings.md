@@ -27,8 +27,7 @@ Existing users are not forced to meet the new policy until they next change thei
 
 ### Staff imports
 
-The BrightHR importer sends invitations through the same authorized Edge Function as the
-app. A recipient accepts with a confirmed email address before receiving venue membership.
+Staff are invited in the app, through the `invite-member` Edge Function. A recipient accepts with a confirmed email address before receiving venue membership.
 If an earlier import distributed a shared starting password, use its import roster to identify
 those accounts and have affected staff reset through their own email address. Revoke existing
 sessions for accounts whose starting passwords were still in use. The legacy Flutter
@@ -109,8 +108,8 @@ server-side; compensate with the in-app idle lock (audit F-10) and keep JWT expi
   flag `app_hidden.platform_settings.require_mfa_for_admin_actions` (default off). When it is
   on, an `aal2` session is required to change manager-level roles or transfer ownership, and
   (since the 2026-11-25 security review, F04) also to edit wages, start Stripe subscription
-  checkout or open the billing portal, connect a payroll provider through OAuth, and connect
-  or disconnect BrightHR. **Owners and admins must enrol TOTP in the app before the flag is
+  checkout or open the billing portal, and connect a payroll provider through
+  OAuth. **Owners and admins must enrol TOTP in the app before the flag is
   turned on**, or they lose access to those actions. See `docs/production-operations.md`
   ("Production flags and settings"). Operations not listed here are not MFA-gated; do not
   describe MFA as enforced for them (see `docs/soc2/soc2-controls-matrix.md`).
