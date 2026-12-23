@@ -164,6 +164,7 @@ Future<void> applyPasswordRecoveryAuthChange(
   if (event == AuthChangeEvent.signedOut) {
     pending.state = false;
     read(recoveryMfaHoldProvider.notifier).state = false;
+    read(passwordChangedTokenProvider.notifier).state = null;
     await storage.delete(passwordRecoveryStorageKey);
   }
 }

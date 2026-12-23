@@ -107,6 +107,7 @@ export async function handleRequest(req: Request): Promise<Response> {
   }
 
   let payload: {
+    request_id?: string;
     venue_id?: string;
     title?: string;
     file_name?: string;
@@ -126,7 +127,7 @@ export async function handleRequest(req: Request): Promise<Response> {
     return jsonResponse({ error: "invalid_json_body" }, 400);
   }
 
-  const { venue_id, title, file_name, mime_type, category, data_base64 } = payload;
+  const { request_id, venue_id, title, file_name, mime_type, category, data_base64 } = payload;
   // Non-string values (numbers, objects) would throw on .trim() / the decoders below and surface
   // as a 500, so they are treated the same as a missing field.
   if (
@@ -144,6 +145,10 @@ export async function handleRequest(req: Request): Promise<Response> {
   }
   if (!isUuid(venue_id)) {
     return jsonResponse({ error: "invalid_venue_id" }, 400);
+  }
+  // Optional: older app versions do not send one.
+  if (request_id !== undefined && !(typeof request_id === "string" && isUuid(request_id))) {
+    return jsonResponse({ error: "invalid_request_id" }, 400);
   }
   if (!DOCUMENT_CATEGORIES.includes(category)) {
     return jsonResponse({ error: "invalid_category" }, 400);
@@ -168,6 +173,23 @@ export async function handleRequest(req: Request): Promise<Response> {
   // Paywall + abuse controls run before the expensive decode/malware-scan work (audit B-02,
   // B-05). Rate limit fails open (logged) so a limiter outage does not block uploads.
   const limiterClient = createServiceClient();
+  // The request id becomes the document's id, so a retry after a lost reply finds the saved
+  // document instead of storing the file again. Only the person who uploaded it gets it back.
+  const findSaved = async (): Promise<Response | null> => {
+    if (!request_id) return null;
+    const { data: saved, error } = await limiterClient
+      .from("documents")
+      .select("id")
+      .eq("id", request_id)
+      .eq("venue_id", venue_id)
+      .eq("uploaded_by", userData.user.id)
+      .maybeSingle();
+    if (error) console.error("documents-upload: request lookup failed", error);
+    return saved ? jsonResponse({ id: saved.id }) : null;
+  };
+  const alreadySaved = await findSaved();
+  if (alreadySaved) return alreadySaved;
+
   const entitlementBlock = await requireEntitlement(limiterClient, callerRoles.organizationId);
   if (entitlementBlock) return entitlementBlock;
   const rateBlock = await enforceRateLimit(
@@ -237,6 +259,7 @@ export async function handleRequest(req: Request): Promise<Response> {
   const { data: inserted, error: insertError } = await serviceClient
     .from("documents")
     .insert({
+      ...(request_id ? { id: request_id } : {}),
       venue_id,
       title: title.trim(),
       file_name: safeFileName,
@@ -252,6 +275,9 @@ export async function handleRequest(req: Request): Promise<Response> {
   if (insertError || !inserted) {
     console.error("documents-upload: DB insert failed, rolling back Storage object", insertError);
     await serviceClient.storage.from("staff-documents").remove([storagePath]).catch(() => undefined);
+    // The first attempt finished while this one was being scanned.
+    const savedMeanwhile = insertError?.code === "23505" ? await findSaved() : null;
+    if (savedMeanwhile) return savedMeanwhile;
     return jsonResponse({ error: "document_record_creation_failed" }, 500);
   }
 

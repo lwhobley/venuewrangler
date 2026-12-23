@@ -78,9 +78,13 @@ class SupabaseNotificationsRepository implements NotificationsRepository {
           'Unable to register push token: permission denied.',
         );
       }
-      throw UnknownError('Push token registration failed: ${e.message}');
-    } catch (e) {
-      throw UnknownError('Unexpected error registering device token: $e');
+      throw const UnknownError(
+        'Could not turn on notifications for this device. Please try again.',
+      );
+    } catch (_) {
+      throw const UnknownError(
+        'Could not turn on notifications for this device. Please try again.',
+      );
     }
   }
 
@@ -102,9 +106,13 @@ class SupabaseNotificationsRepository implements NotificationsRepository {
       if (e.code == '42501') {
         throw const PermissionDeniedError();
       }
-      throw UnknownError('Failed to load notifications: ${e.message}');
-    } catch (e) {
-      throw UnknownError('Unexpected error loading notifications: $e');
+      throw const UnknownError(
+        'Could not load notifications. Please try again.',
+      );
+    } catch (_) {
+      throw const UnknownError(
+        'Could not load notifications. Please try again.',
+      );
     }
   }
 
@@ -127,9 +135,13 @@ class SupabaseNotificationsRepository implements NotificationsRepository {
       if (e.code == '42501') {
         throw const PermissionDeniedError();
       }
-      throw UnknownError('Failed to mark notification as read: ${e.message}');
-    } catch (e) {
-      throw UnknownError('Unexpected error marking notification read: $e');
+      throw const UnknownError(
+        'Could not mark the notification as read. Please try again.',
+      );
+    } catch (_) {
+      throw const UnknownError(
+        'Could not mark the notification as read. Please try again.',
+      );
     }
   }
 
@@ -144,9 +156,13 @@ class SupabaseNotificationsRepository implements NotificationsRepository {
       if (e.code == '42501') {
         throw const PermissionDeniedError();
       }
-      throw UnknownError('Failed to mark all notifications read: ${e.message}');
-    } catch (e) {
-      throw UnknownError('Unexpected error marking all notifications read: $e');
+      throw const UnknownError(
+        'Could not mark notifications as read. Please try again.',
+      );
+    } catch (_) {
+      throw const UnknownError(
+        'Could not mark notifications as read. Please try again.',
+      );
     }
   }
 }

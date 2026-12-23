@@ -553,6 +553,27 @@ void main() {
       ]);
     });
 
+    testWidgets('accepting a rounded count untouched keeps the typed number',
+        (tester) async {
+      await open(tester);
+      await tester.enterText(find.byType(TextField).first, '2.995');
+      await tester.pump();
+      await tester.tap(find.text('Count bottles').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Total: 3'), findsOneWidget);
+      await tap(tester, 'Use this count');
+      expect(repo.saves, isEmpty);
+      expect(find.text('2.995'), findsOneWidget);
+
+      // A number bottles can express is saved as before.
+      await tester.enterText(find.byType(TextField).first, '2.5');
+      await tester.pump();
+      await tester.tap(find.text('Count bottles').first);
+      await tester.pumpAndSettle();
+      await tap(tester, 'Use this count');
+      expect(repo.saves.single.single['quantity'], '2.5');
+    });
+
     testWidgets('saving one product leaves other typed rows unsaved',
         (tester) async {
       await open(tester);

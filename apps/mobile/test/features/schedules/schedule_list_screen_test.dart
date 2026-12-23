@@ -83,8 +83,8 @@ class _Repo implements SchedulesRepository {
     required DateTime startTime,
     required DateTime endTime,
   }) async {
-    if (failWith != null) throw failWith!;
     createRequestIds.add(requestId);
+    if (failWith != null) throw failWith!;
     created.add((staffId: staffId, start: startTime, end: endTime));
   }
 
@@ -208,6 +208,13 @@ void main() {
       (tester) async {
     final repo = await _pump(tester, offUserId: 'alice-id');
 
+    // Not pumpAndSettle: the form behind the warning shows a spinner until it is answered.
+    Future<void> tapAdd() async {
+      await tester.tap(find.widgetWithText(FilledButton, 'Add'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+
     Future<void> addForAlice() async {
       await tester.tap(find.text('Add shift'));
       await tester.pumpAndSettle();
@@ -215,8 +222,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Alice Adams').last);
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(FilledButton, 'Add'));
-      await tester.pumpAndSettle();
+      await tapAdd();
     }
 
     await addForAlice();
@@ -227,8 +233,11 @@ void main() {
     await tester.tap(find.text('Go back'));
     await tester.pumpAndSettle();
     expect(repo.created, isEmpty);
+    // The form is still there, with what was chosen.
+    expect(find.text('Choose another time or team member.'), findsOneWidget);
+    expect(find.text('Alice Adams'), findsWidgets);
 
-    await addForAlice();
+    await tapAdd();
     await tester.tap(find.text('Schedule anyway'));
     await tester.pumpAndSettle();
     expect(repo.created.single.staffId, 'alice-id');
@@ -287,6 +296,29 @@ void main() {
       find.text('This person already has an overlapping shift.'),
       findsOneWidget,
     );
+  });
+
+  testWidgets('a lost reply keeps the form open and retries with the same id',
+      (tester) async {
+    final repo = await _pump(tester);
+    repo.failWith = TimeoutException('lost reply');
+
+    await tester.tap(find.text('Add shift'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Bartender');
+    await tester.tap(find.widgetWithText(FilledButton, 'Add'));
+    await tester.pumpAndSettle();
+    expect(find.text('Bartender'), findsOneWidget);
+    expect(find.textContaining('Please try again'), findsOneWidget);
+
+    repo.failWith = null;
+    await tester.tap(find.widgetWithText(FilledButton, 'Add'));
+    await tester.pumpAndSettle();
+
+    expect(repo.created, hasLength(1));
+    expect(repo.createRequestIds, hasLength(2));
+    expect(repo.createRequestIds.toSet(), hasLength(1));
+    expect(find.text('Assigned to'), findsNothing);
   });
 
   testWidgets('shifts are listed in venue time with the person named',

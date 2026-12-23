@@ -2,6 +2,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/errors/app_error.dart';
 import '../../../core/errors/server_denials.dart';
+import '../../../core/network/paged_rows.dart';
 
 import '../domain/workforce_models.dart';
 
@@ -55,15 +56,19 @@ class SupabaseWorkforceRepository implements WorkforceRepository {
 
   @override
   Future<List<Invite>> fetchInvitesForVenue(String venueId) async {
-    final rows = await _client
-        .from('invites')
-        .select()
-        .eq('venue_id', venueId)
-        .order('created_at', ascending: false);
+    final rows = await fetchAllRows(
+      (from, to) => _client
+          .from('invites')
+          .select()
+          .eq('venue_id', venueId)
+          .order('created_at', ascending: false)
+          .order('id')
+          .range(from, to),
+    );
 
     // Skip unknown role/status rows instead of failing the entire list (M17).
     return rows
-        .map((row) => Invite.tryFromJson(Map<String, dynamic>.from(row as Map)))
+        .map(Invite.tryFromJson)
         .whereType<Invite>()
         .toList(growable: false);
   }

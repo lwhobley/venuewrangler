@@ -1,9 +1,13 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' show ClientException;
 import 'package:venuewrangler_mobile/core/auth/auth_providers.dart';
+import 'package:venuewrangler_mobile/core/errors/app_error.dart';
 import 'package:venuewrangler_mobile/core/theme/app_theme.dart';
+import 'package:venuewrangler_mobile/features/documents/application/document_picker_service.dart';
 import 'package:venuewrangler_mobile/features/documents/application/documents_providers.dart';
 import 'package:venuewrangler_mobile/features/documents/data/documents_repository.dart';
 import 'package:venuewrangler_mobile/features/documents/domain/venue_document.dart';
@@ -11,7 +15,29 @@ import 'package:venuewrangler_mobile/features/documents/presentation/documents_s
 import 'package:venuewrangler_mobile/features/venues/application/venues_providers.dart';
 import 'package:venuewrangler_mobile/features/venues/domain/venue.dart';
 
+class _Picker extends Fake implements DocumentPickerService {
+  @override
+  Future<PickedDocument?> pickDocument() async =>
+      PickedDocument(name: 'menu.pdf', bytes: Uint8List(1));
+}
+
 class _Documents implements DocumentsRepository {
+  final uploads = <({String? id, String category})>[];
+
+  @override
+  Future<String> uploadDocument({
+    String? requestId,
+    required String venueId,
+    required String title,
+    required String category,
+    required String fileName,
+    String? localFilePath,
+    Uint8List? bytes,
+  }) async {
+    uploads.add((id: requestId, category: category));
+    throw const NetworkError();
+  }
+
   @override
   Future<List<VenueDocument>> getDocuments({required String venueId}) async => [
         VenueDocument(
@@ -40,7 +66,8 @@ class _Documents implements DocumentsRepository {
 }
 
 void main() {
-  Future<void> pump(WidgetTester tester) async {
+  Future<_Documents> pump(WidgetTester tester) async {
+    final documents = _Documents();
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -53,7 +80,9 @@ void main() {
             ),
           ),
           currentUserIdProvider.overrideWithValue('u1'),
-          documentsRepositoryProvider.overrideWithValue(_Documents()),
+          documentsRepositoryProvider.overrideWithValue(documents),
+          documentPickerServiceProvider.overrideWithValue(_Picker()),
+          canManageActiveVenueProvider.overrideWith((ref) async => true),
         ],
         child: MaterialApp(
           theme: AppTheme.light(),
@@ -62,7 +91,33 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    return documents;
   }
+
+  testWidgets('an upload retry reuses its id unless the details changed',
+      (tester) async {
+    final documents = await pump(tester);
+    await tester.tap(find.byType(FloatingActionButton));
+    await tester.pumpAndSettle();
+    final upload = find.widgetWithText(FilledButton, 'Upload');
+    await tester.tap(upload);
+    await tester.pumpAndSettle();
+    await tester.tap(upload);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('SOP').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Form').last);
+    await tester.pumpAndSettle();
+    await tester.tap(upload);
+    await tester.pumpAndSettle();
+
+    final ids = documents.uploads.map((u) => u.id).toList();
+    expect(ids, hasLength(3));
+    expect(ids.first, isNotNull);
+    expect(ids[1], ids[0]);
+    expect(ids[2], isNot(ids[0]));
+    expect(documents.uploads.last.category, 'form');
+  });
 
   testWidgets('deleting a document that fails offline is reported',
       (tester) async {

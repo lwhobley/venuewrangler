@@ -2,6 +2,7 @@ import '../../../core/widgets/dialog_save_button.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../../core/errors/app_error.dart';
 import '../../../core/widgets/show_dialog_disposing.dart';
@@ -103,6 +104,8 @@ class DocumentsScreen extends ConsumerWidget {
 
     final titleController = TextEditingController(text: picked.name);
     var category = 'sop';
+    String? requestId;
+    (String, String)? sentDetails;
 
     await showDialogDisposing<bool>(
       context: context,
@@ -155,11 +158,21 @@ class DocumentsScreen extends ConsumerWidget {
                   ? 'Title is required'
                   : null,
               save: () async {
+                final title = titleController.text.trim();
+                // A retry reuses the id so a lost reply cannot store the file twice. Changed
+                // details are a new upload: the saved copy may have the old category, which
+                // decides who can see it.
+                final details = (title, category);
+                if (details != sentDetails) {
+                  sentDetails = details;
+                  requestId = const Uuid().v4();
+                }
                 await container
                     .read(documentsRepositoryProvider)
                     .uploadDocument(
+                      requestId: requestId,
                       venueId: venueId,
-                      title: titleController.text.trim(),
+                      title: title,
                       category: category,
                       fileName: picked.name,
                       localFilePath: picked.path,

@@ -215,8 +215,10 @@ class _FloorPlanScreenState extends ConsumerState<FloorPlanScreen> {
           );
         },
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (err, _) =>
-            ErrorState(message: 'Failed to load floor tables: $err'),
+        error: (_, __) => ErrorState(
+          message: 'Could not load the floor. Please try again.',
+          onRetry: () => ref.invalidate(floorTablesStreamProvider),
+        ),
       ),
     );
   }

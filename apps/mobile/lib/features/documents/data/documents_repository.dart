@@ -16,7 +16,10 @@ import '../domain/venue_document.dart';
 abstract interface class DocumentsRepository {
   Future<List<VenueDocument>> getDocuments({required String venueId});
 
+  /// A retry with the same [requestId] returns the document already saved under it instead of
+  /// storing the file again.
   Future<String> uploadDocument({
+    String? requestId,
     required String venueId,
     required String title,
     required String category,
@@ -60,6 +63,7 @@ class SupabaseDocumentsRepository implements DocumentsRepository {
 
   @override
   Future<String> uploadDocument({
+    String? requestId,
     required String venueId,
     required String title,
     required String category,
@@ -97,6 +101,7 @@ class SupabaseDocumentsRepository implements DocumentsRepository {
       final response = await _client.functions.invoke(
         'documents-upload',
         body: {
+          if (requestId != null) 'request_id': requestId,
           'venue_id': venueId,
           'title': title,
           'file_name': fileName,

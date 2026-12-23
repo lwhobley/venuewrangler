@@ -18,8 +18,14 @@ class DeviceImagePickerService implements ImagePickerService {
 
   @override
   Future<String?> pickImage({required ImageSource source}) async {
-    final file =
-        await ImagePicker().pickImage(source: source, imageQuality: 85);
+    // Capped so a high-resolution camera's photo stays under the upload limits (10 MB for
+    // evidence, 5 MB for profile photos) while small print is still readable.
+    final file = await ImagePicker().pickImage(
+      source: source,
+      imageQuality: 85,
+      maxWidth: 2560,
+      maxHeight: 2560,
+    );
     if (file == null) return null;
     // image_picker can carry the source's GPS tags into its copy; strip them before anything
     // else (annotation, queueing, upload) can see the file.

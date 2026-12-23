@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 import '../../../core/errors/app_error.dart';
 import '../../../core/widgets/tab_shortcuts.dart';
 import '../../../core/auth/auth_providers.dart';
+import '../../../core/widgets/dialog_save_button.dart';
 import '../../../core/widgets/show_dialog_disposing.dart';
 import '../../ai/application/ai_providers.dart';
 import '../../ai/domain/ai_models.dart';
@@ -235,7 +236,7 @@ class ScheduleListScreen extends ConsumerWidget {
     var start = prefillStart ?? clock.now;
     var end = prefillEnd ?? start.add(const Duration(hours: 4));
 
-    final confirmed = await showDialogDisposing<bool>(
+    await showDialogDisposing<bool>(
       context: context,
       disposables: [roleLabelController],
       builder: (context) => StatefulBuilder(
@@ -309,90 +310,83 @@ class ScheduleListScreen extends ConsumerWidget {
               onPressed: () => Navigator.of(context).pop(false),
               child: const Text('Cancel'),
             ),
-            FilledButton(
-              onPressed: () {
+            // The form stays open until the shift is saved, so a retry sends the same id and
+            // cannot add it twice.
+            DialogSaveButton(
+              label: 'Add',
+              validate: () {
                 final startInstant = clock.instant(start);
                 final endInstant = clock.instant(end);
-                if (!clock.wall(startInstant).isAtSameMomentAs(start) ||
-                    !clock.wall(endInstant).isAtSameMomentAs(end) ||
-                    !endInstant.isAfter(startInstant) ||
-                    !end.isAfter(start) ||
-                    start.year < clock.now.year ||
-                    start.year > clock.now.year + 1) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text(
-                        'Choose valid venue times on a current or upcoming date, with an end after the start.',
-                      ),
-                    ),
-                  );
-                  return;
-                }
-                Navigator.of(context).pop(true);
+                return !clock.wall(startInstant).isAtSameMomentAs(start) ||
+                        !clock.wall(endInstant).isAtSameMomentAs(end) ||
+                        !endInstant.isAfter(startInstant) ||
+                        !end.isAfter(start) ||
+                        start.year < clock.now.year ||
+                        start.year > clock.now.year + 1
+                    ? 'Choose valid venue times on a current or upcoming date, with an end after the start.'
+                    : null;
               },
-              child: const Text('Add'),
+              save: () async {
+                final assignee = staffId;
+                final shiftStart = start, shiftEnd = end;
+                final roleLabel = roleLabelController.text.trim();
+                if (assignee != null) {
+                  final warning = await availabilityWarning(
+                    () => container.read(availabilityRepositoryProvider),
+                    venueId: venueId,
+                    staffId: assignee,
+                    start: shiftStart,
+                    end: shiftEnd,
+                    name: people
+                        .where((m) => m.userId == assignee)
+                        .map((m) => m.displayName)
+                        .firstOrNull,
+                  );
+                  // Closed while checking: nothing was sent, and nothing should be.
+                  if (!context.mounted) return;
+                  if (warning != null &&
+                      !await confirmDespiteAvailability(context, warning)) {
+                    throw const UnknownError(
+                      'Choose another time or team member.',
+                    );
+                  }
+                  if (!context.mounted) return;
+                }
+                try {
+                  await container.read(schedulesRepositoryProvider).createShift(
+                        requestId: requestId,
+                        venueId: venueId,
+                        staffId: assignee,
+                        roleLabel: roleLabel.isEmpty ? null : roleLabel,
+                        startTime: clock.instant(shiftStart),
+                        endTime: clock.instant(shiftEnd),
+                      );
+                } on PostgrestException catch (error) {
+                  if (error.code == '23505') {
+                    container.invalidate(shiftsForVenueProvider(venueId));
+                  }
+                  throw UnknownError(
+                    switch (error.code) {
+                      '42501' =>
+                        "You don't have permission to schedule shifts here.",
+                      '23514' =>
+                        'The shift end time must be after its start time.',
+                      '23P01' =>
+                        'This person already has an overlapping shift.',
+                      // An attempt whose reply was lost did save, before the form was changed.
+                      '23505' =>
+                        'This shift was already saved with the earlier details. Close this form and check the schedule.',
+                      _ => 'Something went wrong. Please try again.',
+                    },
+                  );
+                }
+                container.invalidate(shiftsForVenueProvider(venueId));
+              },
             ),
           ],
         ),
       ),
     );
-
-    if (confirmed != true || !context.mounted) return;
-    // Read the dialog's field now: showDialogDisposing disposes the controller once the dialog
-    // finishes closing, and the availability check below awaits the network.
-    final roleLabel = roleLabelController.text.trim();
-
-    final assignee = staffId;
-    if (assignee != null) {
-      final warning = await availabilityWarning(
-        () => container.read(availabilityRepositoryProvider),
-        venueId: venueId,
-        staffId: assignee,
-        start: start,
-        end: end,
-        name: people
-            .where((m) => m.userId == assignee)
-            .map((m) => m.displayName)
-            .firstOrNull,
-      );
-      if (!context.mounted) return;
-      if (warning != null &&
-          !await confirmDespiteAvailability(context, warning)) {
-        return;
-      }
-      if (!context.mounted) return;
-    }
-
-    try {
-      await container.read(schedulesRepositoryProvider).createShift(
-            requestId: requestId,
-            venueId: venueId,
-            staffId: staffId,
-            roleLabel: roleLabel.isEmpty ? null : roleLabel,
-            startTime: clock.instant(start),
-            endTime: clock.instant(end),
-          );
-      container.invalidate(shiftsForVenueProvider(venueId));
-    } on PostgrestException catch (error) {
-      if (!context.mounted) return;
-      final message = switch (error.code) {
-        '42501' => "You don't have permission to schedule shifts here.",
-        '23514' => 'The shift end time must be after its start time.',
-        '23P01' => 'This person already has an overlapping shift.',
-        _ => 'Something went wrong. Please try again.',
-      };
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(message)));
-    } catch (_) {
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Could not save the shift. Check the schedule before retrying.',
-          ),
-        ),
-      );
-    }
   }
 
   /// An AI-suggested time as a venue wall time: a value with an offset or `Z` is an instant and
