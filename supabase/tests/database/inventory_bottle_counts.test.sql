@@ -72,12 +72,13 @@ select throws_ok($$ select pg_temp.save(1,'[1]') $$,'22023','Invalid bottle brea
 select is(pg_temp.detail()->>'sealed','4','refused saves change nothing');
 
 select throws_ok($$ update public.inventory_count_items set bottle_detail='{}' $$,'42501',null,'breakdowns are only written through the count function');
-select throws_ok($$ select app_hidden.inventory_bottle_detail_quantity('{"sealed":1,"open":[]}') $$,'42501',null,'the validator is internal');
+select is((select bool_or(has_function_privilege('authenticated',p.oid,'execute') or has_function_privilege('anon',p.oid,'execute'))
+  from pg_proc p where p.proname='inventory_bottle_detail_quantity'),false,'the validator is internal');
 
 set local "request.jwt.claim.sub"='91000000-0000-0000-0000-000000000003';
 select throws_ok($$ select pg_temp.save(1,'{"sealed":1,"open":[]}') $$,'42501',null,'staff cannot save a count');
 set local "request.jwt.claim.sub"='91000000-0000-0000-0000-000000000004';
-select throws_ok($$ select pg_temp.save(1,'{"sealed":1,"open":[]}') $$,null,null,'another organization cannot save it');
+select throws_ok($$ select pg_temp.save(1,'{"sealed":1,"open":[]}') $$,'42501',null,'another organization cannot save it');
 
 set local "request.jwt.claim.sub"='91000000-0000-0000-0000-000000000002';
 select public.inventory_save_count((select id from ids where key='count'),
