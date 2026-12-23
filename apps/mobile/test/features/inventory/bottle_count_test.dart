@@ -157,6 +157,31 @@ BottlePhotoReading _reading({
 
 void main() {
   group('BottleCount', () {
+    test('legacy suggestions never hide a confirmed bottle count', () {
+      for (final suggested in [
+        double.nan,
+        double.infinity,
+        -1,
+        101,
+        null,
+        50.0,
+      ]) {
+        final line = InventoryCountLine.fromJson({
+          ..._Repo().rows.first,
+          'bottle_detail': {
+            'sealed': 2.0,
+            'open': [
+              {'percent': 55.0, 'source': 'photo', 'suggested': suggested},
+            ],
+          },
+        });
+        expect(line.bottles!.quantity, '2.55');
+        final bottle = line.bottles!.open.single;
+        expect(bottle.fromPhoto, isTrue);
+        expect(bottle.suggested, suggested == 50 ? 50 : null);
+      }
+    });
+
     test('adds sealed and open bottles exactly', () {
       const count = BottleCount(
         sealed: 3,

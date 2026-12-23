@@ -91,6 +91,35 @@ select is((select count(*)::int from public.floor_table_assignments where reserv
 insert into public.crm_beos (id, venue_id, event_name, event_date, guest_count)
 values ('b1800000-0000-4000-8000-000000000001', 'b1300000-0000-4000-8000-000000000001', 'Party', now() + interval '10 days', 20);
 update public.crm_beos set status = 'confirmed' where id = 'b1800000-0000-4000-8000-000000000001';
+insert into public.crm_beos (id, venue_id, event_name, event_date, guest_count, status)
+values ('b1800000-0000-4000-8000-000000000002','b1300000-0000-4000-8000-000000000001',
+  'Rescheduled', now() + interval '9 days', 2, 'confirmed');
+select public.assign_tables_to_reservation(venue_id,
+  array['b1600000-0000-4000-8000-000000000006']::uuid[], id, 'reserved',
+  reservation_time, reservation_time + interval '4 hours')
+from public.reservations where beo_id = 'b1800000-0000-4000-8000-000000000002';
+update public.crm_beos set event_date = now() + interval '21 days' where id = 'b1800000-0000-4000-8000-000000000002';
+select is((select starts_at from public.floor_table_assignments
+  where table_id='b1600000-0000-4000-8000-000000000006' and released_at is null),
+  now() + interval '21 days', 'a confirmed event moves its table hold');
+update public.crm_beos set status = 'amended' where id = 'b1800000-0000-4000-8000-000000000002';
+update public.crm_beos set event_date = now() + interval '22 days' where id = 'b1800000-0000-4000-8000-000000000002';
+select is((select starts_at from public.floor_table_assignments
+  where table_id='b1600000-0000-4000-8000-000000000006' and released_at is null),
+  now() + interval '21 days', 'an amendment keeps the original tables until confirmation');
+select throws_ok($$ insert into public.reservations (venue_id,guest_name,party_size,reservation_time)
+  values ('b1300000-0000-4000-8000-000000000001','Blocked',2,now() + interval '22 days 2 hours') $$,
+  '23505', null, 'the amended event protects its new window');
+update public.crm_beos set status = 'confirmed' where id = 'b1800000-0000-4000-8000-000000000002';
+select lives_ok($$ insert into public.reservations (venue_id,guest_name,party_size,reservation_time)
+  values ('b1300000-0000-4000-8000-000000000001','Old slot',2,now() + interval '21 days') $$,
+  'the previous time is free');
+select throws_ok($$ update public.crm_beos set event_date = now() + interval '21 days'
+  where id = 'b1800000-0000-4000-8000-000000000002' $$,
+  '23505', null, 'a confirmed move cannot displace an existing reservation');
+select is((select ends_at from public.floor_table_assignments
+  where table_id='b1600000-0000-4000-8000-000000000006' and released_at is null),
+  now() + interval '22 days 4 hours', 'a rejected move leaves the existing table hold intact');
 select pg_temp.act_as('b1100000-0000-4000-8000-000000000002');
 select throws_ok($$ update public.reservations set party_size = 3 where beo_id = 'b1800000-0000-4000-8000-000000000001' $$, '42501', null, 'staff cannot resize a private event');
 select throws_ok($$ update public.reservations set reservation_time = now() + interval '20 days' where beo_id = 'b1800000-0000-4000-8000-000000000001' $$, '42501', null, 'or move it');

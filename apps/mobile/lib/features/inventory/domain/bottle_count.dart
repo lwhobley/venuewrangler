@@ -44,31 +44,37 @@ class BottleCount {
   final int sealed;
   final List<OpenBottle> open;
 
+  static int? _wholeNumber(Object? value, int max) =>
+      value is num && value >= 0 && value <= max && value == value.truncate()
+          ? value.toInt()
+          : null;
+
+  static int? _suggestion(Object? value) =>
+      value is num && value >= 0 && value <= 100 ? value.round() : null;
+
   /// Reads the saved breakdown; null when there is none or it is not one we understand.
   static BottleCount? fromJson(Object? json) {
     if (json is! Map) return null;
-    final sealed = _whole(json['sealed']), open = json['open'];
+    final sealed = _wholeNumber(json['sealed'], 100000);
+    final open = json['open'];
     if (sealed == null || open is! List) return null;
     final bottles = <OpenBottle>[];
     for (final bottle in open) {
       if (bottle is! Map) return null;
-      final percent = _whole(bottle['percent']),
-          suggested = bottle['suggested'];
+      final percent = _wholeNumber(bottle['percent'], 100);
       if (percent == null) return null;
       bottles.add(
         OpenBottle(
           percent: percent,
           fromPhoto: bottle['source'] == 'photo',
-          suggested: suggested is num ? suggested.round() : null,
+          // Older rows allowed fractional suggestions. Only round a valid
+          // reading and never change the confirmed amount.
+          suggested: _suggestion(bottle['suggested']),
         ),
       );
     }
     return BottleCount(sealed: sealed, open: bottles);
   }
-
-  /// JSON numbers can arrive as 60 or 60.0; only a whole one is a count or a percent.
-  static int? _whole(Object? value) =>
-      value is num && value == value.truncate() ? value.toInt() : null;
 
   /// A starting point for a count that was typed as one number: 2.5 is two sealed bottles and
   /// one that is half full.

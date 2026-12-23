@@ -1,6 +1,6 @@
 -- Bottle breakdowns on count rows (supabase/migrations/20261225140000).
 begin;
-select plan(21);
+select plan(23);
 
 insert into auth.users(id,email) values
 ('91000000-0000-0000-0000-000000000002','bottle-manager@test.example'),
@@ -24,9 +24,13 @@ set local "request.jwt.claim.sub"='91000000-0000-0000-0000-000000000002';
 insert into public.inventory_items(id,venue_id,name,quantity,unit,unit_cost_usd,count_unit) values
 ('96000000-0000-0000-0000-000000000001','93000000-0000-0000-0000-000000000001','Titos',6,'bottle',18,'Bottle'),
 ('96000000-0000-0000-0000-000000000002','93000000-0000-0000-0000-000000000001','Campari',1,'bottle',29,'Bottle');
+insert into public.inventory_items(venue_id,name,quantity,unit,count_unit,custom_count_unit)
+values ('93000000-0000-0000-0000-000000000001','Syrup',750,'mL','Custom','mL');
 insert into ids values('count',public.inventory_start_count_once(gen_random_uuid(),'93000000-0000-0000-0000-000000000001','partial'));
 insert into ids select 'titos',id from public.inventory_count_items
   where count_id=(select id from ids where key='count') and item_name='Titos';
+insert into ids select 'syrup',id from public.inventory_count_items
+  where count_id=(select id from ids where key='count') and item_name='Syrup';
 
 create function pg_temp.save(p_quantity numeric, p_bottles jsonb, p_complete boolean default false)
 returns void language sql as $$
@@ -54,6 +58,15 @@ select throws_ok($$ select pg_temp.save(1.5,'{"sealed":0,"open":[{"percent":150,
 select throws_ok($$ select pg_temp.save(0.5,'{"sealed":0,"open":[{"percent":50,"source":"guess"}]}') $$,'22023','Invalid bottle breakdown','the source is known');
 select throws_ok($$ select pg_temp.save(0.5,'{"sealed":0,"open":[{"percent":50,"source":"photo","suggested":"x"}]}') $$,'22023','Invalid bottle breakdown','the suggestion is a number');
 select throws_ok($$ select pg_temp.save(0.5,'{"sealed":0,"open":[{"percent":50,"source":"photo","suggested":48.5}]}') $$,'22023','Invalid bottle breakdown','the suggestion is a whole percent');
+select throws_ok($$ select public.inventory_save_count(
+  (select id from ids where key='count'),
+  jsonb_build_array(jsonb_build_object('id',(select id from ids where key='syrup'),
+    'quantity',0.5,'bottles','{"sealed":0,"open":[{"percent":50,"source":"manual"}]}'::jsonb))) $$,
+  '22023','This count unit does not support bottle fractions','mL cannot be counted as bottles');
+select lives_ok($$ select public.inventory_save_count(
+  (select id from ids where key='count'),
+  jsonb_build_array(jsonb_build_object('id',(select id from ids where key='syrup'),'quantity',375))) $$,
+  'mL can still be counted normally');
 select throws_ok($$ select pg_temp.save(1,'{"sealed":1,"open":[],"note":"x"}') $$,'22023','Invalid bottle breakdown','unknown fields are refused');
 select throws_ok($$ select pg_temp.save(1,'[1]') $$,'22023','Invalid bottle breakdown','a breakdown is an object');
 select is(pg_temp.detail()->>'sealed','4','refused saves change nothing');
