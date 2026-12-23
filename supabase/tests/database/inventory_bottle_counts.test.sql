@@ -1,6 +1,6 @@
 -- Bottle breakdowns on count rows (supabase/migrations/20261225140000).
 begin;
-select plan(20);
+select plan(21);
 
 insert into auth.users(id,email) values
 ('91000000-0000-0000-0000-000000000002','bottle-manager@test.example'),
@@ -53,6 +53,7 @@ select throws_ok($$ select pg_temp.save(-1,'{"sealed":-1,"open":[]}') $$,'22023'
 select throws_ok($$ select pg_temp.save(1.5,'{"sealed":0,"open":[{"percent":150,"source":"photo"}]}') $$,'22023','Invalid bottle breakdown','an open bottle is at most full');
 select throws_ok($$ select pg_temp.save(0.5,'{"sealed":0,"open":[{"percent":50,"source":"guess"}]}') $$,'22023','Invalid bottle breakdown','the source is known');
 select throws_ok($$ select pg_temp.save(0.5,'{"sealed":0,"open":[{"percent":50,"source":"photo","suggested":"x"}]}') $$,'22023','Invalid bottle breakdown','the suggestion is a number');
+select throws_ok($$ select pg_temp.save(0.5,'{"sealed":0,"open":[{"percent":50,"source":"photo","suggested":48.5}]}') $$,'22023','Invalid bottle breakdown','the suggestion is a whole percent');
 select throws_ok($$ select pg_temp.save(1,'{"sealed":1,"open":[],"note":"x"}') $$,'22023','Invalid bottle breakdown','unknown fields are refused');
 select throws_ok($$ select pg_temp.save(1,'[1]') $$,'22023','Invalid bottle breakdown','a breakdown is an object');
 select is(pg_temp.detail()->>'sealed','4','refused saves change nothing');

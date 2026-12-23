@@ -184,8 +184,55 @@ void main() {
         'x',
         <String, dynamic>{},
         {'sealed': 1.5},
+        {
+          'sealed': 1,
+          'open': [
+            {'percent': 48.5, 'source': 'photo'},
+          ],
+        },
       ]) {
         expect(BottleCount.fromJson(json), isNull);
+      }
+    });
+
+    test('a decimal suggestion or 60.0 does not stop a count from loading', () {
+      expect(
+        BottleCount.fromJson({
+          'sealed': 2.0,
+          'open': [
+            {'percent': 60.0, 'source': 'photo', 'suggested': 48.5},
+            {'percent': 10, 'source': 'photo', 'suggested': 'x'},
+          ],
+        }),
+        const BottleCount(
+          sealed: 2,
+          open: [
+            OpenBottle(percent: 60, fromPhoto: true, suggested: 49),
+            OpenBottle(percent: 10, fromPhoto: true),
+          ],
+        ),
+      );
+    });
+
+    test('only units that mean one bottle are counted by the bottle', () {
+      bool counts(String unit) => countsInBottles(
+            InventoryCountLine.fromJson({
+              'id': 'l',
+              'inventory_item_id': 'titos',
+              'item_name': 'Titos',
+              'location_name': 'Bar',
+              'count_unit': unit,
+            }),
+            _snapshot('in_progress'),
+          );
+      for (final unit in ['Each', 'count', 'Bottle', ' bottles ', 'btl.']) {
+        expect(counts(unit), isTrue, reason: unit);
+      }
+      for (final unit in [
+        ...inventoryCountUnits.where((u) => u != 'Each' && u != 'Bottle'),
+        ...['mL', 'kg', 'g', 'L', 'fl oz', '6-bottle case', 'bottle caps'],
+      ]) {
+        expect(counts(unit), isFalse, reason: unit);
       }
     });
   });
