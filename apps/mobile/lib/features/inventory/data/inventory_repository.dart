@@ -198,6 +198,8 @@ class SupabaseInventoryRepository implements InventoryRepository {
             .from('inventory_history')
             .select()
             .eq('venue_id', venueId)
+            // The snapshot only totals count variance; an item's own screen loads its history.
+            .eq('action_type', 'COUNT')
             .gte('created_at', since)
             .order('id')
             .range(a, b),
