@@ -41,6 +41,10 @@ class WorkspaceProvisioningController
   Future<bool>? _inFlight;
   ({String name, String timezone, bool fromPendingMetadata})? _lastRequest;
 
+  /// Organizations known to exist before the first attempt, so a retry does not mistake an
+  /// older one with the same name for the workspace whose reply was lost.
+  Set<String> _existingBefore = const {};
+
   /// Creates a workspace named [name] in [timezone]. Returns whether it now exists.
   Future<bool> create({required String name, required String timezone}) =>
       _start(name, timezone, fromPendingMetadata: false, isRetry: false);
@@ -102,6 +106,12 @@ class WorkspaceProvisioningController
     state = const WorkspaceProvisioningState(
       status: WorkspaceProvisioningStatus.creating,
     );
+    if (!isRetry) {
+      final known = _ref.exists(myOrganizationsProvider)
+          ? _ref.read(myOrganizationsProvider).valueOrNull
+          : null;
+      _existingBefore = {...?known?.map((org) => org.id)};
+    }
     try {
       final repo = _ref.read(organizationsRepositoryProvider);
 
@@ -110,7 +120,11 @@ class WorkspaceProvisioningController
         if (!mounted) return false;
         if (fromPendingMetadata
             ? existing.isNotEmpty
-            : existing.any((org) => org.name.trim() == name.trim())) {
+            : existing.any(
+                (org) =>
+                    org.name.trim() == name.trim() &&
+                    !_existingBefore.contains(org.id),
+              )) {
           if (fromPendingMetadata) await _clearPendingMetadata();
           if (!mounted) return false;
           _ref.invalidate(myOrganizationsProvider);

@@ -13,9 +13,9 @@ import 'package:flutter/services.dart';
 ///     app and `getInitialMessage()` for a cold launch. The `data` map is the same payload
 ///     `notifications-send` attaches on iOS (`kind` plus any custom fields).
 ///
-/// On Android it also reports a push that arrives while the app is open (`onMessage`) to
-/// [start]'s `onForegroundMessage`. iOS has no such hook: `PushNotificationsPlugin.swift` shows
-/// the banner without telling Dart.
+/// It also reports a push that arrives while the app is open to [start]'s
+/// `onForegroundMessage`: `onMessage` on Android, "onForegroundNotification" from the same
+/// Swift plugin on iOS.
 class NotificationTapService {
   NotificationTapService({
     MethodChannel? iosChannel,
@@ -57,6 +57,8 @@ class NotificationTapService {
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'onNotificationTapped') {
         _onTap?.call(_asStringKeyedMap(call.arguments));
+      } else if (call.method == 'onForegroundNotification') {
+        _onForegroundMessage?.call();
       }
       return null;
     });

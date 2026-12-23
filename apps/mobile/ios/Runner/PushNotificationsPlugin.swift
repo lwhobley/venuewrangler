@@ -80,12 +80,14 @@ public class PushNotificationsPlugin: NSObject, FlutterPlugin, UNUserNotificatio
   }
 
   // Lets a push show its banner/sound while the app is in the foreground — iOS suppresses it
-  // entirely otherwise, with no delegate set at all to opt in.
+  // entirely otherwise, with no delegate set at all to opt in. Dart is told too, so the in-app
+  // unread count updates with the banner.
   public func userNotificationCenter(
     _ center: UNUserNotificationCenter,
     willPresent notification: UNNotification,
     withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
   ) {
+    channel?.invokeMethod("onForegroundNotification", arguments: nil)
     completionHandler([.banner, .sound, .list])
   }
 

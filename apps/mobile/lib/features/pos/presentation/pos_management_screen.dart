@@ -78,7 +78,8 @@ class PosManagementScreen extends ConsumerWidget {
               );
             },
             loading: () => const Center(child: CircularProgressIndicator()),
-            error: (err, _) => Text('Error loading connections: $err'),
+            error: (_, __) =>
+                const Text('Could not load connections. Please try again.'),
           ),
           const SizedBox(height: 24),
 
@@ -104,7 +105,8 @@ class PosManagementScreen extends ConsumerWidget {
               );
             },
             loading: () => const Center(child: CircularProgressIndicator()),
-            error: (err, _) => Text('Error loading checks: $err'),
+            error: (_, __) =>
+                const Text('Could not load checks. Please try again.'),
           ),
           const SizedBox(height: 24),
           Text(

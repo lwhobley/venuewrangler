@@ -106,6 +106,9 @@ class StaffRequestsScreen extends ConsumerWidget {
   }
 }
 
+/// Requests with a cancel or review in flight, so a second tap does not send another.
+final _busyRequestIds = <String>{};
+
 class _StaffRequestTile extends ConsumerWidget {
   const _StaffRequestTile({
     required this.request,
@@ -244,6 +247,7 @@ class _StaffRequestTile extends ConsumerWidget {
 
   Future<void> _cancelRequest(BuildContext context, WidgetRef ref) async {
     final container = ProviderScope.containerOf(context, listen: false);
+    if (!_busyRequestIds.add(request.id)) return;
     try {
       await container
           .read(staffRequestsRepositoryProvider)
@@ -259,6 +263,8 @@ class _StaffRequestTile extends ConsumerWidget {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(message)),
       );
+    } finally {
+      _busyRequestIds.remove(request.id);
     }
   }
 
@@ -296,6 +302,7 @@ class _StaffRequestTile extends ConsumerWidget {
 
     if (shouldProceed != true) return;
     if (!context.mounted) return;
+    if (!_busyRequestIds.add(request.id)) return;
 
     try {
       await container.read(staffRequestsRepositoryProvider).reviewRequest(
@@ -320,6 +327,8 @@ class _StaffRequestTile extends ConsumerWidget {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(message)),
       );
+    } finally {
+      _busyRequestIds.remove(request.id);
     }
   }
 }

@@ -121,10 +121,10 @@ class _FloorPlanEditorScreenState extends ConsumerState<FloorPlanEditorScreen> {
           await editor.discardDraft(plan.id);
         }
       }
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         setState(() {
-          _loadError = 'Could not load the floor plan: $e';
+          _loadError = 'Could not load the floor plan. Please try again.';
           _loading = false;
         });
       }
@@ -141,8 +141,8 @@ class _FloorPlanEditorScreenState extends ConsumerState<FloorPlanEditorScreen> {
       if (!mounted) return;
       ref.invalidate(floorPlansProvider);
       await _load();
-    } catch (e) {
-      _toast('Could not create a floor plan: $e', error: true);
+    } catch (_) {
+      _toast('Could not create a floor plan. Please try again.', error: true);
     }
   }
 

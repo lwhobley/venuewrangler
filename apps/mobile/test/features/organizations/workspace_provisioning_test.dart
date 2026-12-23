@@ -191,6 +191,25 @@ void main() {
     expect(orgs.map((o) => o.id), ['org-new']);
   });
 
+  test(
+      'retry does not mistake an older workspace of the same name for the new one',
+      () async {
+    repo.existing = [
+      Organization(id: 'org-old', name: 'My Bar', createdAt: DateTime(2025)),
+    ];
+    await container.read(myOrganizationsProvider.future);
+    repo.failures.add(StateError('refused'));
+    expect(
+      await controller().create(name: 'My Bar', timezone: 'UTC'),
+      isFalse,
+    );
+
+    expect(await controller().retry(), isTrue);
+
+    expect(repo.created, hasLength(2));
+    expect(container.read(activeVenueProvider)?.id, 'venue-new');
+  });
+
   test('an unexpected error gets a readable message, not a stack trace',
       () async {
     repo.failures.add(StateError('socket closed'));

@@ -65,8 +65,8 @@ class _FloorStudio3DViewState extends State<FloorStudio3DView> {
       }
       _server = server;
       await _controller.loadRequest(server.sceneUri);
-    } catch (error) {
-      _addError('Could not start the 3D scene: $error');
+    } catch (_) {
+      _addError('Could not start the 3D scene. Please try again.');
     }
   }
 

@@ -278,18 +278,29 @@ class _CountState extends ConsumerState<InventoryCountScreen> {
     return null;
   }
 
+  static bool _wasRounded(String typed, BottleCount count) {
+    try {
+      return inventoryDecimal(typed.trim()) != inventoryDecimal(count.quantity);
+    } on FormatException {
+      return false;
+    }
+  }
+
   Future<void> _countBottles(InventoryCountLine r, {OpenBottle? add}) async {
     FocusScope.of(context).unfocus();
+    final typed = controllers[r.id]?.text ?? r.counted ?? '';
+    final initial = _bottles(r) ?? BottleCount.fromQuantity(typed);
     final result = await countBottles(
       context,
       venueId: widget.scope.venueId,
       snapshot: ref.read(inventorySnapshotProvider(widget.scope)).valueOrNull,
       line: r,
-      initial: _bottles(r) ??
-          BottleCount.fromQuantity(controllers[r.id]?.text ?? r.counted ?? ''),
+      initial: initial,
       add: add,
     );
     if (result == null || !mounted || !open) return;
+    // Bottles are whole percents, so 2.995 opens as 3. Accepting that untouched is not a change.
+    if (result == initial && _wasRounded(typed, initial)) return;
     setState(() {
       bottleCounts[r.id] = result;
       controllers[r.id]?.text = result.quantity;

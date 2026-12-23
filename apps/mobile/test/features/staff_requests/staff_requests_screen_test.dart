@@ -55,8 +55,15 @@ class _FakeStaffRequestsRepository implements StaffRequestsRepository {
 
   @override
   Future<void> cancelRequest(String requestId) async {
+    cancels++;
     lastCancelledId = requestId;
+    await cancelGate?.future;
   }
+
+  int cancels = 0;
+
+  /// Holds [cancelRequest] open when set.
+  Completer<void>? cancelGate;
 
   @override
   Future<void> reviewRequest({
@@ -242,6 +249,38 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(fakeRepo.lastCancelledId, 'r1');
+  });
+
+  testWidgets('a second tap while a cancel is being sent does nothing',
+      (tester) async {
+    final fakeRepo = _FakeStaffRequestsRepository([
+      _makeRequest(id: 'r1', title: 'Day off'),
+    ])
+      ..cancelGate = Completer<void>();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          activeVenueProvider.overrideWith((ref) => _testVenue),
+          currentUserIdProvider.overrideWithValue('u1'),
+          staffRequestsRepositoryProvider.overrideWithValue(fakeRepo),
+        ],
+        child: const MaterialApp(home: StaffRequestsScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final cancel = find.widgetWithText(TextButton, 'Cancel');
+    await tester.tap(cancel);
+    await tester.pump();
+    await tester.tap(cancel);
+    await tester.pump();
+    expect(fakeRepo.cancels, 1);
+
+    fakeRepo.cancelGate!.complete();
+    await tester.pumpAndSettle();
+    await tester.tap(cancel);
+    await tester.pumpAndSettle();
+    expect(fakeRepo.cancels, 2, reason: 'and it can be tried again after');
   });
 
   testWidgets('approving a pending request calls repository', (tester) async {
