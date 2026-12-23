@@ -222,7 +222,7 @@ class InventorySnapshot {
   final List<InventoryStock> stock;
   final List<InventoryCount> counts;
 
-  /// All history within the last thirty days, used for recent variance metrics.
+  /// Physical count results from the last thirty days, used for recent variance metrics.
   final List<InventoryHistory> history;
   InventoryItem? item(String id) => items.where((i) => i.id == id).firstOrNull;
   String categoryName(String? id) =>

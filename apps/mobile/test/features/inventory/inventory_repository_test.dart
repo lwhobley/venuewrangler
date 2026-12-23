@@ -88,4 +88,34 @@ void main() {
     expect(requests[1].method, 'PATCH');
     expect(jsonDecode(requests[1].body), {'is_active': false});
   });
+
+  test('the snapshot loads count results only, not every stock movement',
+      () async {
+    final requests = <http.Request>[];
+    final client = SupabaseClient(
+      'https://inventory.test',
+      'public-test-key',
+      httpClient: MockClient((r) async {
+        requests.add(r);
+        final rpc = r.url.path.contains('/rpc/');
+        return http.Response(
+          jsonEncode(rpc ? {'uncounted': 2} : const []),
+          200,
+          request: r,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+    addTearDown(client.dispose);
+    final snapshot =
+        await SupabaseInventoryRepository(client).fetchSnapshot('venue', 'org');
+    expect(snapshot.outstandingCountRows, 2);
+    final history = requests
+        .singleWhere((r) => r.url.path == '/rest/v1/inventory_history')
+        .url
+        .queryParameters;
+    expect(history['venue_id'], 'eq.venue');
+    expect(history['action_type'], 'eq.COUNT');
+    expect(history['created_at'], startsWith('gte.'));
+  });
 }
