@@ -152,6 +152,9 @@ verify_jwt = false
 [functions.toast]
 verify_jwt = true
 
+[functions.toast-dispatch]
+verify_jwt = false
+
 [functions.pin-sign-in]
 verify_jwt = false
 

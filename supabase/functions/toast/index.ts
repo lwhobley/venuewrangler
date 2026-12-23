@@ -9,7 +9,8 @@
 //               rotate or delete the API credentials in Toast Web as well.
 //   /sync       {venue_id}        Pulls the last 30 days of clock-in hours from Toast for people who
 //               are already in the app and worked in those 30 days (409 sync_in_progress while
-//               another sync holds the lease). It never creates people.
+//               another sync holds the lease). It never creates people. toast-dispatch runs the same
+//               sync every hour.
 //   /link       {venue_id, employee_guid, staff_id|null}  Moves a Toast employee's link to a team
 //               member, or (null) removes the employee and blocks them from syncing again
 //               (public.link_toast_employee enforces the rules).

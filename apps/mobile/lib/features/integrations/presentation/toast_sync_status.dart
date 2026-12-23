@@ -17,6 +17,6 @@ String toastSyncStatus(BuildContext context, ToastConnection connection) {
       };
   if (warning != null) return '$warning $previous';
   return synced == null
-      ? 'Connected. Tap Sync to pull hours from Toast.'
+      ? 'Connected. Syncs every hour. Tap Sync to pull hours now.'
       : previous;
 }

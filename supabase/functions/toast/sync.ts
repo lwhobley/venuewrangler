@@ -1,4 +1,5 @@
-// One Toast labor sync pass for one venue connection. Runs with the service client only.
+// One Toast labor sync pass for one venue connection, started by a manager (toast /sync) or every
+// hour (toast-dispatch). Runs with the service client only.
 //
 // The sync never creates people. Only Toast employees who worked in the last 30 days AND match
 // someone already in the app are kept (public.toast_apply_roster decides the match: an existing
