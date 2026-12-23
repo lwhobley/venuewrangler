@@ -47,21 +47,28 @@ class BottleCount {
   /// Reads the saved breakdown; null when there is none or it is not one we understand.
   static BottleCount? fromJson(Object? json) {
     if (json is! Map) return null;
-    final sealed = json['sealed'], open = json['open'];
-    if (sealed is! int || open is! List) return null;
+    final sealed = _whole(json['sealed']), open = json['open'];
+    if (sealed == null || open is! List) return null;
     final bottles = <OpenBottle>[];
     for (final bottle in open) {
-      if (bottle is! Map || bottle['percent'] is! int) return null;
+      if (bottle is! Map) return null;
+      final percent = _whole(bottle['percent']),
+          suggested = bottle['suggested'];
+      if (percent == null) return null;
       bottles.add(
         OpenBottle(
-          percent: bottle['percent'] as int,
+          percent: percent,
           fromPhoto: bottle['source'] == 'photo',
-          suggested: bottle['suggested'] as int?,
+          suggested: suggested is num ? suggested.round() : null,
         ),
       );
     }
     return BottleCount(sealed: sealed, open: bottles);
   }
+
+  /// JSON numbers can arrive as 60 or 60.0; only a whole one is a count or a percent.
+  static int? _whole(Object? value) =>
+      value is num && value == value.truncate() ? value.toInt() : null;
 
   /// A starting point for a count that was typed as one number: 2.5 is two sealed bottles and
   /// one that is half full.
@@ -112,16 +119,17 @@ class BottleCount {
   int get hashCode => Object.hash(sealed, Object.hashAll(open));
 }
 
-/// Units that hold several bottles or are measured another way. "4 sealed + 60%" of a case
-/// would be a wrong count, so those rows keep the plain number field.
-final _notSingleBottle = RegExp(
-  r'case|keg|bag|box|pack|can\b|cans\b|container|tray|dozen|pound|\blbs?\b|ounce|\boz\b|gallon|liter|litre',
+/// Units where one counted unit is one bottle. Anything else, including custom units nobody has
+/// thought of yet, keeps the plain number field: "0 sealed + 50%" of a mL or a case would be a
+/// wrong count.
+final _singleBottle = RegExp(
+  r'^(each|ea|count|ct|units?|bottles?|btls?)\.?$',
   caseSensitive: false,
 );
 
 /// Whether a count row can be counted bottle by bottle.
 bool countsInBottles(InventoryCountLine line, InventorySnapshot? snapshot) {
   final item = line.itemId == null ? null : snapshot?.item(line.itemId!);
-  if (item == null || _notSingleBottle.hasMatch(line.unit)) return false;
+  if (item == null || !_singleBottle.hasMatch(line.unit.trim())) return false;
   return !const {'Food', 'Non-Food'}.contains(snapshot!.group(item));
 }
