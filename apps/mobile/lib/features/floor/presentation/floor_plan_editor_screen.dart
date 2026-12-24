@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/errors/edit_conflict.dart';
 import '../../../core/theme/ops_colors.dart';
 import '../../../core/widgets/blueprint_grid.dart';
 import '../../../core/widgets/state_views.dart';
@@ -360,7 +361,8 @@ class _FloorPlanEditorScreenState extends ConsumerState<FloorPlanEditorScreen> {
       '42501' => 'Only managers can edit the floor layout.',
       '55006' => 'Not published: $detail.',
       '23505' => 'Not published: $detail.',
-      '40001' => 'Someone else changed this floor plan. Reload and try again.',
+      final code when isEditConflict(code) =>
+        'Someone else changed this floor plan. Reload and try again.',
       _ => 'Could not publish. Nothing was changed.',
     };
   }

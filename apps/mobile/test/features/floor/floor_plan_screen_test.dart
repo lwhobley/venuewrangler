@@ -556,7 +556,7 @@ void main() {
     test('a table changed by someone else is not reported as a failure', () {
       const error = PostgrestException(
         message: 'table group changed, refresh the floor',
-        code: '40001',
+        code: 'PT409',
       );
       for (final merge in [true, false]) {
         expect(

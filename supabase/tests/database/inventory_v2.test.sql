@@ -81,7 +81,7 @@ select pg_temp.inv_ok(pg_temp.inv_error($q$update public.inventory_items set qua
 select pg_temp.inv_ok((select quantity=34 from public.inventory_items where id='86000000-0000-0000-0000-000000000001'),'rejected legacy quantity edit leaves the total unchanged');
 insert into inventory_test_ids values('stale',public.inventory_start_count_once(gen_random_uuid(),'83000000-0000-0000-0000-000000000001','full','84000000-0000-0000-0000-000000000001'));
 select public.inventory_apply_action(pg_temp.inv_id('bar'),'RECEIVE',1);
-select pg_temp.inv_ok(pg_temp.inv_error($q$select public.inventory_save_count(pg_temp.inv_id('stale'),(select jsonb_agg(jsonb_build_object('id',id,'quantity',0)) from public.inventory_count_items where count_id=pg_temp.inv_id('stale')),true)$q$,'40001'),'stale count cannot overwrite stock changed during counting');
+select pg_temp.inv_ok(pg_temp.inv_error($q$select public.inventory_save_count(pg_temp.inv_id('stale'),(select jsonb_agg(jsonb_build_object('id',id,'quantity',0)) from public.inventory_count_items where count_id=pg_temp.inv_id('stale')),true)$q$,'22023'),'stale count cannot overwrite stock changed during counting');
 select pg_temp.inv_ok((select quantity=9 from public.inventory_stock where id=pg_temp.inv_id('bar')),'stale count transaction preserves current stock');
 select public.inventory_save_count(pg_temp.inv_id('stale'),'[]',false,true);
 select pg_temp.inv_ok((select status='cancelled' from public.inventory_counts where id=pg_temp.inv_id('stale')),'count can be cancelled without stock updates');
@@ -130,7 +130,7 @@ insert into public.inventory_items(id,venue_id,name,quantity,count_unit)
 values('86000000-0000-0000-0000-000000000004','83000000-0000-0000-0000-000000000001','Empty supply',0,'Each');
 insert into inventory_test_ids values('unit_stale',public.inventory_start_count_once(gen_random_uuid(),'83000000-0000-0000-0000-000000000001','partial'));
 update public.inventory_items set count_unit='Box',size_amount=500,size_unit='count' where id='86000000-0000-0000-0000-000000000004';
-select pg_temp.inv_ok(pg_temp.inv_error($q$select public.inventory_save_count(pg_temp.inv_id('unit_stale'),(select jsonb_agg(jsonb_build_object('id',id,'quantity',1)) from public.inventory_count_items where count_id=pg_temp.inv_id('unit_stale') and inventory_item_id='86000000-0000-0000-0000-000000000004'),true)$q$,'40001'),'definition change invalidates an open count even when prior stock was zero');
+select pg_temp.inv_ok(pg_temp.inv_error($q$select public.inventory_save_count(pg_temp.inv_id('unit_stale'),(select jsonb_agg(jsonb_build_object('id',id,'quantity',1)) from public.inventory_count_items where count_id=pg_temp.inv_id('unit_stale') and inventory_item_id='86000000-0000-0000-0000-000000000004'),true)$q$,'22023'),'definition change invalidates an open count even when prior stock was zero');
 select pg_temp.inv_ok(pg_temp.inv_error($q$insert into public.inventory_categories(organization_id,name,inventory_group) values('82000000-0000-0000-0000-000000000001','Manager taxonomy','Food')$q$,'42501'),'venue manager cannot alter organization-wide taxonomy');
 set local "request.jwt.claim.sub"='81000000-0000-0000-0000-000000000001';
 select pg_temp.inv_ok(pg_temp.inv_error($q$update public.inventory_categories set organization_id='82000000-0000-0000-0000-000000000002' where id=pg_temp.inv_id('liquor')$q$,'22023'),'taxonomy cannot be moved to another organization');

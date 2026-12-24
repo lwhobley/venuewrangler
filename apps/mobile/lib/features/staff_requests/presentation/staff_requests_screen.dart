@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/auth/auth_providers.dart';
+import '../../../core/errors/edit_conflict.dart';
 import '../../../core/theme/ops_colors.dart';
 import '../../../core/widgets/show_dialog_disposing.dart';
 import '../../schedules/application/schedules_providers.dart';
@@ -318,7 +319,7 @@ class _StaffRequestTile extends ConsumerWidget {
         '42501' => 'You do not have permission to review staff requests.',
         '23P01' =>
           'They already have a shift at this time, so this request cannot be approved.',
-        '40001' =>
+        _ when isEditConflict(code) =>
           'The shift changed since this request was made. Check the schedule, then ask for a new request.',
         '22023' =>
           'This request has no shift to change. Deny it, then ask for a new request.',

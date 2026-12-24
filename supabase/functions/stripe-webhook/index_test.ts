@@ -88,7 +88,7 @@ function makeFixture(opts: {
         opts.reconciliationConflict
           ? {
             data: null,
-            error: { code: "40001", message: "subscription changed" },
+            error: { code: "PT409", message: "subscription changed" },
           }
           : { data: true, error: null },
       );
