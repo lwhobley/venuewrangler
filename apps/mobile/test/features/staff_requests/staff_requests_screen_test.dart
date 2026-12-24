@@ -347,7 +347,7 @@ void main() {
   testWidgets('an approval the schedule rejects says why', (tester) async {
     const reasons = {
       '23P01': 'already have a shift at this time',
-      '40001': 'The shift changed since this request was made',
+      'PT409': 'The shift changed since this request was made',
     };
     for (final MapEntry(key: code, value: reason) in reasons.entries) {
       final repo = _FakeStaffRequestsRepository([

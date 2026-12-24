@@ -257,7 +257,7 @@ set local "request.jwt.claim.sub" to '00000000-0000-0000-0000-000000000004';
 select throws_ok(
   $$ update public.shift_swaps set status='accepted'
      where id='50000000-0000-0000-0000-000000000004' $$,
-  '40001', null, 'stale swap cannot reassign a shift that changed owners'
+  'PT409', null, 'stale swap cannot reassign a shift that changed owners'
 );
 reset role;
 alter table public.shifts enable trigger close_superseded_swaps;

@@ -3,17 +3,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/errors/edit_conflict.dart';
 import '../../../core/theme/app_radii.dart';
 import '../../../core/theme/ops_colors.dart';
 import '../../../core/widgets/state_views.dart';
 import '../../../core/widgets/status_chip.dart';
 import '../../../core/widgets/tab_shortcuts.dart';
+import '../../employee/application/employee_providers.dart';
 import '../../guests_reservations/application/guests_reservations_providers.dart';
 import '../../guests_reservations/domain/reservation.dart';
 import '../../venues/application/venue_clock.dart';
-import '../../venues/domain/venue_timezone.dart';
-import '../../employee/application/employee_providers.dart';
 import '../../venues/application/venues_providers.dart';
+import '../../venues/domain/venue_timezone.dart';
 import '../application/floor_providers.dart';
 import '../domain/floor_permissions.dart';
 import '../domain/floor_table.dart';
@@ -45,7 +46,7 @@ class _FloorPlanScreenState extends ConsumerState<FloorPlanScreen> {
     } catch (error) {
       if (mounted) {
         // Refused because the floor on screen was out of date.
-        if (error is PostgrestException && error.code == '40001') {
+        if (error is PostgrestException && isEditConflict(error.code)) {
           ref.invalidate(floorTablesStreamProvider);
         }
         ScaffoldMessenger.of(context).showSnackBar(

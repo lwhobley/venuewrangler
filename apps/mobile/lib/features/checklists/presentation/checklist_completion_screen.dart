@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/auth/auth_providers.dart';
+import '../../../core/errors/edit_conflict.dart';
 import '../../../core/errors/transport_failure.dart';
 import '../../../core/offline/offline_queue_providers.dart';
 import '../application/checklists_providers.dart';
@@ -79,7 +80,7 @@ class _ChecklistCompletionScreenState
       }
     } on PostgrestException catch (error) {
       if (!mounted) return;
-      if (error.code == '40001') {
+      if (isEditConflict(error.code)) {
         ref.invalidate(checklistBusinessDateProvider(widget.templateId));
         setState(() => _pending.clear());
         ScaffoldMessenger.of(context).showSnackBar(

@@ -4,11 +4,12 @@ import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 
-import '../../../core/errors/app_error.dart';
-import '../../../core/widgets/tab_shortcuts.dart';
 import '../../../core/auth/auth_providers.dart';
+import '../../../core/errors/app_error.dart';
+import '../../../core/errors/edit_conflict.dart';
 import '../../../core/widgets/dialog_save_button.dart';
 import '../../../core/widgets/show_dialog_disposing.dart';
+import '../../../core/widgets/tab_shortcuts.dart';
 import '../../ai/application/ai_providers.dart';
 import '../../ai/domain/ai_models.dart';
 import '../../availability/application/availability_check.dart';
@@ -832,7 +833,7 @@ class _SwapTile extends ConsumerWidget {
       if (!context.mounted) return;
       final message = error.code == '23P01'
           ? "They already have a shift at this time, so the swap can't be approved."
-          : error.code == '40001'
+          : isEditConflict(error.code)
               ? 'The shift changed since this swap was requested. Ask for a new swap.'
               : error.code == '42501'
                   ? 'This swap can no longer be approved.'

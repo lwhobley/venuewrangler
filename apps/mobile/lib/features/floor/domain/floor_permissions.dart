@@ -1,5 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/errors/edit_conflict.dart';
 import '../../venues/application/venues_providers.dart' show managerShellRoles;
 
 /// Roles that may merge or split tables: supervisor and above, matching the role check in
@@ -23,7 +24,7 @@ String floorActionErrorMessage(
             'Refresh and select again.'
         : 'Only supervisors and managers can merge or split tables.';
   }
-  if (error is PostgrestException && error.code == '40001') {
+  if (error is PostgrestException && isEditConflict(error.code)) {
     return 'Someone else just changed this table. Check the floor and try again.';
   }
   if (mergeOrSplit && error is PostgrestException && error.code == '23P01') {

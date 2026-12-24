@@ -384,7 +384,7 @@ select throws_ok(
        'evt_stale', 'cus_a3', 'sub_a3', 'price_a3', 'past_due',
        null, false, 'evt_a3_2', 200
      ) $$,
-  '40001',
+  'PT409',
   null,
   'reconcile raises OCC when expected event id is stale'
 );
@@ -417,7 +417,7 @@ select throws_ok(
          'x', 0, 'y', 0, 'width', 1, 'height', 1, 'rotation', 0, 'section', 'main'
        ))
      ) $$,
-  '40001',
+  'PT409',
   null,
   'save_floor_layout_checked rejects a stale expected snapshot'
 );
@@ -444,7 +444,7 @@ select throws_ok(
        true,
        current_date - 3
      ) $$,
-  '40001',
+  'PT409',
   null,
   'set_checklist_item_check_for_date rejects a stale business date'
 );
