@@ -553,6 +553,19 @@ void main() {
       );
     });
 
+    test('a table changed by someone else is not reported as a failure', () {
+      const error = PostgrestException(
+        message: 'table group changed, refresh the floor',
+        code: '40001',
+      );
+      for (final merge in [true, false]) {
+        expect(
+          floorActionErrorMessage(error, mergeOrSplit: merge),
+          contains('Someone else just changed this table'),
+        );
+      }
+    });
+
     test('merge refusals say what is wrong with the selection', () {
       // Messages as raised by merge_floor_tables.
       expect(

@@ -22,7 +22,7 @@ insert into public.toast_connections (id, venue_id, api_hostname, client_id, use
 select ('a3400000-0000-4000-8000-00000000000' || n)::uuid, ('a3300000-0000-4000-8000-00000000000' || n)::uuid,
   'ws-api.toasttab.com', 'c', 'TOAST_MACHINE_CLIENT', ('a1b2c3d4-0000-4000-8000-00000000003' || n)::uuid, 'v1.iv.ct',
   case when n = 4 then 'error' else 'connected' end,
-  case n when 1 then now() - interval '1 hour' when 2 then null when 3 then now() - interval '10 minutes' else now() - interval '1 day' end,
+  case n when 4 then now() - interval '5 hours' when 1 then now() - interval '1 hour' when 2 then null when 3 then now() - interval '10 minutes' else now() - interval '1 day' end,
   case when n = 5 then now() + interval '5 minutes' end
 from generate_series(1, 5) n;
 -- 1 due, 2 never synced, 3 synced ten minutes ago, 4 refused credentials, 5 syncing now
@@ -46,6 +46,11 @@ select is((select count(*)::int from public.claim_toast_sync('a3300000-0000-4000
 select is((select count(*)::int from generate_series(3, 5) n, lateral public.claim_scheduled_toast_sync(('a3400000-0000-4000-8000-00000000000' || n)::uuid, repeat('k', 64))), 0,
   'connections that are not due cannot be claimed');
 reset role;
+
+-- Refused credentials are tried again after six hours, not every hour.
+update public.toast_connections set last_sync_at = now() - interval '6 hours' where id = 'a3400000-0000-4000-8000-000000000004';
+select is((select count(*)::int from public.claim_scheduled_toast_sync('a3400000-0000-4000-8000-000000000004', repeat('k', 64))), 1,
+  'a refused connection is tried again after six hours');
 
 select ok(not has_function_privilege('authenticated', 'public.claim_scheduled_toast_sync(uuid, text)', 'execute')
   and not has_function_privilege('anon', 'public.claim_scheduled_toast_sync(uuid, text)', 'execute')

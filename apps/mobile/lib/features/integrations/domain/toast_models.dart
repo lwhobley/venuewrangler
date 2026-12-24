@@ -36,6 +36,18 @@ class ToastConnection {
 
   bool get hasCredentialError => status == 'error';
 
+  /// The hourly sync has missed at least two runs, so something stopped it.
+  bool isBehind(DateTime now) =>
+      lastSuccessfulSyncAt != null &&
+      now.difference(lastSuccessfulSyncAt!) > const Duration(hours: 3);
+
+  /// Whether the numbers on screen may be out of date.
+  bool needsAttention(DateTime now) =>
+      hasCredentialError ||
+      lastSyncStatus == 'partial' ||
+      lastSyncStatus == 'failed' ||
+      isBehind(now);
+
   /// Client IDs are not secret, but there is no reason to show the whole value either.
   String get maskedClientId => clientId.length <= 4
       ? clientId

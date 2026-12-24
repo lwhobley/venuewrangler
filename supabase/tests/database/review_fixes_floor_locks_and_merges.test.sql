@@ -65,6 +65,12 @@ select throws_ok($$ select pg_temp.merge(2, 3) $$, '23P01', null, 'tables booked
 select lives_ok($$ select pg_temp.merge(2, 4) $$, 'tables booked at different times can');
 select lives_ok($$ select pg_temp.merge(3, 5) $$, 'so can a booked and a free table');
 
+-- ------------------------------------------------------------------ moving a booking on a merged table
+update public.reservations set reservation_time = now() + interval '5 hours' where id = pg_temp.r(2);
+select is(pg_temp.held(2), 1, 'a booking keeps its merged table at a free time');
+update public.reservations set reservation_time = now() + interval '7 hours' where id = pg_temp.r(2);
+select is(pg_temp.held(2) || ' ' || pg_temp.held(4), '0 1', 'but not over another party''s booking of the other half');
+
 -- ------------------------------------------------------------------ the every-minute job
 reset role;
 select is(app_hidden.promote_due_floor_holds(), 0, 'nothing is due yet');

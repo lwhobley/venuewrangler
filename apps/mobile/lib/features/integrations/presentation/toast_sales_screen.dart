@@ -61,9 +61,7 @@ class _ToastSalesScreenState extends ConsumerState<ToastSalesScreen> {
                   setState(() => _days = value.first),
             ),
           ),
-          if (connection != null &&
-              (connection.lastSyncStatus == 'partial' ||
-                  connection.lastSyncStatus == 'failed'))
+          if (connection != null && connection.needsAttention(DateTime.now()))
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               child: Text(toastSyncStatus(context, connection)),

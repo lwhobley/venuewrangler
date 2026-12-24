@@ -13,6 +13,8 @@ String toastSyncStatus(BuildContext context, ToastConnection connection) {
       switch (connection.lastSyncStatus) {
         'partial' => 'Toast data was incomplete. Previous data was kept.',
         'failed' => 'Toast sync failed.',
+        _ when connection.isBehind(DateTime.now()) =>
+          'The hourly sync has stopped, so recent hours, tips and sales may be missing. Tap Sync on the Toast screen.',
         _ => null,
       };
   if (warning != null) return '$warning $previous';

@@ -1,4 +1,4 @@
-import { syncToastConnection } from "./sync.ts";
+import { syncToastConnection, type ToastSyncClient } from "./sync.ts";
 import { encryptToken } from "../_shared/crypto.ts";
 import { ToastError } from "../_shared/toast.ts";
 
@@ -14,7 +14,7 @@ function equal(actual: unknown, expected: unknown, message: string) {
 }
 
 async function fixture(
-  opts: { storedLease?: string; readError?: unknown; snapshot?: { employees: number; entries: number; warning?: string } } = {},
+  opts: { storedLease?: string; readError?: unknown; storedEntries?: string[]; snapshot?: { employees: number; entries: number; warning?: string } } = {},
 ) {
   const updates: Array<{ table: string; values: Record<string, unknown>; filters: Array<[string, unknown]> }> = [];
   const rpcs: Array<{ fn: string; params: Record<string, unknown> }> = [];
@@ -44,6 +44,16 @@ async function fixture(
             filters.push([c, v]);
             return chain;
           },
+          gte: () => chain,
+          lt: () => chain,
+          order: () => chain,
+          range: (from: number, to: number) =>
+            Promise.resolve({
+              data: table === "toast_time_entries"
+                ? (opts.storedEntries ?? []).slice(from, to + 1).map((g) => ({ time_entry_guid: g }))
+                : [],
+              error: null,
+            }),
           maybeSingle: () =>
             Promise.resolve(
               opts.readError
@@ -99,7 +109,7 @@ const person = (guid: string, email: string) => ({ guid, firstName: guid, lastNa
 
 // e1 worked this week and is in the app; e2 last worked 27 days ago; e3 worked this week but is not
 // in the app; e4 is deleted in Toast.
-const goodClient = {
+const goodClient: ToastSyncClient = {
   listEmployees: () =>
     Promise.resolve([
       person("e1", "e1@example.com"),
@@ -114,6 +124,7 @@ const goodClient = {
       entry("t3", "e3", "2026-12-12T17:00:00.000Z"),
       entry("t4", "e4", "2026-12-12T17:00:00.000Z"),
     ].filter((e) => Date.parse(e.clockInAt) >= +from && Date.parse(e.clockInAt) < +to)),
+  getTimeEntry: (guid) => Promise.reject(new Error(`unexpected lookup of ${guid}`)),
 };
 
 Deno.test("sync keeps only recently active people who are already in the app", async () => {
@@ -180,6 +191,7 @@ Deno.test("someone who stopped working is dropped: the roster call no longer inc
     leaseUntil: LEASE,
     now: () => NOW + 20 * 86_400_000,
     makeClient: () => ({
+      ...goodClient,
       listEmployees: goodClient.listEmployees,
       // e2's last shift is now more than 30 days old; the others' are not.
       listTimeEntries: goodClient.listTimeEntries,
@@ -196,6 +208,7 @@ Deno.test("an archived employee keeps their hours while they have entries in the
     leaseUntil: LEASE,
     now: () => NOW,
     makeClient: () => ({
+      ...goodClient,
       // e4 was archived after working this week; e5 was archived without working in the window.
       listEmployees: () =>
         Promise.resolve([
@@ -221,6 +234,7 @@ Deno.test("an empty snapshot is passed through and the database's counts are rep
     leaseUntil: LEASE,
     now: () => NOW,
     makeClient: () => ({
+      ...goodClient,
       listEmployees: goodClient.listEmployees,
       listTimeEntries: () => Promise.resolve([]),
     }),
@@ -264,6 +278,7 @@ Deno.test("a credential failure marks the connection as needing attention and sk
     leaseUntil: LEASE,
     now: () => NOW,
     makeClient: () => ({
+      ...goodClient,
       listEmployees: () => Promise.reject(new ToastError("invalid_credentials", 401)),
       listTimeEntries: () => Promise.resolve([]),
     }),
@@ -284,6 +299,7 @@ Deno.test("a transient failure keeps the connection connected", async () => {
     leaseUntil: LEASE,
     now: () => NOW,
     makeClient: () => ({
+      ...goodClient,
       listEmployees: () => Promise.resolve([]),
       listTimeEntries: () => Promise.reject(new ToastError("upstream_error", 500)),
     }),
@@ -304,4 +320,54 @@ Deno.test("a missing directory employee is not silently dropped before validatio
   equal((f.rpcs[0].params.p_employees as Array<{ guid: string }>).map((e) => e.guid), ["e1"], "directory as returned");
   equal(result.status, "partial", "no false success");
   equal(result.errorCode, "incomplete_snapshot", "warning");
+});
+
+/** Runs a sync whose stored entries are [stored]; [lookup] answers for the ones Toast left out. */
+async function syncWithGaps(stored: string[], lookup: ToastSyncClient["getTimeEntry"], more: Partial<ToastSyncClient> = {}) {
+  const f = await fixture({ storedEntries: stored });
+  const looked: string[] = [];
+  const result = await syncToastConnection(f.admin as never, "c1", {
+    encryptionKey: KEY, leaseUntil: LEASE, now: () => NOW,
+    makeClient: () => ({
+      ...goodClient,
+      getTimeEntry: (guid) => {
+        looked.push(guid);
+        return lookup(guid);
+      },
+      ...more,
+    }),
+  });
+  const entries = f.rpcs[0].params.p_entries as Array<{ time_entry_guid: string; clock_in_at?: string; deleted?: boolean }>;
+  return { result, looked, entries, people: (f.rpcs[0].params.p_employees as Array<{ guid: string }>).map((e) => e.guid) };
+}
+
+Deno.test("a stored entry Toast left out is looked up: moved, deleted or unexplained", async () => {
+  const moved = entry("gone", "e1", "2026-10-01T17:00:00.000Z");
+  const a = await syncWithGaps(["t1", "gone"], () => Promise.resolve(moved));
+  equal(a.looked, ["gone"], "only the missing one is looked up");
+  equal(a.entries.find((e) => e.time_entry_guid === "gone")?.clock_in_at, moved.clockInAt, "sent with its new time");
+
+  const b = await syncWithGaps(["gone"], () => Promise.resolve(null));
+  equal(b.entries.find((e) => e.time_entry_guid === "gone"), { time_entry_guid: "gone", deleted: true }, "sent as deleted");
+
+  const c = await syncWithGaps(["gone"], () => Promise.reject(new ToastError("upstream_error", 404)));
+  equal(c.entries.some((e) => e.time_entry_guid === "gone"), false, "left for the database to refuse");
+});
+
+Deno.test("many missing entries are not looked up one by one", async () => {
+  const r = await syncWithGaps(Array.from({ length: 1200 }, (_, i) => `x${i}`), () => Promise.resolve(null));
+  equal([r.looked.length, r.entries.some((e) => e.deleted)], [0, false], "an incomplete answer stays incomplete");
+});
+
+Deno.test("an employee missing from the directory is asked for by id", async () => {
+  const asked: unknown[] = [];
+  const r = await syncWithGaps([], () => Promise.resolve(null), {
+    listEmployees: async (guids) => {
+      asked.push(guids);
+      const all = await goodClient.listEmployees();
+      return guids ? all : all.filter((e) => e.guid !== "e3");
+    },
+  });
+  equal(asked, [undefined, ["e3"]], "directory, then the one it left out");
+  equal(r.people.toSorted(), ["e1", "e2", "e3", "e4"], "each person once");
 });

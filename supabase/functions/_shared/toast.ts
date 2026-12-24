@@ -193,9 +193,13 @@ export class ToastClient {
     }
   }
 
-  /** The restaurant's employee directory (labor.employees:read). Deleted employees are included. */
-  async listEmployees(): Promise<ToastEmployee[]> {
-    const raw = await this.getJson("/labor/v1/employees");
+  /**
+   * The restaurant's employee directory (labor.employees:read), or only the employees with these
+   * GUIDs (at most 100). Deleted employees are included.
+   */
+  async listEmployees(guids?: string[]): Promise<ToastEmployee[]> {
+    const query = guids ? `?${new URLSearchParams(guids.map((guid) => ["employeeIds", guid]))}` : "";
+    const raw = await this.getJson(`/labor/v1/employees${query}`);
     if (!Array.isArray(raw)) throw new ToastError("bad_response");
     return parseToastSnapshot(raw, parseToastEmployee);
   }
@@ -222,6 +226,13 @@ export class ToastClient {
       deletedIds.add(id);
     }
     return parsed.filter((entry): entry is ToastTimeEntry => entry !== null);
+  }
+
+  /** One time entry wherever its clock-in is now, or null when it was deleted in Toast. */
+  async getTimeEntry(guid: string): Promise<ToastTimeEntry | null> {
+    const raw = await this.getJson(`/labor/v1/timeEntries/${encodeURIComponent(guid)}?includeArchived=true`);
+    if (!isObject(raw) || str(raw.guid, 100) !== guid) throw new ToastError("bad_response");
+    return parseToastTimeEntry(raw);
   }
 }
 

@@ -426,8 +426,7 @@ class _ConnectedViewState extends ConsumerState<_ConnectedView> {
             ListTile(
               dense: true,
               leading: Icon(
-                connection.hasCredentialError ||
-                        connection.lastSyncStatus == 'partial'
+                connection.needsAttention(DateTime.now())
                     ? Icons.error_outline
                     : Icons.check_circle_outline,
               ),
@@ -436,7 +435,9 @@ class _ConnectedViewState extends ConsumerState<_ConnectedView> {
                     ? 'Needs attention'
                     : connection.lastSyncStatus == 'partial'
                         ? 'Refresh incomplete'
-                        : 'Connected',
+                        : connection.isBehind(DateTime.now())
+                            ? 'Sync is behind'
+                            : 'Connected',
               ),
               subtitle: Text(toastSyncStatus(context, connection)),
               trailing: connection.hasCredentialError
