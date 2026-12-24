@@ -6,6 +6,8 @@
 // link, or a unique exact email or full-name match). Everyone else is dropped, and anyone stored
 // earlier who stopped working or stopped matching is removed with their hours.
 // 1. Read the Toast directory and the last 30 days of clock-ins (in memory only).
+//    A stored entry that is missing is looked up by itself: it was deleted, or its clock-in was
+//    moved out of the window. So is an employee the directory left out.
 // 2. Keep the employees who worked in those 30 days, archived in Toast or not (their hours still
 //    count); the database keeps only those who match a member (names and email only). An empty
 //    snapshot is sent as it is: the database leaves the stored roster alone in that case.
@@ -21,6 +23,12 @@ import { ToastClient, ToastError, type ToastUserAccessType } from "../_shared/to
 /** Days of clock-ins fetched. An employee with no clock-in in this many days is dropped from the app. */
 const WINDOW_DAYS = 30;
 const DAY = 86_400_000;
+/** More gaps than this is an incomplete answer from Toast, not a few edited punches. */
+const MAX_LOOKUPS = 25;
+/** Rows read at a time; the API returns at most 1,000. */
+const PAGE = 500;
+
+export type ToastSyncClient = Pick<ToastClient, "listEmployees" | "listTimeEntries" | "getTimeEntry">;
 
 export interface ToastSyncResult {
   status: "succeeded" | "partial" | "failed";
@@ -43,6 +51,16 @@ function userFacingError(code: string): string {
   }
 }
 
+/** The lookup's answer, or undefined when Toast has none; the sync then treats the gap as unexplained. */
+async function optional<T>(lookup: Promise<T>): Promise<T | undefined> {
+  try {
+    return await lookup;
+  } catch (error) {
+    if (error instanceof ToastError) return undefined;
+    throw error;
+  }
+}
+
 export async function syncToastConnection(
   admin: SupabaseClient,
   connectionId: string,
@@ -50,7 +68,7 @@ export async function syncToastConnection(
     encryptionKey: string;
     leaseUntil: string;
     now?: () => number;
-    makeClient?: (options: ConstructorParameters<typeof ToastClient>[0]) => Pick<ToastClient, "listEmployees" | "listTimeEntries">;
+    makeClient?: (options: ConstructorParameters<typeof ToastClient>[0]) => ToastSyncClient;
   },
 ): Promise<ToastSyncResult> {
   const now = opts.now ?? Date.now;
@@ -103,8 +121,40 @@ export async function syncToastConnection(
       if (seen.has(id)) throw new ToastError("bad_response");
     }
 
+    // An entry stored earlier that did not come back would block the whole sync, so ask about it.
+    // One that cannot be explained this way is left for the database to refuse.
+    const missing: string[] = [];
+    for (let offset = 0;; offset += PAGE) {
+      const { data: stored, error: storedError } = await admin
+        .from("toast_time_entries")
+        .select("time_entry_guid")
+        .eq("connection_id", connectionId)
+        .gte("clock_in_at", new Date(start).toISOString())
+        .lt("clock_in_at", new Date(end).toISOString())
+        .order("time_entry_guid")
+        .range(offset, offset + PAGE - 1);
+      if (storedError) throw storedError;
+      for (const { time_entry_guid: guid } of stored) {
+        if (!seen.has(guid) && !deletedIds.has(guid)) missing.push(guid);
+      }
+      if (stored.length < PAGE) break;
+    }
+    if (missing.length <= MAX_LOOKUPS) {
+      for (const guid of missing) {
+        const entry = await optional(client.getTimeEntry(guid));
+        if (entry === null) deletedIds.add(guid);
+        else if (entry) allEntries.push(entry);
+      }
+    }
+
     // 2. Only people who worked in the window are candidates; the database keeps those already in the app.
     const activeGuids = new Set(allEntries.map((e) => e.employeeGuid));
+    const known = new Set(directory.map((e) => e.guid));
+    const unlisted = [...activeGuids].filter((guid) => !known.has(guid));
+    if (unlisted.length > 0 && unlisted.length <= MAX_LOOKUPS) {
+      const found = await optional(client.listEmployees(unlisted));
+      directory.push(...(found ?? []).filter((e) => unlisted.includes(e.guid)));
+    }
     const candidates = directory.filter((e) => activeGuids.has(e.guid));
     // Never silently discard a time entry just because Toast omitted its employee.
     // The RPC checks both sets before applying any roster changes.

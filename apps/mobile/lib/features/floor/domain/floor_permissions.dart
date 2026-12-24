@@ -23,6 +23,9 @@ String floorActionErrorMessage(
             'Refresh and select again.'
         : 'Only supervisors and managers can merge or split tables.';
   }
+  if (error is PostgrestException && error.code == '40001') {
+    return 'Someone else just changed this table. Check the floor and try again.';
+  }
   if (mergeOrSplit && error is PostgrestException && error.code == '23P01') {
     return 'These tables are booked by different parties at the same time. Move one booking first.';
   }

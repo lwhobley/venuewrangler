@@ -292,3 +292,24 @@ Deno.test("ToastClient duplicate guids fail the snapshot", async () => {
   }
   equal(code, "bad_response", "duplicate guid");
 });
+
+Deno.test("ToastClient looks up one entry, archived or not, and employees by id", async () => {
+  const urls: string[] = [];
+  let entry: unknown = { guid: "t9", deleted: true };
+  const c = client((input) => {
+    const url = String(input);
+    urls.push(url);
+    if (url.includes("/authentication/")) {
+      return Promise.resolve(new Response(JSON.stringify({ token: { accessToken: "tok" } }), { status: 200 }));
+    }
+    return Promise.resolve(new Response(JSON.stringify(url.includes("/employees") ? [{ guid: "e1" }] : entry), { status: 200 }));
+  });
+  equal(await c.getTimeEntry("t9"), null, "deleted");
+  equal(new URL(urls[1]).pathname + new URL(urls[1]).search, "/labor/v1/timeEntries/t9?includeArchived=true", "entry url");
+  entry = { guid: "other", deleted: true };
+  let code = "";
+  await c.getTimeEntry("t9").catch((e) => code = e.code);
+  equal(code, "bad_response", "an answer about another entry is not taken as a deletion");
+  await c.listEmployees(["e1", "e2"]);
+  equal(new URL(urls.at(-1)!).searchParams.getAll("employeeIds"), ["e1", "e2"], "one parameter per employee");
+});

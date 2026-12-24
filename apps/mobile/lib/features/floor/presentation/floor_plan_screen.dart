@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
 import '../../../core/theme/app_radii.dart';
 import '../../../core/theme/ops_colors.dart';
 import '../../../core/widgets/state_views.dart';
@@ -42,6 +44,10 @@ class _FloorPlanScreenState extends ConsumerState<FloorPlanScreen> {
       await action();
     } catch (error) {
       if (mounted) {
+        // Refused because the floor on screen was out of date.
+        if (error is PostgrestException && error.code == '40001') {
+          ref.invalidate(floorTablesStreamProvider);
+        }
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(

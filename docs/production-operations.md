@@ -78,7 +78,7 @@ POS webhook secrets are stored only as SHA-256 digests; rotate a stale or expose
 
 ## Hourly Toast sync
 
-pg_cron job `toast-hourly-sync` runs `app_hidden.dispatch_toast_syncs()` at seven minutes past every hour. It sends one request per due connection to the `toast-dispatch` Edge Function (`verify_jwt = false`). A connection is skipped when it was tried in the last 30 minutes, is syncing now, or needs new credentials.
+pg_cron job `toast-hourly-sync` runs `app_hidden.dispatch_toast_syncs()` at seven minutes past every hour. It sends one request per due connection to the `toast-dispatch` Edge Function (`verify_jwt = false`). A connection is skipped when it was tried in the last 30 minutes or is syncing now. One whose login Toast refused is tried every six hours until it works again or a manager updates the credentials. The app says so when the last successful sync is more than three hours old.
 
 Setup, once per project, in the SQL editor. The secret stays in Vault and is never shown:
 

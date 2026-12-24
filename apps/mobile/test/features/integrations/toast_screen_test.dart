@@ -148,6 +148,31 @@ Future<void> _pump(WidgetTester tester, _FakeToastRepository repository) async {
 }
 
 void main() {
+  testWidgets('says so when the hourly sync has stopped', (tester) async {
+    ToastConnection synced(Duration ago) => ToastConnection(
+          id: 'conn-1',
+          venueId: _venueId,
+          status: 'connected',
+          apiHostname: 'ws-api.toasttab.com',
+          clientId: 'client',
+          userAccessType: 'TOAST_MACHINE_CLIENT',
+          restaurantGuid: 'guid',
+          lastSyncStatus: 'succeeded',
+          lastSuccessfulSyncAt: DateTime.now().subtract(ago),
+        );
+    final repository = _FakeToastRepository()
+      ..connection = synced(const Duration(hours: 1));
+    await _pump(tester, repository);
+    expect(find.text('Connected'), findsOneWidget);
+    expect(find.textContaining('has stopped'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox());
+    repository.connection = synced(const Duration(hours: 4));
+    await _pump(tester, repository);
+    expect(find.text('Sync is behind'), findsOneWidget);
+    expect(find.textContaining('has stopped'), findsOneWidget);
+  });
+
   testWidgets('a retained snapshot shows the prior successful refresh',
       (tester) async {
     final saved = ToastConnection.fromJson({
