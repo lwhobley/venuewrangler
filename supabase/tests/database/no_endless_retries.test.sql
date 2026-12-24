@@ -8,7 +8,7 @@ select is((select string_agg(n.nspname || '.' || p.proname, ', ') from pg_proc p
   where n.nspname in ('public', 'app_hidden') and p.prosrc ~ '40001|40P01|serialization_failure|deadlock_detected'), null,
   'no function raises an error the API would retry for ever');
 select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-  where n.nspname in ('public', 'app_hidden') and p.prosrc like '%''PT409''%'), 8, 'the conflicts are still reported');
+  where n.nspname in ('public', 'app_hidden') and p.prosrc like '%''PT409''%'), 9, 'the conflicts are still reported');
 select ok((select bool_and(p.prosecdef and p.proconfig @> array['search_path=""']) from pg_proc p where p.proname in ('update_floor_table_status', 'seat_reservation_holds')),
   'rewritten functions keep their settings');
 
@@ -36,14 +36,14 @@ select pg_temp.save(1, 2), pg_temp.save(2, 0), pg_temp.save(3, 5), pg_temp.save(
 update public.inventory_items set quantity = 2 where name = 'Item 1';
 update public.inventory_items set quantity = 1 where name = 'Item 2';
 select throws_ok('select pg_temp.finish_count()', '22023',
-  'Stock changed after this count started: Item 2 (counted 0, stock now 1). Check these, make the count match the stock, then finish.',
+  'Stock changed after this count started: Item 2 (counted 0, stock now 1). Check the shelf. If the count is right, open the item and count it there first. If the stock is right, change the count. Then finish.',
   'only the item that really differs is named');
 select is(pg_temp.stock(3), 1.5, 'and nothing is applied');
 select is((select status from public.inventory_counts where id = (select count_id from ids)), 'in_progress', 'the count stays open');
 
 update public.inventory_items set count_unit = 'Case' where name = 'Item 4';
 select throws_ok('select pg_temp.finish_count()', '22023',
-  'The unit or size changed after this count started: Item 4. Cancel and start a new count.', 'an equal number in another unit is still refused');
+  'The unit or size changed after this count started: Item 4. Change it back to finish this count.', 'an equal number in another unit is still refused');
 update public.inventory_items set count_unit = 'Bottle' where name = 'Item 4';
 
 select pg_temp.save(2, 1);

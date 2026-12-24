@@ -81,7 +81,7 @@ public class AppAttestPlugin: NSObject, FlutterPlugin {
 
       DCAppAttestService.shared.attestKey(keyId, clientDataHash: clientDataHash) { attestationObject, error in
         if let error = error {
-          result(FlutterError(code: "attest_key_failed", message: error.localizedDescription, details: nil))
+          result(FlutterError(code: "attest_key_failed", message: error.localizedDescription, details: (error as NSError).code))
           return
         }
         guard let attestationObject = attestationObject else {
@@ -111,7 +111,7 @@ public class AppAttestPlugin: NSObject, FlutterPlugin {
 
       DCAppAttestService.shared.generateAssertion(keyId, clientDataHash: assertionClientDataHash) { assertion, error in
         if let error = error {
-          result(FlutterError(code: "generate_assertion_failed", message: error.localizedDescription, details: nil))
+          result(FlutterError(code: "generate_assertion_failed", message: error.localizedDescription, details: (error as NSError).code))
           return
         }
         guard let assertion = assertion else {

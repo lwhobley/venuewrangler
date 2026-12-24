@@ -695,7 +695,7 @@ class _EmployeesTab extends ConsumerWidget {
                           const Icon(Icons.link, size: 18),
                         ],
                       ),
-                onTap: () => _pickMember(context, ref, employee, roster),
+                onTap: () => _pickMember(context, ref, employee, roster, all),
               );
             },
           ),
@@ -709,7 +709,14 @@ class _EmployeesTab extends ConsumerWidget {
     WidgetRef ref,
     ToastEmployee employee,
     List<RosterMember> roster,
+    List<ToastEmployee> all,
   ) async {
+    // Each team member has at most one Toast employee: linking them here ends the other link.
+    final others = {
+      for (final e in all)
+        if (e.linkedStaffId != null && e.guid != employee.guid)
+          e.linkedStaffId!: e,
+    };
     final container = ProviderScope.containerOf(context, listen: false);
     // `''` stands for "unlink"; null means the sheet was dismissed.
     final choice = await showModalBottomSheet<String>(
@@ -748,7 +755,13 @@ class _EmployeesTab extends ConsumerWidget {
                         : Icons.radio_button_unchecked,
                   ),
                   title: Text(member.displayName ?? 'Unnamed member'),
-                  subtitle: Text(member.role.replaceAll('_', ' ')),
+                  subtitle: Text(
+                    [
+                      member.role.replaceAll('_', ' '),
+                      if (others[member.userId] case final other?)
+                        'linked to ${other.displayName} in Toast',
+                    ].join(' · '),
+                  ),
                   onTap: () => Navigator.of(context).pop(member.userId),
                 ),
             ],
@@ -777,6 +790,33 @@ class _EmployeesTab extends ConsumerWidget {
             FilledButton(
               onPressed: () => Navigator.of(context).pop(true),
               child: const Text('Remove and block'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+    } else if (others[choice] case final other?) {
+      if (!context.mounted) return;
+      final name =
+          roster.where((m) => m.userId == choice).firstOrNull?.displayName ??
+              'This team member';
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text('Move $name to ${employee.displayName}?'),
+          content: Text(
+            '$name is linked to ${other.displayName} in Toast. Moving the link leaves '
+            '${other.displayName} unlinked, and the next sync deletes their synced hours, '
+            'wages, sales and tips from this venue.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Move link'),
             ),
           ],
         ),

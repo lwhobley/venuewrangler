@@ -120,7 +120,7 @@ class CrmLeadDetailScreen extends ConsumerWidget {
             TextField(controller: controller, autofocus: true, maxLines: 4),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(context).pop(),
+            onPressed: () => Navigator.of(context).maybePop(),
             child: const Text('Cancel'),
           ),
           DialogSaveButton(

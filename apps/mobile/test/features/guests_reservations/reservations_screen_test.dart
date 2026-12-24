@@ -320,6 +320,42 @@ void main() {
       expect(find.text('Seat'), findsOneWidget);
     });
 
+    testWidgets('cancelling asks first, and can be undone', (tester) async {
+      final container = await openMenu(tester, booking());
+      final repo = container.read(guestsReservationsRepositoryProvider)
+          as _FakeGuestsReservationsRepository;
+      expect(find.text('Back to confirmed'), findsNothing);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.text('Cancel John Doe?'), findsOneWidget);
+      await tester.tap(find.text('Keep it'));
+      await tester.pumpAndSettle();
+      expect(repo.updateStatusCalled, isFalse);
+
+      Future<void> choose(String action) async {
+        await tester.tap(find.byIcon(Icons.more_vert));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(action));
+        await tester.pumpAndSettle();
+      }
+
+      await choose('Cancel');
+      await tester.tap(find.text('Cancel reservation'));
+      await tester.pumpAndSettle();
+      expect(repo.updatedStatus, 'cancelled');
+      await choose('Back to confirmed');
+      expect(repo.updatedStatus, 'confirmed');
+    });
+
+    testWidgets('cancelling an event says its event order goes too',
+        (tester) async {
+      await openMenu(tester, booking(status: 'seated', beoId: 'beo-1'));
+      expect(find.text('Back to confirmed'), findsNothing);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('cancels its event order'), findsOneWidget);
+    });
+
     test('the event order link is read from the row', () {
       expect(
         Reservation.fromJson({...booking().toJson(), 'beo_id': 'beo-1'}).beoId,

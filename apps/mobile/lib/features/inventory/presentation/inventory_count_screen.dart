@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/auth/auth_providers.dart';
+import '../../../core/platform/unsaved_work.dart';
 import '../../../core/theme/ops_colors.dart';
 import '../../../core/widgets/status_chip.dart';
 import '../../venues/application/venues_providers.dart';
@@ -53,102 +54,105 @@ class _StartCountState extends ConsumerState<_StartCount> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-        title: const Text('Start physical count'),
-        content: SizedBox(
-          width: 480,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SegmentedButton<String>(
-                  segments: const [
-                    ButtonSegment(value: 'full', label: Text('Full count')),
-                    ButtonSegment(
-                      value: 'partial',
-                      label: Text('Partial count'),
-                    ),
-                  ],
-                  selected: {
-                    type,
-                  },
-                  onSelectionChanged:
-                      busy ? null : (v) => setState(() => type = v.single),
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  type == 'full'
-                      ? 'Count every stock position in the selected scope.'
-                      : 'Count only what you enter. Blank positions keep their current stock.',
-                ),
-                const SizedBox(height: 16),
-                _choice(
-                  'Area',
-                  area,
-                  widget.snapshot.areas
-                      .where((a) => a.active)
-                      .map((a) => (a.id, a.name))
-                      .toList(),
-                  (v) => setState(() => area = v),
-                ),
-                const SizedBox(height: 12),
-                _choice(
-                  'Category',
-                  category,
-                  widget.snapshot.categories
-                      .where((a) => a.active)
-                      .map((a) => (a.id, a.name))
-                      .toList(),
-                  (v) => setState(() {
-                    category = v;
-                    subcategory = null;
-                  }),
-                ),
-                const SizedBox(height: 12),
-                _choice(
-                  'Subcategory',
-                  subcategory,
-                  widget.snapshot.subcategories
-                      .where(
-                        (a) =>
-                            a.active &&
-                            (category == null || a.parentId == category),
-                      )
-                      .map((a) => (a.id, a.name))
-                      .toList(),
-                  (v) => setState(() => subcategory = v),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: notes,
-                  decoration:
-                      const InputDecoration(labelText: 'Notes (optional)'),
-                  maxLines: 2,
-                ),
-                if (error != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: Text(
-                      error!,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
+  Widget build(BuildContext context) => PopScope(
+        canPop: !busy,
+        child: AlertDialog(
+          title: const Text('Start physical count'),
+          content: SizedBox(
+            width: 480,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SegmentedButton<String>(
+                    segments: const [
+                      ButtonSegment(value: 'full', label: Text('Full count')),
+                      ButtonSegment(
+                        value: 'partial',
+                        label: Text('Partial count'),
+                      ),
+                    ],
+                    selected: {
+                      type,
+                    },
+                    onSelectionChanged:
+                        busy ? null : (v) => setState(() => type = v.single),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    type == 'full'
+                        ? 'Count every stock position in the selected scope.'
+                        : 'Count only what you enter. Blank positions keep their current stock.',
+                  ),
+                  const SizedBox(height: 16),
+                  _choice(
+                    'Area',
+                    area,
+                    widget.snapshot.areas
+                        .where((a) => a.active)
+                        .map((a) => (a.id, a.name))
+                        .toList(),
+                    (v) => setState(() => area = v),
+                  ),
+                  const SizedBox(height: 12),
+                  _choice(
+                    'Category',
+                    category,
+                    widget.snapshot.categories
+                        .where((a) => a.active)
+                        .map((a) => (a.id, a.name))
+                        .toList(),
+                    (v) => setState(() {
+                      category = v;
+                      subcategory = null;
+                    }),
+                  ),
+                  const SizedBox(height: 12),
+                  _choice(
+                    'Subcategory',
+                    subcategory,
+                    widget.snapshot.subcategories
+                        .where(
+                          (a) =>
+                              a.active &&
+                              (category == null || a.parentId == category),
+                        )
+                        .map((a) => (a.id, a.name))
+                        .toList(),
+                    (v) => setState(() => subcategory = v),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: notes,
+                    decoration:
+                        const InputDecoration(labelText: 'Notes (optional)'),
+                    maxLines: 2,
+                  ),
+                  if (error != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: Text(
+                        error!,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
+          actions: [
+            TextButton(
+              onPressed: busy ? null : () => Navigator.pop(context),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: busy ? null : _start,
+              child: Text(busy ? 'Starting…' : 'Start count'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: busy ? null : () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: busy ? null : _start,
-            child: Text(busy ? 'Starting…' : 'Start count'),
-          ),
-        ],
       );
   Widget _choice(
     String label,
@@ -247,6 +251,7 @@ class _CountState extends ConsumerState<InventoryCountScreen> {
   String? error, closed;
   @override
   void dispose() {
+    setUnsavedWork(this, unsaved: false);
     for (final c in controllers.values) {
       c.dispose();
     }
@@ -332,6 +337,7 @@ class _CountState extends ConsumerState<InventoryCountScreen> {
     savedCount =
         snapshot?.counts.where((c) => c.id == widget.count.id).firstOrNull ??
             widget.count;
+    setUnsavedWork(this, unsaved: dirty && open);
     return PopScope(
       canPop: !(dirty && open) && !busy,
       onPopInvokedWithResult: (didPop, result) async {

@@ -319,7 +319,7 @@ class WorkforceRosterScreen extends ConsumerWidget {
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
+              onPressed: () => Navigator.of(context).maybePop(false),
               child: const Text('Cancel'),
             ),
             DialogSaveButton(
@@ -566,15 +566,20 @@ class _StaffLoginPinCardState extends ConsumerState<_StaffLoginPinCard> {
   Future<void> _issueOrResetPin({required bool hasPin}) async {
     if (hasPin && !await _confirmReset()) return;
     if (!mounted) return;
+    // The answer may arrive after this screen is closed.
+    final container = ProviderScope.containerOf(context, listen: false);
+    final venueId = widget.venueId;
     setState(() => _isResetting = true);
     try {
-      final pin = await ref
+      final pin = await container
           .read(workforceRepositoryProvider)
-          .resetStaffLoginPin(venueId: widget.venueId, userId: widget.userId);
-      ref.invalidate(staffPinStatusForVenueProvider(widget.venueId));
+          .resetStaffLoginPin(venueId: venueId, userId: widget.userId);
+      container.invalidate(staffPinStatusForVenueProvider(venueId));
       if (!mounted) return;
       await showDialog<void>(
         context: context,
+        // The PIN is shown once: a stray tap outside must not lose it.
+        barrierDismissible: false,
         builder: (dialogContext) => AlertDialog(
           title: const Text('Staff 4-digit login PIN'),
           content: Column(
@@ -659,10 +664,14 @@ class _StaffLoginPinCardState extends ConsumerState<_StaffLoginPinCard> {
     );
     final status = pinMapAsync.valueOrNull?[widget.userId];
     final isEligible = status?.isEligible ?? true;
+    // Unknown is not the same as none: issuing a PIN replaces a working one.
+    final known = pinMapAsync.hasValue && !pinMapAsync.hasError;
 
     final String subtitle;
     if (pinMapAsync.isLoading && status == null) {
       subtitle = 'Checking PIN status…';
+    } else if (!known) {
+      subtitle = 'Could not check their PIN';
     } else if (!isEligible) {
       subtitle =
           'Excluded (organization owner or admin — password sign-in only)';
@@ -695,7 +704,17 @@ class _StaffLoginPinCardState extends ConsumerState<_StaffLoginPinCard> {
               subtitle,
               style: Theme.of(context).textTheme.bodyMedium,
             ),
-            if (isEligible) ...[
+            if (!known && !pinMapAsync.isLoading)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(
+                  onPressed: () => ref.invalidate(
+                    staffPinStatusForVenueProvider(widget.venueId),
+                  ),
+                  child: const Text('Try again'),
+                ),
+              ),
+            if (known && isEligible) ...[
               const SizedBox(height: 12),
               FilledButton.tonalIcon(
                 onPressed: _isResetting

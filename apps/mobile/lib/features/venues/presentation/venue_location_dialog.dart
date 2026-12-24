@@ -91,7 +91,7 @@ class _VenueLocationDialogState extends ConsumerState<VenueLocationDialog> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
+            onPressed: () => Navigator.maybePop(context),
             child: const Text('Cancel'),
           ),
           DialogSaveButton(

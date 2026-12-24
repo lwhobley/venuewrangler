@@ -140,7 +140,7 @@ class TaskListScreen extends ConsumerWidget {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(context).pop(),
+            onPressed: () => Navigator.of(context).maybePop(),
             child: const Text('Cancel'),
           ),
           DialogSaveButton(

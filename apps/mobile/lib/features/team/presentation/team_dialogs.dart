@@ -48,18 +48,26 @@ String _roleBlurb(String role) => switch (role) {
       _ => 'Their own schedule, clock and tasks',
     };
 
+/// [alsoOrgLevel]: they are an owner or admin of the organization too, which this does not end.
 Future<bool> confirmRemoveMember(
   BuildContext context,
-  TeamMember member,
-) async {
-  final scope = member.isOrgLevel ? 'the whole organization' : 'this venue';
+  TeamMember member, {
+  bool alsoOrgLevel = false,
+}) async {
+  final scope = member.isOrgLevel
+      ? 'the whole organization, with every venue role they hold,'
+      : 'this venue';
   final confirmed = await showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
       title: Text('Remove ${member.name}?'),
       content: Text(
-        'They lose access to $scope immediately, including guest data, chat '
-        'and push notifications. They can be invited again later.',
+        alsoOrgLevel
+            ? 'This ends their role at this venue only. They keep full access as an '
+                'organization owner or admin. To end that, remove them from the '
+                'list of owners and admins.'
+            : 'They lose access to $scope immediately, including guest data, chat '
+                'and push notifications. They can be invited again later.',
       ),
       actions: [
         TextButton(

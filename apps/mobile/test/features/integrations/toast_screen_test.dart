@@ -138,6 +138,11 @@ Future<void> _pump(WidgetTester tester, _FakeToastRepository repository) async {
               role: 'staff',
               displayName: 'Ada L.',
             ),
+            RosterMember(
+              userId: 'user-2',
+              role: 'staff',
+              displayName: 'Grace H.',
+            ),
           ],
         ),
       ],
@@ -324,5 +329,44 @@ void main() {
     await tester.pumpAndSettle();
     expect(repository.links, [('e1', null)]);
     expect(find.text('Ada Lovelace'), findsNothing);
+  });
+
+  testWidgets('moving a link says who loses it, and asks first',
+      (tester) async {
+    final repository = _FakeToastRepository(connection: _connection())
+      ..employees = const [
+        ToastEmployee(
+          guid: 'e1',
+          firstName: 'Ada',
+          lastName: 'Lovelace',
+          linkedStaffId: 'user-1',
+        ),
+        ToastEmployee(guid: 'e2', firstName: 'A.', lastName: 'King'),
+      ];
+    await _pump(tester, repository);
+    await tester.tap(find.text('Employees'));
+    await tester.pumpAndSettle();
+    Future<void> choose(String member) async {
+      await tester.tap(find.text('A. King'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('staff · linked to Ada Lovelace in Toast'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text(member).last);
+      await tester.pumpAndSettle();
+    }
+
+    await choose('Ada L.');
+    expect(find.text('Move Ada L. to A. King?'), findsOneWidget);
+    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await tester.pumpAndSettle();
+    expect(repository.links, isEmpty);
+
+    await choose('Ada L.');
+    await tester.tap(find.widgetWithText(FilledButton, 'Move link'));
+    await tester.pumpAndSettle();
+    await choose('Grace H.');
+    expect(repository.links, [('e2', 'user-1'), ('e2', 'user-2')]);
   });
 }

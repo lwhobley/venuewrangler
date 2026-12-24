@@ -28,6 +28,9 @@ class _Repo implements SchedulesRepository {
   final createRequestIds = <String?>[];
   final swapCalls = <String>[];
 
+  /// Who is taking the swap on the server, when that is not who the screen shows.
+  String? currentTaker;
+
   /// Thrown by every write when set.
   Object? failWith;
 
@@ -58,10 +61,16 @@ class _Repo implements SchedulesRepository {
       _write('claim $swapId by $accepterUserId');
 
   @override
-  Future<void> approveSwap(String swapId) => _write('approve $swapId');
+  Future<void> approveSwap(String swapId, {required String claimedBy}) async {
+    if (currentTaker != null && currentTaker != claimedBy) {
+      throw const SwapChanged();
+    }
+    await _write('approve $swapId');
+  }
 
   @override
-  Future<void> reopenSwap(String swapId) => _write('reopen $swapId');
+  Future<void> reopenSwap(String swapId, {required String claimedBy}) =>
+      _write('reopen $swapId');
 
   @override
   Future<void> cancelSwap(String swapId) => _write('cancel $swapId');
@@ -535,6 +544,29 @@ void main() {
 
       expect(find.text('Needs manager approval'), findsOneWidget);
       expect(find.textContaining("isn't listed"), findsNothing);
+    });
+
+    testWidgets('approving a swap someone else has taken since does nothing',
+        (tester) async {
+      final repo = await _pump(
+        tester,
+        shifts: [barShift, bobBusserShift],
+        swaps: const [
+          ShiftSwap(
+            id: 'swap-1',
+            venueId: 'venue-1',
+            shiftId: 'bar-1',
+            requestedBy: 'alice-id',
+            status: ShiftSwapStatus.claimed,
+            acceptedBy: 'bob-id',
+          ),
+        ],
+      );
+      repo.currentTaker = 'carol-id';
+      await tester.tap(find.widgetWithText(FilledButton, 'Approve'));
+      await tester.pumpAndSettle();
+      expect(repo.swapCalls, isEmpty);
+      expect(find.textContaining('This swap changed'), findsOneWidget);
     });
 
     testWidgets('a second tap while a swap request is in flight sends nothing',

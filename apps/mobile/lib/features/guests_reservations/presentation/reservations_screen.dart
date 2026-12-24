@@ -114,10 +114,11 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
     Future<void> Function() mutation,
   ) async {
     if (!mounted || !_savingReservationIds.add(reservationId)) return;
+    final container = ProviderScope.containerOf(context, listen: false);
     setState(() {});
     try {
       await mutation();
-      if (mounted) ref.invalidate(reservationsListProvider);
+      container.invalidate(reservationsListProvider);
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -392,148 +393,153 @@ class _ReservationsScreenState extends ConsumerState<ReservationsScreen> {
     var reservationTime = clock.now.add(const Duration(hours: 1));
     var saving = false;
     String? validationError;
+    final container = ProviderScope.containerOf(context, listen: false);
 
     await showDialogDisposing<void>(
       context: context,
       disposables: [nameCtrl, partyCtrl, phoneCtrl, emailCtrl, requestsCtrl],
       builder: (dialogCtx) => StatefulBuilder(
-        builder: (dialogCtx, update) => AlertDialog(
-          title: const Text('New Reservation'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: nameCtrl,
-                  decoration: const InputDecoration(labelText: 'Guest Name *'),
-                ),
-                TextField(
-                  controller: partyCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Party Size *'),
-                ),
-                TextField(
-                  controller: phoneCtrl,
-                  keyboardType: TextInputType.phone,
-                  decoration: const InputDecoration(labelText: 'Phone'),
-                ),
-                TextField(
-                  controller: emailCtrl,
-                  keyboardType: TextInputType.emailAddress,
-                  decoration: const InputDecoration(labelText: 'Email'),
-                ),
-                TextField(
-                  controller: requestsCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Special Requests',
+        builder: (dialogCtx, update) => PopScope(
+          canPop: !saving,
+          child: AlertDialog(
+            title: const Text('New Reservation'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: nameCtrl,
+                    decoration:
+                        const InputDecoration(labelText: 'Guest Name *'),
                   ),
-                ),
-                ListTile(
-                  title: const Text('Date and time'),
-                  subtitle: Text(
-                    VenueTimezone.formatWallDate(reservationTime),
+                  TextField(
+                    controller: partyCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration:
+                        const InputDecoration(labelText: 'Party Size *'),
                   ),
-                  trailing: Text(
-                    VenueTimezone.formatWallTime(reservationTime),
+                  TextField(
+                    controller: phoneCtrl,
+                    keyboardType: TextInputType.phone,
+                    decoration: const InputDecoration(labelText: 'Phone'),
                   ),
-                  onTap: saving
-                      ? null
-                      : () async {
-                          final picked = await pickVenueDateTime(
-                            dialogCtx,
-                            initial: reservationTime,
-                            nowWall: clock.now,
-                          );
-                          if (picked == null || !dialogCtx.mounted) return;
-                          update(() => reservationTime = picked);
-                        },
-                ),
-                if (validationError != null)
-                  Text(
-                    validationError!,
-                    style: TextStyle(
-                      color: Theme.of(dialogCtx).colorScheme.error,
+                  TextField(
+                    controller: emailCtrl,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: const InputDecoration(labelText: 'Email'),
+                  ),
+                  TextField(
+                    controller: requestsCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Special Requests',
                     ),
                   ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: saving ? null : () => Navigator.of(dialogCtx).pop(),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              onPressed: saving
-                  ? null
-                  : () async {
-                      final name = nameCtrl.text.trim();
-                      final party = int.tryParse(partyCtrl.text.trim());
-                      final reservationUtc =
-                          clock.instantOrNull(reservationTime);
-                      if (reservationUtc == null) {
-                        update(() {
-                          validationError =
-                              "That time doesn't exist on this date because clocks go forward. Choose another time.";
-                        });
-                        return;
-                      }
-                      if (name.isEmpty ||
-                          party == null ||
-                          party < 1 ||
-                          reservationUtc.isBefore(DateTime.now().toUtc())) {
-                        update(() {
-                          validationError =
-                              'Enter a guest, a valid party size, and a future time.';
-                        });
-                        return;
-                      }
-                      update(() {
-                        saving = true;
-                        validationError = null;
-                      });
-                      try {
-                        await ref
-                            .read(guestsReservationsRepositoryProvider)
-                            .createReservation(
-                              requestId: requestId,
-                              venueId: venueId,
-                              guestName: name,
-                              partySize: party,
-                              guestPhone: phoneCtrl.text.trim().isEmpty
-                                  ? null
-                                  : phoneCtrl.text.trim(),
-                              guestEmail: emailCtrl.text.trim().isEmpty
-                                  ? null
-                                  : emailCtrl.text.trim(),
-                              specialRequests: requestsCtrl.text.trim().isEmpty
-                                  ? null
-                                  : requestsCtrl.text.trim(),
-                              reservationTime: reservationUtc,
+                  ListTile(
+                    title: const Text('Date and time'),
+                    subtitle: Text(
+                      VenueTimezone.formatWallDate(reservationTime),
+                    ),
+                    trailing: Text(
+                      VenueTimezone.formatWallTime(reservationTime),
+                    ),
+                    onTap: saving
+                        ? null
+                        : () async {
+                            final picked = await pickVenueDateTime(
+                              dialogCtx,
+                              initial: reservationTime,
+                              nowWall: clock.now,
                             );
-                        if (dialogCtx.mounted) {
-                          Navigator.of(dialogCtx).pop();
-                          ref.invalidate(reservationsListProvider);
-                        }
-                      } catch (error) {
-                        if (dialogCtx.mounted) {
+                            if (picked == null || !dialogCtx.mounted) return;
+                            update(() => reservationTime = picked);
+                          },
+                  ),
+                  if (validationError != null)
+                    Text(
+                      validationError!,
+                      style: TextStyle(
+                        color: Theme.of(dialogCtx).colorScheme.error,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: saving ? null : () => Navigator.of(dialogCtx).pop(),
+                child: const Text('Cancel'),
+              ),
+              ElevatedButton(
+                onPressed: saving
+                    ? null
+                    : () async {
+                        final name = nameCtrl.text.trim();
+                        final party = int.tryParse(partyCtrl.text.trim());
+                        final reservationUtc =
+                            clock.instantOrNull(reservationTime);
+                        if (reservationUtc == null) {
                           update(() {
-                            validationError = _reservationWriteErrorMessage(
-                              error,
-                              fallback:
-                                  'Could not create reservation. Please try again.',
-                            );
+                            validationError =
+                                "That time doesn't exist on this date because clocks go forward. Choose another time.";
                           });
+                          return;
                         }
-                      } finally {
-                        if (dialogCtx.mounted) {
-                          update(() => saving = false);
+                        if (name.isEmpty ||
+                            party == null ||
+                            party < 1 ||
+                            reservationUtc.isBefore(DateTime.now().toUtc())) {
+                          update(() {
+                            validationError =
+                                'Enter a guest, a valid party size, and a future time.';
+                          });
+                          return;
                         }
-                      }
-                    },
-              child: Text(saving ? 'Creating…' : 'Create'),
-            ),
-          ],
+                        update(() {
+                          saving = true;
+                          validationError = null;
+                        });
+                        try {
+                          await container
+                              .read(guestsReservationsRepositoryProvider)
+                              .createReservation(
+                                requestId: requestId,
+                                venueId: venueId,
+                                guestName: name,
+                                partySize: party,
+                                guestPhone: phoneCtrl.text.trim().isEmpty
+                                    ? null
+                                    : phoneCtrl.text.trim(),
+                                guestEmail: emailCtrl.text.trim().isEmpty
+                                    ? null
+                                    : emailCtrl.text.trim(),
+                                specialRequests:
+                                    requestsCtrl.text.trim().isEmpty
+                                        ? null
+                                        : requestsCtrl.text.trim(),
+                                reservationTime: reservationUtc,
+                              );
+                          container.invalidate(reservationsListProvider);
+                          if (dialogCtx.mounted) Navigator.of(dialogCtx).pop();
+                        } catch (error) {
+                          if (dialogCtx.mounted) {
+                            update(() {
+                              validationError = _reservationWriteErrorMessage(
+                                error,
+                                fallback:
+                                    'Could not create reservation. Please try again.',
+                              );
+                            });
+                          }
+                        } finally {
+                          if (dialogCtx.mounted) {
+                            update(() => saving = false);
+                          }
+                        }
+                      },
+                child: Text(saving ? 'Creating…' : 'Create'),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -571,6 +577,36 @@ class _ReservationListTile extends StatelessWidget {
       default:
         return Tone.warning;
     }
+  }
+
+  Future<void> _confirmCancel(BuildContext context) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Cancel ${reservation.guestName}?'),
+        content: Text(
+          reservation.beoId == null
+              ? 'Party of ${reservation.partySize} at '
+                  '${VenueClock(timezone).formatDateTime(reservation.reservationTime)}. '
+                  'Any table held for them is freed.'
+              : 'This is a private event. Cancelling it here cancels its event order too, and '
+                  'frees the time and tables held for it.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Keep it'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(
+              reservation.beoId == null ? 'Cancel reservation' : 'Cancel event',
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) await onStatusChanged('cancelled');
   }
 
   @override
@@ -636,6 +672,8 @@ class _ReservationListTile extends StatelessWidget {
             onSelected: (value) {
               if (value == 'assign') {
                 onAssign?.call();
+              } else if (value == 'cancelled') {
+                unawaited(_confirmCancel(context));
               } else {
                 unawaited(onStatusChanged(value));
               }
@@ -651,6 +689,13 @@ class _ReservationListTile extends StatelessWidget {
                 const PopupMenuItem(
                   value: 'completed',
                   child: Text('Complete'),
+                ),
+              // Undoes a tap on the wrong booking. An event follows its event order instead.
+              if (reservation.beoId == null &&
+                  reservation.status != 'confirmed')
+                const PopupMenuItem(
+                  value: 'confirmed',
+                  child: Text('Back to confirmed'),
                 ),
               if (reservation.status != 'cancelled')
                 const PopupMenuItem(value: 'cancelled', child: Text('Cancel')),

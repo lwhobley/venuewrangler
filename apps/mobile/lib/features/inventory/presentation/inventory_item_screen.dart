@@ -90,8 +90,8 @@ class InventoryItemScreen extends ConsumerWidget {
                     runSpacing: 8,
                     children: [
                       OutlinedButton.icon(
-                        onPressed: () => Navigator.push(
-                          context,
+                        onPressed: () =>
+                            Navigator.of(context, rootNavigator: true).push(
                           MaterialPageRoute<String>(
                             builder: (_) => InventoryItemEditor(
                               scope: scope,
@@ -124,20 +124,23 @@ class InventoryItemScreen extends ConsumerWidget {
                             )) {
                               return;
                             }
+                            if (!context.mounted) return;
+                            // The screen may be closed before the answer arrives.
+                            final container = ProviderScope.containerOf(
+                              context,
+                              listen: false,
+                            );
+                            final messenger = ScaffoldMessenger.of(context);
                             try {
                               assertInventoryScope(ref, scope, userId);
                               await ref
                                   .read(inventoryRepositoryProvider)
                                   .deleteItem(item.id);
-                              refreshInventory(ref, scope);
+                              refreshInventoryIn(container, scope);
                             } catch (e) {
-                              if (context.mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(inventoryError(e)),
-                                  ),
-                                );
-                              }
+                              messenger.showSnackBar(
+                                SnackBar(content: Text(inventoryError(e))),
+                              );
                             }
                           },
                           child: const Text('Make inactive'),
@@ -300,211 +303,214 @@ class _ItemEditorState extends ConsumerState<InventoryItemEditor> {
   @override
   Widget build(BuildContext context) {
     final data = ref.watch(inventorySnapshotProvider(widget.scope));
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          widget.item == null ? 'Add inventory item' : 'Edit inventory item',
+    return PopScope(
+      canPop: !busy,
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(
+            widget.item == null ? 'Add inventory item' : 'Edit inventory item',
+          ),
         ),
-      ),
-      body: data.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (_, __) => InventoryLoadError(
-          retry: () => refreshInventory(ref, widget.scope),
-        ),
-        data: (s) => Align(
-          alignment: Alignment.topCenter,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 760),
-            child: Form(
-              key: form,
-              child: ListView(
-                padding: const EdgeInsets.all(20),
-                children: [
-                  Text(
-                    'What are we counting?',
-                    style: Theme.of(context).textTheme.headlineSmall,
-                  ),
-                  const SizedBox(height: 16),
-                  TextFormField(
-                    controller: name,
-                    decoration: const InputDecoration(
-                      labelText: 'Item name',
-                      hintText: 'Tito’s Vodka',
+        body: data.when(
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (_, __) => InventoryLoadError(
+            retry: () => refreshInventory(ref, widget.scope),
+          ),
+          data: (s) => Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 760),
+              child: Form(
+                key: form,
+                child: ListView(
+                  padding: const EdgeInsets.all(20),
+                  children: [
+                    Text(
+                      'What are we counting?',
+                      style: Theme.of(context).textTheme.headlineSmall,
                     ),
-                    validator: (v) => v == null || v.trim().isEmpty
-                        ? 'Enter an item name'
-                        : null,
-                  ),
-                  const SizedBox(height: 16),
-                  DropdownButtonFormField<String>(
-                    initialValue: category,
-                    isExpanded: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Category',
-                    ),
-                    items: [
-                      const DropdownMenuItem<String>(
-                        value: null,
-                        child: Text('Uncategorized'),
-                      ),
-                      for (final c in s.categories.where(
-                        (c) => c.active || c.id == category,
-                      ))
-                        DropdownMenuItem(
-                          value: c.id,
-                          child: Text('${c.group} • ${c.name}'),
-                        ),
-                    ],
-                    onChanged: (v) => setState(() {
-                      category = v;
-                      subcategory = null;
-                    }),
-                  ),
-                  const SizedBox(height: 16),
-                  DropdownButtonFormField<String>(
-                    key: ValueKey('subcategory:$category'),
-                    initialValue: subcategory,
-                    isExpanded: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Subcategory (optional)',
-                    ),
-                    items: [
-                      const DropdownMenuItem<String>(
-                        value: null,
-                        child: Text('None'),
-                      ),
-                      for (final c in s.subcategories.where(
-                        (c) =>
-                            c.parentId == category &&
-                            (c.active || c.id == subcategory),
-                      ))
-                        DropdownMenuItem(
-                          value: c.id,
-                          child: Text(c.name),
-                        ),
-                    ],
-                    onChanged: (v) => setState(() => subcategory = v),
-                  ),
-                  inventoryHeading(context, 'Size and count unit'),
-                  const Text(
-                    'Size describes one container. Quantities use the count unit; no case/bottle conversions are applied.',
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: inventoryNumberField(
-                          size,
-                          'Size amount (optional)',
-                          optional: true,
-                          positive: true,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: DropdownButtonFormField<String>(
-                          initialValue: sizeUnit,
-                          decoration: const InputDecoration(
-                            labelText: 'Size unit',
-                          ),
-                          items: [
-                            const DropdownMenuItem<String>(
-                              value: null,
-                              child: Text('None'),
-                            ),
-                            for (final u in inventorySizeUnits)
-                              DropdownMenuItem(
-                                value: u,
-                                child: Text(u),
-                              ),
-                          ],
-                          validator: (v) =>
-                              size.text.trim().isNotEmpty && v == null
-                                  ? 'Choose a size unit'
-                                  : size.text.trim().isEmpty && v != null
-                                      ? 'Enter the size amount'
-                                      : null,
-                          onChanged: (v) => setState(() => sizeUnit = v),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  DropdownButtonFormField<String>(
-                    initialValue: countUnit,
-                    decoration: const InputDecoration(
-                      labelText: 'Count unit',
-                    ),
-                    items: [
-                      for (final u in inventoryCountUnits)
-                        DropdownMenuItem(value: u, child: Text(u)),
-                    ],
-                    onChanged: (v) => setState(() => countUnit = v ?? 'Each'),
-                  ),
-                  if (countUnit == 'Custom') ...[
                     const SizedBox(height: 16),
                     TextFormField(
-                      controller: custom,
+                      controller: name,
                       decoration: const InputDecoration(
-                        labelText: 'Custom count unit',
+                        labelText: 'Item name',
+                        hintText: 'Tito’s Vodka',
                       ),
                       validator: (v) => v == null || v.trim().isEmpty
-                          ? 'Name the count unit'
+                          ? 'Enter an item name'
                           : null,
                     ),
-                  ],
-                  inventoryHeading(context, 'Cost and purchasing'),
-                  inventoryNumberField(
-                    cost,
-                    'Unit cost (USD, per count unit)',
-                    optional: true,
-                    scale: 2,
-                  ),
-                  const SizedBox(height: 16),
-                  TextFormField(
-                    controller: supplier,
-                    decoration: const InputDecoration(
-                      labelText: 'Supplier (optional)',
+                    const SizedBox(height: 16),
+                    DropdownButtonFormField<String>(
+                      initialValue: category,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Category',
+                      ),
+                      items: [
+                        const DropdownMenuItem<String>(
+                          value: null,
+                          child: Text('Uncategorized'),
+                        ),
+                        for (final c in s.categories.where(
+                          (c) => c.active || c.id == category,
+                        ))
+                          DropdownMenuItem(
+                            value: c.id,
+                            child: Text('${c.group} • ${c.name}'),
+                          ),
+                      ],
+                      onChanged: (v) => setState(() {
+                        category = v;
+                        subcategory = null;
+                      }),
                     ),
-                  ),
-                  const SizedBox(height: 16),
-                  TextFormField(
-                    controller: notes,
-                    decoration: const InputDecoration(
-                      labelText: 'Notes (optional)',
+                    const SizedBox(height: 16),
+                    DropdownButtonFormField<String>(
+                      key: ValueKey('subcategory:$category'),
+                      initialValue: subcategory,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Subcategory (optional)',
+                      ),
+                      items: [
+                        const DropdownMenuItem<String>(
+                          value: null,
+                          child: Text('None'),
+                        ),
+                        for (final c in s.subcategories.where(
+                          (c) =>
+                              c.parentId == category &&
+                              (c.active || c.id == subcategory),
+                        ))
+                          DropdownMenuItem(
+                            value: c.id,
+                            child: Text(c.name),
+                          ),
+                      ],
+                      onChanged: (v) => setState(() => subcategory = v),
                     ),
-                    maxLines: 3,
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Active item'),
-                    subtitle: const Text(
-                      'Inactive items retain stock and history.',
+                    inventoryHeading(context, 'Size and count unit'),
+                    const Text(
+                      'Size describes one container. Quantities use the count unit; no case/bottle conversions are applied.',
                     ),
-                    value: active,
-                    onChanged: (v) => setState(() => active = v),
-                  ),
-                  if (error != null)
-                    Text(
-                      error!,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
+                    const SizedBox(height: 16),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: inventoryNumberField(
+                            size,
+                            'Size amount (optional)',
+                            optional: true,
+                            positive: true,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: DropdownButtonFormField<String>(
+                            initialValue: sizeUnit,
+                            decoration: const InputDecoration(
+                              labelText: 'Size unit',
+                            ),
+                            items: [
+                              const DropdownMenuItem<String>(
+                                value: null,
+                                child: Text('None'),
+                              ),
+                              for (final u in inventorySizeUnits)
+                                DropdownMenuItem(
+                                  value: u,
+                                  child: Text(u),
+                                ),
+                            ],
+                            validator: (v) =>
+                                size.text.trim().isNotEmpty && v == null
+                                    ? 'Choose a size unit'
+                                    : size.text.trim().isEmpty && v != null
+                                        ? 'Enter the size amount'
+                                        : null,
+                            onChanged: (v) => setState(() => sizeUnit = v),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    DropdownButtonFormField<String>(
+                      initialValue: countUnit,
+                      decoration: const InputDecoration(
+                        labelText: 'Count unit',
+                      ),
+                      items: [
+                        for (final u in inventoryCountUnits)
+                          DropdownMenuItem(value: u, child: Text(u)),
+                      ],
+                      onChanged: (v) => setState(() => countUnit = v ?? 'Each'),
+                    ),
+                    if (countUnit == 'Custom') ...[
+                      const SizedBox(height: 16),
+                      TextFormField(
+                        controller: custom,
+                        decoration: const InputDecoration(
+                          labelText: 'Custom count unit',
+                        ),
+                        validator: (v) => v == null || v.trim().isEmpty
+                            ? 'Name the count unit'
+                            : null,
+                      ),
+                    ],
+                    inventoryHeading(context, 'Cost and purchasing'),
+                    inventoryNumberField(
+                      cost,
+                      'Unit cost (USD, per count unit)',
+                      optional: true,
+                      scale: 2,
+                    ),
+                    const SizedBox(height: 16),
+                    TextFormField(
+                      controller: supplier,
+                      decoration: const InputDecoration(
+                        labelText: 'Supplier (optional)',
                       ),
                     ),
-                ],
+                    const SizedBox(height: 16),
+                    TextFormField(
+                      controller: notes,
+                      decoration: const InputDecoration(
+                        labelText: 'Notes (optional)',
+                      ),
+                      maxLines: 3,
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Active item'),
+                      subtitle: const Text(
+                        'Inactive items retain stock and history.',
+                      ),
+                      value: active,
+                      onChanged: (v) => setState(() => active = v),
+                    ),
+                    if (error != null)
+                      Text(
+                        error!,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
           ),
         ),
-      ),
-      bottomNavigationBar: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: FilledButton(
-            onPressed: busy ? null : _save,
-            child: Text(busy ? 'Saving…' : 'Save item'),
+        bottomNavigationBar: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: FilledButton(
+              onPressed: busy ? null : _save,
+              child: Text(busy ? 'Saving…' : 'Save item'),
+            ),
           ),
         ),
       ),
@@ -602,94 +608,97 @@ class _LocationState extends ConsumerState<_LocationSheet> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-        title: Text(
-          widget.stock == null ? 'Add stock location' : 'Set location par',
-        ),
-        content: SizedBox(
-          width: 480,
-          child: Form(
-            key: form,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(widget.item.name),
-                const SizedBox(height: 16),
-                DropdownButtonFormField<String>(
-                  initialValue: area,
-                  isExpanded: true,
-                  decoration: const InputDecoration(labelText: 'Area'),
-                  items: [
-                    for (final a
-                        in widget.snapshot.areas.where((a) => a.active))
-                      DropdownMenuItem(value: a.id, child: Text(a.name)),
-                  ],
-                  validator: (v) => v == null ? 'Choose an area' : null,
-                  onChanged: widget.stock != null || busy
-                      ? null
-                      : (v) => setState(() {
-                            area = v;
-                            subArea = null;
-                          }),
-                ),
-                const SizedBox(height: 16),
-                DropdownButtonFormField<String>(
-                  key: ValueKey('sub-area:$area'),
-                  initialValue: subArea,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Sub-area (optional)',
+  Widget build(BuildContext context) => PopScope(
+        canPop: !busy,
+        child: AlertDialog(
+          title: Text(
+            widget.stock == null ? 'Add stock location' : 'Set location par',
+          ),
+          content: SizedBox(
+            width: 480,
+            child: Form(
+              key: form,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(widget.item.name),
+                  const SizedBox(height: 16),
+                  DropdownButtonFormField<String>(
+                    initialValue: area,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Area'),
+                    items: [
+                      for (final a
+                          in widget.snapshot.areas.where((a) => a.active))
+                        DropdownMenuItem(value: a.id, child: Text(a.name)),
+                    ],
+                    validator: (v) => v == null ? 'Choose an area' : null,
+                    onChanged: widget.stock != null || busy
+                        ? null
+                        : (v) => setState(() {
+                              area = v;
+                              subArea = null;
+                            }),
                   ),
-                  items: [
-                    const DropdownMenuItem<String>(
-                      value: null,
-                      child: Text('Whole area'),
+                  const SizedBox(height: 16),
+                  DropdownButtonFormField<String>(
+                    key: ValueKey('sub-area:$area'),
+                    initialValue: subArea,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Sub-area (optional)',
                     ),
-                    for (final a in widget.snapshot.subAreas
-                        .where((a) => a.active && a.parentId == area))
-                      DropdownMenuItem(value: a.id, child: Text(a.name)),
-                  ],
-                  onChanged: widget.stock != null || busy
-                      ? null
-                      : (v) => setState(() => subArea = v),
-                ),
-                const SizedBox(height: 16),
-                inventoryNumberField(
-                  par,
-                  'Par level (optional)',
-                  optional: true,
-                ),
-                if (widget.stock == null)
-                  const Padding(
-                    padding: EdgeInsets.only(top: 12),
-                    child: Text(
-                      'A new location starts at zero. Receive or count stock to record its opening quantity.',
-                    ),
+                    items: [
+                      const DropdownMenuItem<String>(
+                        value: null,
+                        child: Text('Whole area'),
+                      ),
+                      for (final a in widget.snapshot.subAreas
+                          .where((a) => a.active && a.parentId == area))
+                        DropdownMenuItem(value: a.id, child: Text(a.name)),
+                    ],
+                    onChanged: widget.stock != null || busy
+                        ? null
+                        : (v) => setState(() => subArea = v),
                   ),
-                if (error != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: Text(
-                      error!,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
+                  const SizedBox(height: 16),
+                  inventoryNumberField(
+                    par,
+                    'Par level (optional)',
+                    optional: true,
+                  ),
+                  if (widget.stock == null)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 12),
+                      child: Text(
+                        'A new location starts at zero. Receive or count stock to record its opening quantity.',
                       ),
                     ),
-                  ),
-              ],
+                  if (error != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: Text(
+                        error!,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
+          actions: [
+            TextButton(
+              onPressed: busy ? null : () => Navigator.pop(context),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: busy ? null : _save,
+              child: Text(busy ? 'Saving…' : 'Save location'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: busy ? null : () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: busy ? null : _save,
-            child: Text(busy ? 'Saving…' : 'Save location'),
-          ),
-        ],
       );
   Future<void> _save() async {
     if (!form.currentState!.validate()) return;

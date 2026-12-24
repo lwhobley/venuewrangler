@@ -244,65 +244,68 @@ class _MetadataState extends ConsumerState<_MetadataEditor> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-        title: Text(
-            '${widget.id == null ? 'Add' : 'Edit'} ${switch (widget.table) {
-          'inventory_areas' => 'area',
-          'inventory_sub_areas' => 'sub-area',
-          'inventory_categories' => 'category',
-          _ => 'subcategory'
-        }}'),
-        content: SizedBox(
-          width: 440,
-          child: Form(
-            key: form,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextFormField(
-                  controller: name,
-                  maxLength: 100,
-                  decoration: const InputDecoration(labelText: 'Name'),
-                  validator: (v) =>
-                      v == null || v.trim().isEmpty ? 'Enter a name' : null,
-                ),
-                if (widget.table == 'inventory_categories')
-                  DropdownButtonFormField<String>(
-                    initialValue: group,
-                    decoration: const InputDecoration(labelText: 'Group'),
-                    items: [
-                      for (final g in inventoryGroups.skip(1))
-                        DropdownMenuItem(value: g, child: Text(g)),
-                    ],
-                    onChanged: (v) => setState(() => group = v ?? 'Beverage'),
+  Widget build(BuildContext context) => PopScope(
+        canPop: !busy,
+        child: AlertDialog(
+          title: Text(
+              '${widget.id == null ? 'Add' : 'Edit'} ${switch (widget.table) {
+            'inventory_areas' => 'area',
+            'inventory_sub_areas' => 'sub-area',
+            'inventory_categories' => 'category',
+            _ => 'subcategory'
+          }}'),
+          content: SizedBox(
+            width: 440,
+            child: Form(
+              key: form,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextFormField(
+                    controller: name,
+                    maxLength: 100,
+                    decoration: const InputDecoration(labelText: 'Name'),
+                    validator: (v) =>
+                        v == null || v.trim().isEmpty ? 'Enter a name' : null,
                   ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Active'),
-                  value: active,
-                  onChanged: (v) => setState(() => active = v),
-                ),
-                if (error != null)
-                  Text(
-                    error!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
+                  if (widget.table == 'inventory_categories')
+                    DropdownButtonFormField<String>(
+                      initialValue: group,
+                      decoration: const InputDecoration(labelText: 'Group'),
+                      items: [
+                        for (final g in inventoryGroups.skip(1))
+                          DropdownMenuItem(value: g, child: Text(g)),
+                      ],
+                      onChanged: (v) => setState(() => group = v ?? 'Beverage'),
                     ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Active'),
+                    value: active,
+                    onChanged: (v) => setState(() => active = v),
                   ),
-              ],
+                  if (error != null)
+                    Text(
+                      error!,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
+          actions: [
+            TextButton(
+              onPressed: busy ? null : () => Navigator.pop(context),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: busy ? null : _save,
+              child: Text(busy ? 'Saving…' : 'Save'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: busy ? null : () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: busy ? null : _save,
-            child: Text(busy ? 'Saving…' : 'Save'),
-          ),
-        ],
       );
   Future<void> _save() async {
     if (!form.currentState!.validate()) return;

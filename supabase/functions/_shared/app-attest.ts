@@ -11,6 +11,8 @@
 // (SubtleCrypto) instead of a third-party ASN.1/X.509 library — same approach already used in
 // this codebase for RS256 JWT signing (google-auth.ts) and AES-GCM/HMAC (crypto.ts).
 
+import { p256, p384, p521 } from "@noble/curves/nist";
+
 import { decodeCbor, type CborValue } from "./cbor.ts";
 import { parseDerNode, parseDerChildren, derSlice, derFullSlice, decodeOid, derIntegerToUnsignedBytes } from "./der.ts";
 
@@ -65,7 +67,7 @@ export interface ParsedCertificate {
   tbsCertificateRaw: Uint8Array;
   signatureAlgorithmOid: string;
   signatureRaw: Uint8Array; // the BIT STRING content: a DER ECDSA-Sig-Value (r, s)
-  subjectPublicKeyInfoRaw: Uint8Array; // full SPKI DER, for crypto.subtle.importKey("spki", ...)
+  subjectPublicKeyInfoRaw: Uint8Array; // full SPKI DER
   publicKeyPointRaw: Uint8Array; // just the EC point bytes inside the SPKI's BIT STRING
   curveOid: string;
   subjectCommonName: string | null;
@@ -74,10 +76,10 @@ export interface ParsedCertificate {
   extensions: Map<string, Uint8Array>; // OID -> extnValue content bytes
 }
 
-const CURVE_OID_TO_WEBCRYPTO: Record<string, { namedCurve: string; hash: string; order: number }> = {
-  "1.2.840.10045.3.1.7": { namedCurve: "P-256", hash: "SHA-256", order: 32 }, // prime256v1
-  "1.3.132.0.34": { namedCurve: "P-384", hash: "SHA-384", order: 48 }, // secp384r1
-  "1.3.132.0.35": { namedCurve: "P-521", hash: "SHA-512", order: 66 }, // secp521r1
+const CURVES: Record<string, { curve: typeof p256; order: number }> = {
+  "1.2.840.10045.3.1.7": { curve: p256, order: 32 }, // prime256v1
+  "1.3.132.0.34": { curve: p384, order: 48 }, // secp384r1
+  "1.3.132.0.35": { curve: p521, order: 66 }, // secp521r1
 };
 
 function parseAsn1Time(bytes: Uint8Array, isGeneralized: boolean): Date {
@@ -220,28 +222,27 @@ export async function verifyCertificateSignature(
   issuerPublicKeySpki: Uint8Array,
   issuerCurveOid: string,
 ): Promise<boolean> {
-  const curveInfo = CURVE_OID_TO_WEBCRYPTO[issuerCurveOid];
+  const curveInfo = CURVES[issuerCurveOid];
   if (!curveInfo) {
     throw new Error(`app-attest: unsupported issuer curve OID ${issuerCurveOid}`);
   }
   const signatureHash = hashForSignatureAlgorithm(cert.signatureAlgorithmOid);
 
-  const publicKey = await crypto.subtle.importKey(
-    "spki",
-    issuerPublicKeySpki as BufferSource,
-    { name: "ECDSA", namedCurve: curveInfo.namedCurve },
-    false,
-    ["verify"],
-  );
-
-  const rawSignature = derSignatureToRaw(cert.signatureRaw, curveInfo.order);
-
-  return crypto.subtle.verify(
-    { name: "ECDSA", hash: signatureHash },
-    publicKey,
-    rawSignature as BufferSource,
-    cert.tbsCertificateRaw as BufferSource,
-  );
+  // Not crypto.subtle.verify: the Edge runtime's version throws "Not implemented" for a P-384 key
+  // with SHA-256, which is how Apple signs these certificates.
+  const digest = await crypto.subtle.digest(signatureHash, cert.tbsCertificateRaw as BufferSource);
+  // An EC SPKI ends with the uncompressed public point.
+  const point = issuerPublicKeySpki.slice(-(curveInfo.order * 2 + 1));
+  try {
+    return curveInfo.curve.verify(
+      derSignatureToRaw(cert.signatureRaw, curveInfo.order),
+      new Uint8Array(digest),
+      point,
+      { lowS: false, prehash: false },
+    );
+  } catch {
+    return false; // Not a point on the curve, or a malformed signature.
+  }
 }
 
 export interface AppAttestVerificationResult {

@@ -85,9 +85,7 @@ class _MfaChallengeScreenState extends ConsumerState<MfaChallengeScreen> {
           IconButton(
             icon: const Icon(Icons.logout),
             tooltip: 'Sign out',
-            onPressed: () => signOutAndClearScopedData(
-              ProviderScope.containerOf(context, listen: false),
-            ),
+            onPressed: () => confirmAndSignOut(context),
           ),
         ],
       ),

@@ -59,9 +59,9 @@ Semi-annual full disaster-recovery exercises (rebuilding a new Supabase project 
 
 ### B. Bad database migration or data corruption
 1. Stop making further changes. If PITR is not enabled, the recovery point is the last nightly backup (up to 24 hours of data lost).
-2. Create a new Supabase project. Apply `supabase/migrations` in order, or restore the latest decrypted dump into it (`pg_restore --no-owner`), following the same steps as the restore drill workflow.
+2. Follow "Restoring for real" in `docs/production-operations.md`: a new Supabase project restored from the latest dump. Applying the migrations instead would bring back no data. The dump does not contain the scheduled jobs, Vault entries, migration history, Edge Functions or their secrets, so those steps are part of the restore.
 3. Verify row counts and sign-in in the new project.
-4. Point the app at the new project by updating the Supabase URL and anon key in `FLUTTER_PRODUCTION_ENV_JSON` and Codemagic and shipping a new release, and update the Content-Security-Policy host in `site/_worker.js`. Re-set Edge Function secrets in the new project and re-register provider webhooks (Stripe, POS, OAuth redirect URLs).
+4. Point the app at it, as described there, and ship a new release.
 5. Mobile clients already in the field still point at the old project until updated. **This is the slowest step and is not rehearsed.**
 
 ### C. Supabase regional or provider outage

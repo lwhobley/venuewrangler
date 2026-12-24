@@ -208,7 +208,7 @@ class IncidentListScreen extends ConsumerWidget {
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
+              onPressed: () => Navigator.of(context).maybePop(false),
               child: const Text('Cancel'),
             ),
             DialogSaveButton(

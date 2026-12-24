@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -40,11 +42,59 @@ const _months = [
 
 /// Home tab: today at a glance, the way into shift mode, and one-tap jumps to the places
 /// people go most. Everything else lives under the More tab.
-class DashboardScreen extends ConsumerWidget {
+class DashboardScreen extends ConsumerStatefulWidget {
   const DashboardScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<DashboardScreen> createState() => _DashboardScreenState();
+}
+
+class _DashboardScreenState extends ConsumerState<DashboardScreen> {
+  late final AppLifecycleListener _lifecycle;
+  late final Timer _ticker;
+  late DateTime _shown = _hour();
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(onResume: _reload);
+    // The tab stays open for days: the date, greeting and counts have to keep up.
+    _ticker = Timer.periodic(const Duration(seconds: 30), (_) {
+      final hour = _hour();
+      if (hour == _shown) return;
+      final newDay = hour.day != _shown.day;
+      _shown = hour;
+      newDay ? _reload() : setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _ticker.cancel();
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  DateTime _hour() {
+    final now = ref.read(venueClockProvider).now;
+    return DateTime.utc(now.year, now.month, now.day, now.hour);
+  }
+
+  void _reload() {
+    if (!mounted) return;
+    final venueId = ref.read(activeVenueProvider)?.id;
+    if (venueId != null) {
+      ref
+        ..invalidate(tasksForVenueProvider(venueId))
+        ..invalidate(shiftsForVenueProvider(venueId))
+        ..invalidate(eventsForVenueProvider(venueId))
+        ..invalidate(inventoryForVenueProvider(venueId));
+    }
+    setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final activeVenue = ref.watch(activeVenueProvider);
 
     if (activeVenue == null) {

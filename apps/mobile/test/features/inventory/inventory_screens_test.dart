@@ -579,6 +579,79 @@ void main() {
     expect(find.text('Confirm receive'), findsNothing);
   });
 
+  testWidgets('a tab cannot be tapped while a count is open, so it asks first',
+      (tester) async {
+    var moreTaps = 0;
+    await tester.pumpWidget(
+      app(
+        Scaffold(
+          body: Navigator(
+            onGenerateRoute: (_) => MaterialPageRoute<void>(
+              builder: (_) => const InventoryListScreen(),
+            ),
+          ),
+          bottomNavigationBar:
+              TextButton(onPressed: () => moreTaps++, child: const Text('Tab')),
+        ),
+        CountingRepository(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Counts').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithIcon(ListTile, Icons.chevron_right).first);
+    await tester.pumpAndSettle();
+    expect(find.text('Physical count'), findsOneWidget);
+    expect(find.text('Tab').hitTestable(), findsNothing);
+
+    await tester.enterText(find.byType(TextField).first, '5');
+    await tester.pump();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Leave unsaved count?'), findsOneWidget);
+    expect(moreTaps, 0);
+  });
+
+  testWidgets('stock cannot be dismissed while it is being saved',
+      (tester) async {
+    final pending = Completer<void>();
+    final repo = ImportTestRepository()..result = () => pending.future;
+    await tester.pumpWidget(
+      app(
+        Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showInventoryAction(
+                context,
+                scope,
+                snapshot,
+                snapshot.stock.single,
+                'RECEIVE',
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+        repo,
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextFormField, 'Quantity'), '2');
+    await tester.tap(find.text('Confirm receive'));
+    await tester.pump();
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(AlertDialog), findsOneWidget);
+
+    pending.completeError(TimeoutException('Response lost'));
+    await tester.pumpAndSettle();
+    expect(find.text('Confirm receive'), findsOneWidget);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+  });
+
   testWidgets('invalid count input stays visible without calling repository',
       (tester) async {
     final repo = InventoryTestRepository();

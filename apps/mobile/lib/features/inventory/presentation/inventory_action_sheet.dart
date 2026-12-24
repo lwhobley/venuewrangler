@@ -85,124 +85,132 @@ class _ActionState extends ConsumerState<_ActionSheet> {
               p.quantity != null,
         )
         .toList();
-    return AlertDialog(
-      title: Text(
-        switch (widget.action) {
-          'RECEIVE' => 'Receive stock',
-          'TRANSFER' => 'Transfer stock',
-          'WASTE' => 'Record waste',
-          'COUNT' => 'Count location',
-          _ => 'Adjust stock',
-        },
-      ),
-      content: SizedBox(
-        width: 480,
-        child: SingleChildScrollView(
-          child: Form(
-            key: form,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(item.name, style: Theme.of(context).textTheme.titleLarge),
-                Text(
-                  '${item.sizeLabel}\n${widget.snapshot.location(widget.stock)}',
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  'Current: ${widget.stock.quantity ?? 'Unknown'} ${item.displayUnit}',
-                ),
-                const SizedBox(height: 16),
-                inventoryNumberField(
-                  quantity,
-                  widget.action == 'ADJUSTMENT' || widget.action == 'COUNT'
-                      ? 'New quantity'
-                      : 'Quantity',
-                  positive: !{'COUNT', 'ADJUSTMENT'}.contains(widget.action),
-                ),
-                if (widget.action == 'TRANSFER') ...[
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<String>(
-                    initialValue: destination,
-                    isExpanded: true,
-                    decoration: const InputDecoration(labelText: 'To location'),
-                    items: [
-                      for (final p in destinations)
-                        DropdownMenuItem(
-                          value: p.id,
-                          child: Text(widget.snapshot.location(p)),
-                        ),
-                    ],
-                    validator: (v) => v == null ? 'Choose a destination' : null,
-                    onChanged:
-                        busy ? null : (v) => setState(() => destination = v),
+    return PopScope(
+      canPop: !busy,
+      child: AlertDialog(
+        title: Text(
+          switch (widget.action) {
+            'RECEIVE' => 'Receive stock',
+            'TRANSFER' => 'Transfer stock',
+            'WASTE' => 'Record waste',
+            'COUNT' => 'Count location',
+            _ => 'Adjust stock',
+          },
+        ),
+        content: SizedBox(
+          width: 480,
+          child: SingleChildScrollView(
+            child: Form(
+              key: form,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    item.name,
+                    style: Theme.of(context).textTheme.titleLarge,
                   ),
-                  if (destinations.isEmpty)
-                    const Text(
-                      'Add another location for this item before transferring.',
-                    ),
-                ],
-                if (widget.action == 'WASTE') ...[
+                  Text(
+                    '${item.sizeLabel}\n${widget.snapshot.location(widget.stock)}',
+                  ),
                   const SizedBox(height: 12),
-                  DropdownButtonFormField<String>(
-                    initialValue: wasteReason,
+                  Text(
+                    'Current: ${widget.stock.quantity ?? 'Unknown'} ${item.displayUnit}',
+                  ),
+                  const SizedBox(height: 16),
+                  inventoryNumberField(
+                    quantity,
+                    widget.action == 'ADJUSTMENT' || widget.action == 'COUNT'
+                        ? 'New quantity'
+                        : 'Quantity',
+                    positive: !{'COUNT', 'ADJUSTMENT'}.contains(widget.action),
+                  ),
+                  if (widget.action == 'TRANSFER') ...[
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String>(
+                      initialValue: destination,
+                      isExpanded: true,
+                      decoration:
+                          const InputDecoration(labelText: 'To location'),
+                      items: [
+                        for (final p in destinations)
+                          DropdownMenuItem(
+                            value: p.id,
+                            child: Text(widget.snapshot.location(p)),
+                          ),
+                      ],
+                      validator: (v) =>
+                          v == null ? 'Choose a destination' : null,
+                      onChanged:
+                          busy ? null : (v) => setState(() => destination = v),
+                    ),
+                    if (destinations.isEmpty)
+                      const Text(
+                        'Add another location for this item before transferring.',
+                      ),
+                  ],
+                  if (widget.action == 'WASTE') ...[
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String>(
+                      initialValue: wasteReason,
+                      decoration: const InputDecoration(
+                        labelText: 'Waste reason',
+                      ),
+                      items: [
+                        for (final r in inventoryWasteReasons)
+                          DropdownMenuItem(value: r, child: Text(r)),
+                      ],
+                      validator: (v) => v == null ? 'Choose a reason' : null,
+                      onChanged: (v) => setState(() => wasteReason = v),
+                    ),
+                  ],
+                  if (widget.action == 'ADJUSTMENT' ||
+                      wasteReason == 'Other') ...[
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: reason,
+                      decoration: const InputDecoration(labelText: 'Reason'),
+                      validator: (v) => v == null || v.trim().isEmpty
+                          ? 'A reason is required'
+                          : null,
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: notes,
                     decoration: const InputDecoration(
-                      labelText: 'Waste reason',
+                      labelText: 'Notes (optional)',
                     ),
-                    items: [
-                      for (final r in inventoryWasteReasons)
-                        DropdownMenuItem(value: r, child: Text(r)),
-                    ],
-                    validator: (v) => v == null ? 'Choose a reason' : null,
-                    onChanged: (v) => setState(() => wasteReason = v),
+                    maxLines: 2,
                   ),
-                ],
-                if (widget.action == 'ADJUSTMENT' ||
-                    wasteReason == 'Other') ...[
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    controller: reason,
-                    decoration: const InputDecoration(labelText: 'Reason'),
-                    validator: (v) => v == null || v.trim().isEmpty
-                        ? 'A reason is required'
-                        : null,
-                  ),
-                ],
-                const SizedBox(height: 12),
-                TextField(
-                  controller: notes,
-                  decoration: const InputDecoration(
-                    labelText: 'Notes (optional)',
-                  ),
-                  maxLines: 2,
-                ),
-                if (error != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: Text(
-                      error!,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
+                  if (error != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: Text(
+                        error!,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: busy ? null : () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: busy ? null : _save,
-          child: Text(
-            busy ? 'Saving…' : 'Confirm ${widget.action.toLowerCase()}',
+        actions: [
+          TextButton(
+            onPressed: busy ? null : () => Navigator.pop(context),
+            child: const Text('Cancel'),
           ),
-        ),
-      ],
+          FilledButton(
+            onPressed: busy ? null : _save,
+            child: Text(
+              busy ? 'Saving…' : 'Confirm ${widget.action.toLowerCase()}',
+            ),
+          ),
+        ],
+      ),
     );
   }
 

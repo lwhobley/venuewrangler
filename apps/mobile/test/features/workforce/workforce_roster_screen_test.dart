@@ -59,6 +59,42 @@ class _Workforce implements WorkforceRepository {
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }
 
+class _PinWorkforce extends _Workforce {
+  _PinWorkforce()
+      : super(const [
+          RosterMember(
+            userId: 'server',
+            role: 'staff',
+            displayName: 'Sam Server',
+          ),
+        ]);
+
+  bool offline = true;
+  int resets = 0;
+
+  @override
+  Future<List<StaffPinStatus>> fetchStaffPinStatus(String venueId) async =>
+      offline
+          ? throw Exception('Failed host lookup')
+          : const [
+              StaffPinStatus(
+                userId: 'server',
+                hasPin: true,
+                isLocked: false,
+                isEligible: true,
+              ),
+            ];
+
+  @override
+  Future<String> resetStaffLoginPin({
+    required String venueId,
+    required String userId,
+  }) async {
+    resets++;
+    return '1234';
+  }
+}
+
 /// Counts photo loads: the roster must make one for the venue, not one per person.
 class _Profiles implements EmployeeProfilesRepository {
   _Profiles([this.photos = const {}]);
@@ -316,5 +352,41 @@ void main() {
       find.textContaining('Set up an authenticator app in'),
       findsOneWidget,
     );
+  });
+
+  testWidgets('a PIN is not issued until the current one is known',
+      (tester) async {
+    tester.view.physicalSize = const Size(900, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final workforce = _PinWorkforce();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          activeVenueProvider.overrideWith((ref) => venue),
+          currentUserIdProvider.overrideWithValue('boss'),
+          myVenueRoleProvider.overrideWith((ref) async => 'venue_manager'),
+          workforceRepositoryProvider.overrideWithValue(workforce),
+          employeeProfilesRepositoryProvider.overrideWithValue(_Profiles()),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const WorkforceRosterScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sam Server'));
+    await tester.pumpAndSettle();
+    expect(find.text('Could not check their PIN'), findsOneWidget);
+    expect(find.text('Issue 4-digit PIN'), findsNothing);
+
+    workforce.offline = false;
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Reset 4-digit PIN'));
+    await tester.pumpAndSettle();
+    expect(find.text('Reset login PIN?'), findsOneWidget);
+    expect(workforce.resets, 0);
   });
 }

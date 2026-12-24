@@ -12,6 +12,7 @@ import '../../../core/widgets/show_dialog_disposing.dart';
 import '../../../core/widgets/tab_shortcuts.dart';
 import '../../ai/application/ai_providers.dart';
 import '../../ai/domain/ai_models.dart';
+import '../data/schedules_repository.dart' show SwapChanged;
 import '../../availability/application/availability_check.dart';
 import '../../availability/application/availability_providers.dart';
 import '../../venues/application/venue_clock.dart';
@@ -308,7 +309,7 @@ class ScheduleListScreen extends ConsumerWidget {
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
+              onPressed: () => Navigator.of(context).maybePop(false),
               child: const Text('Cancel'),
             ),
             // The form stays open until the shift is saved, so a retry sends the same id and
@@ -814,6 +815,18 @@ class _SwapTile extends ConsumerWidget {
     );
   }
 
+  void _showChanged(BuildContext context, ProviderContainer container) {
+    container.invalidate(shiftSwapsForVenueProvider(swap.venueId));
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'This swap changed since you opened it. Check who is taking it now.',
+        ),
+      ),
+    );
+  }
+
   Future<void> _approve(
     BuildContext context,
     WidgetRef ref,
@@ -822,13 +835,17 @@ class _SwapTile extends ConsumerWidget {
     final container = ProviderScope.containerOf(context, listen: false);
     if (!_busySwapIds.add(swap.id)) return;
     try {
-      await container.read(schedulesRepositoryProvider).approveSwap(swap.id);
+      await container
+          .read(schedulesRepositoryProvider)
+          .approveSwap(swap.id, claimedBy: swap.acceptedBy!);
       container.invalidate(shiftSwapsForVenueProvider(swap.venueId));
       container.invalidate(shiftsForVenueProvider(swap.venueId));
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Approved. The shift is now $taker\'s.')),
       );
+    } on SwapChanged {
+      _showChanged(context, container);
     } on PostgrestException catch (error) {
       if (!context.mounted) return;
       final message = error.code == '23P01'
@@ -860,7 +877,9 @@ class _SwapTile extends ConsumerWidget {
     final container = ProviderScope.containerOf(context, listen: false);
     if (!_busySwapIds.add(swap.id)) return;
     try {
-      await container.read(schedulesRepositoryProvider).reopenSwap(swap.id);
+      await container
+          .read(schedulesRepositoryProvider)
+          .reopenSwap(swap.id, claimedBy: swap.acceptedBy!);
       container.invalidate(shiftSwapsForVenueProvider(swap.venueId));
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -872,6 +891,8 @@ class _SwapTile extends ConsumerWidget {
           ),
         ),
       );
+    } on SwapChanged {
+      _showChanged(context, container);
     } catch (_) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(

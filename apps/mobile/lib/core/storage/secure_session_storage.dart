@@ -43,6 +43,7 @@ class SecureSessionStorage {
       'theme_mode',
       'app_attest.device_id',
       'app_attest.key_id',
+      'app_attest.attested_for',
       pendingPushTokenRevocationStorageKey,
       pushInstallationSecretStorageKey,
       offlineMutationQueueStorageKey,

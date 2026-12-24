@@ -33,7 +33,8 @@ event orders), contracts, and a pipeline forecast — to Supabase + Flutter.
   - RPCs: `crm_pipeline_forecast`, `crm_source_roi`, `crm_stale_leads` (read-only aggregates,
     legacy's STAGE_PROBABILITY weights copied verbatim), `convert_beo_to_contract` (idempotent —
     a second call on an already-converted BEO returns the existing contract rather than
-    duplicating it, matching legacy's explicit double-click fix).
+    duplicating it, matching legacy's explicit double-click fix). A draft contract follows later
+    changes to its BEO until it is sent.
 - **RLS**: manager-tier only (`venue_manager`/`organization_owner`/`organization_admin`) on
   every table, matching legacy's `canManageVenue` gate on every CRM endpoint including reads —
   staff/supervisor get nothing, not even a read policy.

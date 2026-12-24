@@ -56,11 +56,33 @@ Not used by the current product and not to be listed: AWS S3, Google Cloud Run/C
 
 **One-time setup the operator must do.**
 1. Generate an age key pair offline (`age-keygen`). Store the identity offline in two places.
-2. Create GitHub environments `production-backups` and `backup-restore-drill` (required reviewer on the latter). Put these in `production-backups`: `SUPABASE_PRODUCTION_DB_URL` (secret), `R2_BACKUP_ACCESS_KEY_ID`, `R2_BACKUP_SECRET_ACCESS_KEY` (secrets), `BACKUP_AGE_RECIPIENT` (public key; secret or variable), and the variables `SUPABASE_PRODUCTION_PROJECT_REF`, `R2_ACCOUNT_ID`, `R2_BACKUP_BUCKET`, optionally `R2_JURISDICTION`. Put these in `backup-restore-drill`: `BACKUP_AGE_IDENTITY` (secret), `R2_RESTORE_ACCESS_KEY_ID`, `R2_RESTORE_SECRET_ACCESS_KEY` (an R2 **read-only** token on the bucket), and the variables `R2_ACCOUNT_ID`, `R2_BACKUP_BUCKET`, `R2_JURISDICTION`.
+2. Create GitHub environments `production-backups` and `backup-restore-drill` (required reviewer on the latter). Put these in `production-backups`: `SUPABASE_PRODUCTION_DB_URL` (secret), `R2_BACKUP_ACCESS_KEY_ID`, `R2_BACKUP_SECRET_ACCESS_KEY`, `SUPABASE_STORAGE_S3_ACCESS_KEY_ID`, `SUPABASE_STORAGE_S3_SECRET_ACCESS_KEY` (secrets; the last two come from Supabase, Storage settings, S3 access keys), `BACKUP_AGE_RECIPIENT` (public key; secret or variable), and the variables `SUPABASE_PRODUCTION_PROJECT_REF`, `SUPABASE_STORAGE_S3_REGION`, `R2_ACCOUNT_ID`, `R2_BACKUP_BUCKET`, optionally `R2_JURISDICTION`. Put these in `backup-restore-drill`: `BACKUP_AGE_IDENTITY` (secret), `R2_RESTORE_ACCESS_KEY_ID`, `R2_RESTORE_SECRET_ACCESS_KEY` (an R2 **read-only** token on the bucket), and the variables `R2_ACCOUNT_ID`, `R2_BACKUP_BUCKET`, `R2_JURISDICTION`.
 3. On the R2 bucket: add a lifecycle rule deleting `database-backups/` after 30 days and `storage-changes/` after 30 days (never on `storage-mirror/`), and enable **bucket lock** (a retention rule on `database-backups/` for at least 30 days, and versioning if available) so a leaked token cannot delete or overwrite backups. Cloudflare R2 tokens are not write-only (the backup job also needs read for its size check), so immutability must come from bucket lock, not from the token. Use a token scoped to this one bucket.
 4. Run `Supabase Database Backup` manually, confirm a `.dump.gz.age` object appears, then run `Supabase Restore Drill` and keep the passing run.
 
-**Restoring for real.** Create a new Supabase project, apply `supabase/migrations`, or restore the decrypted dump into it with `pg_restore --no-owner`; verify Auth and application data there before pointing the app at it. The app's Supabase URL/anon key (`FLUTTER_PRODUCTION_ENV_JSON`, Codemagic) and the host in the `/app` CSP (`site/_worker.js`) must change together. Never store a database password in this repository. To restore a Storage bucket, `rclone copy` from `storage-mirror/<bucket>/`.
+**Restoring for real.** The dump is the only copy of the data: applying `supabase/migrations` to a new project gives an empty app. These steps have not been rehearsed on a hosted project; the monthly drill covers step 2 only.
+
+1. Create a new Supabase project and enable the extensions `pg_cron`, `pg_net` and Vault. Do **not** apply the migrations.
+2. Decrypt the newest dump (below) and restore it: `pg_restore --no-owner --dbname "$NEW_DB_URL" dump`. `schema "public" already exists` and similar messages about objects Supabase creates itself are expected; anything else is not. Check that `organizations`, `venues`, `memberships` and `auth.users` have rows.
+3. The dump has no migration history. Record every file in `supabase/migrations` as applied (`supabase migration repair --status applied <version>…`) so the next one does not start from the beginning.
+4. Create the Vault entries, which are not in the dump. Each `_url` is the matching Edge Function in the **new** project, and each `_secret` is the same value as that function's secret in step 6: `push_dispatch_url`/`_secret`, `account_deletion_dispatch_url`/`_secret`, `storage_deletion_dispatch_url`/`_secret`, `toast_sync_dispatch_url`/`_secret`.
+5. Recreate the scheduled jobs, which are not in the dump either:
+
+   ```sql
+   select cron.schedule('account-deletion-sweep', '*/10 * * * *', 'select app_hidden.sweep_account_deletion_jobs(25);');
+   select cron.schedule('floor-promote-due-holds', '* * * * *', 'select app_hidden.promote_due_floor_holds();');
+   select cron.schedule('oauth-pending-cleanup', '*/30 * * * *', 'select app_hidden.cleanup_oauth_pending_connections();');
+   select cron.schedule('retention-cleanup', '17 6 * * *', 'select app_hidden.run_retention_cleanup();');
+   select cron.schedule('storage-deletion-worker', '*/10 * * * *', 'select * from app_hidden.process_storage_deletion_batch(25);');
+   select cron.schedule('toast-hourly-sync', '7 * * * *', 'select app_hidden.dispatch_toast_syncs();');
+   ```
+
+6. Deploy every Edge Function in `supabase/functions` and set their secrets again. Keep the same encryption keys, or the stored Toast and payroll connections cannot be read.
+7. Restore the Storage files: `rclone copy` from `storage-mirror/<bucket>/` for each bucket.
+8. Redo the Auth settings in `docs/security/hosted-auth-settings.md`, and register the new webhook and redirect URLs with Stripe, Toast and the payroll providers.
+9. Point the app at the new project: the Supabase URL and anon key (`FLUTTER_PRODUCTION_ENV_JSON`, Codemagic) and the host in the `/app` CSP (`site/_worker.js`) must change together. Phones keep using the old project until they get the new build.
+
+Never store a database password in this repository.
 
 Decryption: `age --decrypt -i identity.txt -o dump.gz file.dump.gz.age && gunzip dump.gz`.
 
@@ -112,7 +134,7 @@ Platform flags live in the single row of `app_hidden.platform_settings`; change 
 | `TIME_CLOCK_REQUIRE_ATTESTED` | Flutter `--dart-define` (production build) | false | `true` makes the app fail closed instead of writing a punch directly when the function is unreachable. |
 | `POS_WEBHOOK_ALLOW_LEGACY_SECRET` | Edge Function secret (`toast-pos`) | unset (off) | Opt-out. When `true`, the function also accepts the legacy `X-Venue-Webhook-Secret` header. By default only signed Toast webhooks are accepted. |
 | `CORS_ALLOWED_ORIGINS` | Edge Function secret | see the function code | Allowlist of browser origins the Edge Functions answer with CORS headers. Requests from other origins get no CORS grant. |
-| Auth redirect allowlist | Supabase dashboard | n/a | `https://venuewrangler.com/reset-password` for iOS/web; `venuewrangler://reset-password` for Android only, until `site/.well-known/assetlinks.json` has the real fingerprint. See `docs/security/hosted-auth-settings.md` section 5. |
+| Auth redirect allowlist | Supabase dashboard | n/a | `https://venuewrangler.com/app/**` for sign-up emails; `https://venuewrangler.com/reset-password` for iOS/web; `venuewrangler://reset-password` for Android only, until `site/.well-known/assetlinks.json` has the real fingerprint. See `docs/security/hosted-auth-settings.md` section 5. |
 
 **`require_mfa_for_admin_actions`.** Owners and admins must enrol TOTP in the app before this is turned on; otherwise they cannot change roles, edit wages, manage billing, or connect payroll. Enable with `update app_hidden.platform_settings set require_mfa_for_admin_actions = true;`.
 

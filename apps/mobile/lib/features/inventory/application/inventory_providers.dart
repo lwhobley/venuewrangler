@@ -31,6 +31,12 @@ final inventoryItemHistoryProvider = FutureProvider.autoDispose
   return ref.watch(inventoryRepositoryProvider).fetchItemHistory(id);
 });
 
+/// [refreshInventory] for work that may outlast its widget, whose `ref` can no longer be used.
+void refreshInventoryIn(ProviderContainer container, InventoryScope scope) {
+  container.invalidate(inventorySnapshotProvider(scope));
+  container.invalidate(inventoryForVenueProvider(scope.venueId));
+}
+
 void refreshInventory(WidgetRef ref, InventoryScope scope) {
   ref.invalidate(inventorySnapshotProvider(scope));
   ref.invalidate(inventoryForVenueProvider(scope.venueId));

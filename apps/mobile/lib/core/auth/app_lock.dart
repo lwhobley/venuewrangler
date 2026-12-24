@@ -250,7 +250,7 @@ final appLockInitialStateProvider =
 
 /// Signs the person out after too many wrong PINs or "Forgot PIN". Overridable in tests.
 final appLockSignOutProvider = Provider<Future<void> Function()>(
-  (ref) => () => signOutAndClearScopedData(ref.container),
+  (ref) => () => signOutAndClearScopedData(ref.container, discardUnsent: false),
 );
 
 enum AppUnlockResult { unlocked, wrongPin, signedOut, signOutFailed }

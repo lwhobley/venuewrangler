@@ -48,7 +48,9 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
     this._store,
     this._handlers, {
     String? Function()? currentUserId,
+    bool storeIsShared = kIsWeb,
   })  : _currentUserId = currentUserId,
+        _storeIsShared = storeIsShared,
         super(const OfflineQueueState()) {
     _loaded = _load();
   }
@@ -56,11 +58,22 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
   final OfflineQueueStore _store;
   final Map<String, MutationHandler> _handlers;
   final String? Function()? _currentUserId;
+
+  /// Whether other controllers write to the same store (browser tabs). Where none do, an entry
+  /// missing from the store was lost, not sent, so the copy held here is kept.
+  final bool _storeIsShared;
   late final Future<void> _loaded;
   bool _flushing = false;
   bool _flushRequested = false;
   String? _nextFlushUserId;
   int _queueGeneration = 0;
+
+  // On the web every tab has its own controller over the same stored queue, and each save
+  // replaces the whole of it. These tell apart what another tab added (never seen here) and
+  // what another tab finished with (saved here once, and since gone from the store).
+  final _known = <String>{};
+  Set<String> _stored = const {};
+  bool _loadFailed = false;
 
   // Every write to the store goes through this chain so two overlapping writes (an enqueue
   // landing while flush() is saving) can never finish out of order and persist a stale list.
@@ -77,17 +90,31 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
       loaded = await _store.loadAll();
     } catch (error) {
       // A corrupt or unreadable queue must never wedge offline writes for the whole session.
+      // The stored entries are read again before anything is saved over them.
       debugPrint('Offline queue could not be read; starting empty: $error');
+      _loadFailed = true;
       loaded = const [];
     }
+    _stored = {for (final m in loaded) m.id};
+    if (_adopt(loaded)) {
+      try {
+        await _persist();
+      } catch (error) {
+        debugPrint('Offline queue could not be re-saved after load: $error');
+      }
+    }
+  }
+
+  /// Takes stored entries into this controller's queue. Returns whether they must be saved
+  /// again because some were dropped or became conflicts.
+  bool _adopt(List<PendingMutation> stored) {
+    _known.addAll(stored.map((m) => m.id));
     // When auth is wired, legacy rows without a userId never flush or prune by owner.
     // Drop them once on upgrade so they cannot linger in encrypted storage. Controllers
     // without a current-user callback (unit tests) keep null-owner rows as before.
-    final droppedOrphans =
-        _currentUserId != null && loaded.any((m) => m.userId == null);
-    if (droppedOrphans) {
-      loaded = loaded.where((m) => m.userId != null).toList(growable: false);
-    }
+    final loaded = _currentUserId == null
+        ? stored
+        : stored.where((m) => m.userId != null).toList(growable: false);
     final conflicts = <PendingMutation>[];
     final pending = <PendingMutation>[];
     for (final m in loaded) {
@@ -103,21 +130,14 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
         pending.add(m);
       }
     }
-    state = state.copyWith(
-      pending: pending,
-      conflicts: conflicts,
+    state = OfflineQueueState(
+      pending: [...pending, ...state.pending],
+      conflicts: [...conflicts, ...state.conflicts],
     );
-    final needsRewrite = droppedOrphans ||
+    return loaded.length != stored.length ||
         loaded.any(
           (m) => m.attemptCount >= kMaxMutationAttempts && !m.isConflict,
         );
-    if (needsRewrite) {
-      try {
-        await _persist();
-      } catch (error) {
-        debugPrint('Offline queue could not be re-saved after load: $error');
-      }
-    }
   }
 
   /// [supersede] lets a feature keep one queued change per record. It is called with each
@@ -154,19 +174,73 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
         merged ??= replacement;
       }
     }
-    state = state.copyWith(pending: [...kept, merged ?? stamped]);
+    final queued = merged ?? stamped;
+    _known.add(queued.id);
+    state = state.copyWith(pending: [...kept, queued]);
     await _persist();
   }
 
-  Future<void> _persist() {
+  /// Saves the queue. Entries another tab added are kept, except those of [dropUserId].
+  Future<void> _persist({String? dropUserId}) {
     // Conflicts are persisted alongside pending so they survive an app restart; _load() splits
     // them back apart via isConflict.
-    final write = _writeChain.then(
-      (_) => _store.saveAll([...state.pending, ...state.conflicts]),
-    );
+    final write = _writeChain.then((_) async {
+      final others = await _reconcile();
+      final entries = [
+        for (final m in others)
+          if (dropUserId == null || m.userId != dropUserId) m,
+        ...state.pending,
+        ...state.conflicts,
+      ];
+      await _store.saveAll(entries);
+      _stored = {for (final m in entries) m.id};
+    });
     // A failed write must not wedge every later one; the caller still sees its own error.
     _writeChain = write.then((_) {}, onError: (_) {});
     return write;
+  }
+
+  /// Rereads the store: drops entries another tab has finished with, so they are neither sent
+  /// again nor saved back, and returns the ones another tab added. Only runs inside
+  /// [_writeChain], so no save of this controller's own can be in progress.
+  Future<List<PendingMutation>> _reconcile() async {
+    final List<PendingMutation> stored;
+    try {
+      stored = await _store.loadAll();
+    } catch (error) {
+      debugPrint('Offline queue could not be reread: $error');
+      return const [];
+    }
+    if (!mounted) return const [];
+    final ids = {for (final m in stored) m.id};
+    bool gone(PendingMutation m) =>
+        _storeIsShared && _stored.contains(m.id) && !ids.contains(m.id);
+    if (state.pending.any(gone) || state.conflicts.any(gone)) {
+      state = OfflineQueueState(
+        pending: state.pending.where((m) => !gone(m)).toList(growable: false),
+        conflicts:
+            state.conflicts.where((m) => !gone(m)).toList(growable: false),
+      );
+    }
+    return [
+      for (final m in stored)
+        if (!_known.contains(m.id)) m,
+    ];
+  }
+
+  /// Brings this controller up to date before sending anything.
+  Future<void> _refresh() {
+    final refresh = _writeChain.then((_) async {
+      final others = await _reconcile();
+      // The first read failed, so what looks like another tab's work may be this device's own.
+      if (_loadFailed && others.isNotEmpty && mounted) {
+        _loadFailed = false;
+        _stored = {..._stored, for (final m in others) m.id};
+        _adopt(others);
+      }
+    });
+    _writeChain = refresh.then((_) {}, onError: (_) {});
+    return refresh;
   }
 
   /// Sign-out: removes the signed-out user's pending writes and conflicts, and any legacy
@@ -188,7 +262,7 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
       conflicts:
           state.conflicts.where((m) => !shouldDrop(m)).toList(growable: false),
     );
-    await _persist();
+    await _persist(dropUserId: signedOut);
   }
 
   /// Discards one entry. Only the user who owns it may do so: another person on the same device
@@ -245,6 +319,7 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
 
   Future<void> _flushOnce(String? effectiveUserId) async {
     await _loaded;
+    await _refresh();
     if (!mounted) return;
     // Outcomes are recorded by id and applied to the queue as it is *after* the loop, not
     // to the list this loop started from: handlers are awaited, and anything enqueued (or
@@ -310,6 +385,8 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
           }
       }
     }
+
+    if (settled.isEmpty && retried.isEmpty) return;
 
     // Runs even when the user or the queue generation changed mid-flush: whatever the server
     // already applied must be removed now, or the next flush would replay it. Ids that a
