@@ -27,7 +27,7 @@ report listed as unported (`crm`, `documents`, `observability`).
 
 ## Server-side pieces this depends on
 
-- `supabase/migrations/20261003003000_documents_schema.sql` — the `documents` table, its
+- `supabase/migrations/20261003043737_documents_schema.sql` — the `documents` table, its
   category-aware RLS, and the `staff-documents` Storage bucket's tightened policies (no more
   direct client INSERT — that was a real gap in the Phase 3 scaffolding, since the bucket
   existed with a generic "any venue member can upload" policy that would have let a client skip

@@ -1,11 +1,13 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/network/paged_rows.dart';
+import '../../../core/network/watch_rows.dart';
 import '../domain/checklist_item_check.dart';
 import '../domain/checklist_template.dart';
 import '../domain/item_result.dart';
 
 /// As with the other Phase 2 repositories, RLS is the actual authority (see
-/// supabase/migrations/20261002020000_checklists_schema.sql) — this class does not duplicate
+/// supabase/migrations/20261002154143_checklists_schema.sql) — this class does not duplicate
 /// role checks.
 abstract interface class ChecklistsRepository {
   Future<List<ChecklistTemplate>> fetchTemplatesForVenue(String venueId);
@@ -24,6 +26,7 @@ abstract interface class ChecklistsRepository {
     required String completionId,
     required String templateId,
     required List<ItemResult> itemResults,
+    String? businessDate,
     String? notes,
   });
 
@@ -31,10 +34,11 @@ abstract interface class ChecklistsRepository {
   /// currently recorded under. Closing work after midnight counts toward the night before.
   Future<String> fetchBusinessDate(String templateId);
 
-  /// Live checks for [businessDate] across every venue the user belongs to (RLS scopes
-  /// them); filter by template on the client. Updates as anyone at the venue ticks or
-  /// unticks an item.
-  Stream<List<ChecklistItemCheck>> streamChecks(String businessDate);
+  /// All visible checks for one template and business day.
+  Stream<List<ChecklistItemCheck>> streamChecks(
+    String templateId,
+    String businessDate,
+  );
 
   /// Ticks or unticks one item for today, for everyone (shared checklist) or for the caller
   /// only (per-person checklist). Idempotent.
@@ -55,11 +59,15 @@ class SupabaseChecklistsRepository implements ChecklistsRepository {
 
   @override
   Future<List<ChecklistTemplate>> fetchTemplatesForVenue(String venueId) async {
-    final rows = await _client
-        .from('checklist_templates')
-        .select()
-        .eq('venue_id', venueId)
-        .order('title');
+    final rows = await fetchAllRows(
+      (from, to) => _client
+          .from('checklist_templates')
+          .select()
+          .eq('venue_id', venueId)
+          .order('title')
+          .order('id')
+          .range(from, to),
+    );
 
     return rows.map(ChecklistTemplate.fromJson).toList(growable: false);
   }
@@ -68,11 +76,15 @@ class SupabaseChecklistsRepository implements ChecklistsRepository {
   Future<List<ChecklistTemplateItem>> fetchItemsForTemplate(
     String templateId,
   ) async {
-    final rows = await _client
-        .from('checklist_template_items')
-        .select()
-        .eq('template_id', templateId)
-        .order('position');
+    final rows = await fetchAllRows(
+      (from, to) => _client
+          .from('checklist_template_items')
+          .select()
+          .eq('template_id', templateId)
+          .order('position')
+          .order('id')
+          .range(from, to),
+    );
 
     return rows.map(ChecklistTemplateItem.fromJson).toList(growable: false);
   }
@@ -82,12 +94,14 @@ class SupabaseChecklistsRepository implements ChecklistsRepository {
     required String completionId,
     required String templateId,
     required List<ItemResult> itemResults,
+    String? businessDate,
     String? notes,
   }) async {
     try {
       await _client.from('checklist_completions').insert({
         'id': completionId,
         'template_id': templateId,
+        if (businessDate != null) 'business_date': businessDate,
         'item_results': itemResults.map((r) => r.toJson()).toList(),
         if (notes != null) 'notes': notes,
       });
@@ -109,12 +123,28 @@ class SupabaseChecklistsRepository implements ChecklistsRepository {
   }
 
   @override
-  Stream<List<ChecklistItemCheck>> streamChecks(String businessDate) {
-    return _client
-        .from('checklist_item_checks')
-        .stream(primaryKey: ['id'])
-        .eq('business_date', businessDate)
-        .map((rows) => rows.map(ChecklistItemCheck.fromJson).toList());
+  Stream<List<ChecklistItemCheck>> streamChecks(
+    String templateId,
+    String businessDate,
+  ) {
+    return watchRows(
+      _client,
+      table: 'checklist_item_checks',
+      column: 'template_id',
+      value: templateId,
+      load: () async {
+        final rows = await fetchAllRows(
+          (from, to) => _client
+              .from('checklist_item_checks')
+              .select()
+              .eq('template_id', templateId)
+              .eq('business_date', businessDate)
+              .order('id')
+              .range(from, to),
+        );
+        return rows.map(ChecklistItemCheck.fromJson).toList();
+      },
+    );
   }
 
   @override

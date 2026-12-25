@@ -5,7 +5,7 @@ event orders), contracts, and a pipeline forecast — to Supabase + Flutter.
 
 ## Architecture
 
-- **Database** (`supabase/migrations/20261003002000_crm_schema.sql`):
+- **Database** (`supabase/migrations/20261003005913_crm_schema.sql`):
   - `public.crm_leads`: venue-scoped, a 9-value status enum (new/contacted/.../won/lost/...),
     soft-deletable, assignable to a venue member. A trigger logs every status change to
     `crm_activity_log` automatically, so the audit trail can't be skipped by writing around the

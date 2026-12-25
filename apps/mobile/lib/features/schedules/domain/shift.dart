@@ -42,6 +42,9 @@ class Shift {
   final DateTime endTime;
   final ShiftStatus status;
 
+  bool canSwap(DateTime now) =>
+      status == ShiftStatus.scheduled && !hasEnded(now);
+
   bool hasEnded(DateTime now) => !endTime.isAfter(now);
 
   Shift copyWith({

@@ -159,12 +159,14 @@ class InventoryCountLine {
         size = j['size_label'] as String?,
         previous = j['previous_quantity']?.toString(),
         counted = j['counted_quantity']?.toString(),
+        revision = j['edit_revision'] as int? ?? 0,
         cost = j['unit_cost_snapshot']?.toString(),
         variance = j['variance_quantity']?.toString(),
         varianceValue = j['variance_value']?.toString(),
         itemId = j['inventory_item_id'] as String?,
         bottles = BottleCount.fromJson(j['bottle_detail']);
   final String id, name, location, unit;
+  final int revision;
   final String? size, previous, counted, cost, variance, varianceValue, itemId;
 
   /// How [counted] was reached, when it was counted bottle by bottle.

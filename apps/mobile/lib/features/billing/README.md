@@ -1,7 +1,7 @@
 # features/billing
 
 App subscription status (no Stripe secret material ever reaches this app), backed by
-`supabase/migrations/20261002130000_subscriptions_schema.sql` and
+`supabase/migrations/20261002182117_subscriptions_schema.sql` and
 `supabase/functions/stripe-create-checkout`, `stripe-create-portal`, `stripe-webhook`. Stripe
 is used only for this platform app-subscription — there is no Stripe Connect / connected-account
 flow anywhere in this app. BEO deposits are not collected through Stripe (see

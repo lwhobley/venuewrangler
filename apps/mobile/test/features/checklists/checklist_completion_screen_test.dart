@@ -33,6 +33,10 @@ class _FakeChecklistsRepository implements ChecklistsRepository {
 
   final List<ChecklistTemplateItem> items;
   List<ItemResult>? lastSubmittedResults;
+  String date = '2026-12-09';
+  String? submittedDay;
+  Completer<void>? write;
+  bool missEvent = false;
   bool simulateOffline = false;
 
   @override
@@ -52,12 +56,14 @@ class _FakeChecklistsRepository implements ChecklistsRepository {
     required String completionId,
     required String templateId,
     required List<ItemResult> itemResults,
+    String? businessDate,
     String? notes,
   }) async {
     await submitGate?.future;
     if (simulateOffline) {
       throw const SocketException('network unreachable');
     }
+    submittedDay = businessDate;
     lastSubmittedResults = itemResults;
   }
 
@@ -83,11 +89,11 @@ class _FakeChecklistsRepository implements ChecklistsRepository {
         checkedAt: DateTime(2026, 12, 9, 21, 30),
       ),
     );
-    _push();
+    if (!missEvent) _push();
   }
 
   @override
-  Future<String> fetchBusinessDate(String templateId) async => '2026-12-09';
+  Future<String> fetchBusinessDate(String templateId) async => date;
 
   /// When set, the first read of today's checks waits for it.
   Completer<void>? checksGate;
@@ -100,7 +106,10 @@ class _FakeChecklistsRepository implements ChecklistsRepository {
       _changes.addError(const SocketException('network unreachable'));
 
   @override
-  Stream<List<ChecklistItemCheck>> streamChecks(String businessDate) async* {
+  Stream<List<ChecklistItemCheck>> streamChecks(
+    String templateId,
+    String businessDate,
+  ) async* {
     await checksGate?.future;
     if (checksError != null) throw checksError!;
     yield List.of(checks);
@@ -113,6 +122,7 @@ class _FakeChecklistsRepository implements ChecklistsRepository {
     required String businessDate,
     required bool checked,
   }) async {
+    await write?.future;
     setCalls.add((itemId, checked));
     checks.removeWhere((c) => c.itemId == itemId);
     if (checked) {
@@ -127,7 +137,7 @@ class _FakeChecklistsRepository implements ChecklistsRepository {
         ),
       );
     }
-    _push();
+    if (!missEvent) _push();
   }
 
   @override
@@ -319,6 +329,41 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    testWidgets('a rejected check cannot enter a sign-off', (tester) async {
+      final repo = _FakeChecklistsRepository(items)..write = Completer<void>();
+      await open(tester, repo);
+      await tester.tap(find.text('Unlock door'));
+      await tester.pumpAndSettle();
+      expect(submitEnabled(tester), isFalse);
+      repo.write!.completeError(Exception('refused'));
+      await tester.pumpAndSettle();
+      expect(submitEnabled(tester), isTrue);
+      await tester.tap(submit());
+      await tester.pumpAndSettle();
+      expect(repo.lastSubmittedResults!.first.checked, isFalse);
+    });
+
+    for (final delayed in [false, true]) {
+      testWidgets('new day drops a pending check (delayed reply: $delayed)',
+          (tester) async {
+        final repo = _FakeChecklistsRepository(items)..missEvent = true;
+        if (delayed) repo.write = Completer<void>();
+        await open(tester, repo);
+        await tester.tap(find.text('Unlock door'));
+        await tester.pumpAndSettle();
+        repo.date = '2026-12-10';
+        repo.checks.clear();
+        await tester.pump(const Duration(minutes: 1));
+        await tester.pumpAndSettle();
+        repo.write?.complete();
+        await tester.pumpAndSettle();
+        await tester.tap(submit());
+        await tester.pumpAndSettle();
+        expect(repo.submittedDay, '2026-12-10');
+        expect(repo.lastSubmittedResults!.first.checked, isFalse);
+      });
+    }
+
     testWidgets('disabled while they load, then records them as ticked',
         (tester) async {
       final repo = _FakeChecklistsRepository(items)
@@ -403,6 +448,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
+    expect(store.saved.single.payload['businessDate'], '2026-12-09');
     expect(
       store.saved.map((m) => m.kind),
       [kChecklistCompletionSubmitMutationKind],

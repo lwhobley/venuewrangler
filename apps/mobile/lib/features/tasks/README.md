@@ -18,7 +18,7 @@ of silently overwriting their change, per the migration plan's hard requirement.
 
 Denied writes (e.g. a staff member trying to create a task, which only venue_manager+ may do)
 surface as a snackbar rather than a client-side role check, since
-`supabase/migrations/20261002010000_tasks_schema.sql`'s RLS policies and
+`supabase/migrations/20261002154114_tasks_schema.sql`'s RLS policies and
 `enforce_task_update_scope` trigger are the actual authority — this feature does not
 duplicate that logic.
 

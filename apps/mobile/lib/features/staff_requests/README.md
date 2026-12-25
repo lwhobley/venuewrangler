@@ -8,7 +8,7 @@ Phase 4: implemented (port of legacy `packages/api/src/modules/staff-requests/`)
 - `presentation/staff_requests_screen.dart` — Screen listing staff requests for the active venue, displaying kind and status chips, allowing staff to submit requests or cancel their own pending requests, and allowing managers to approve or deny requests with optional review notes.
 
 ### Authorization & Database Controls
-Authorization is enforced entirely at the database layer via RLS and PostgreSQL triggers in `supabase/migrations/20261002200000_staff_requests_schema.sql`:
+Authorization is enforced entirely at the database layer via RLS and PostgreSQL triggers in `supabase/migrations/20261002205115_staff_requests_schema.sql`:
 - **RLS**: Venue members can insert requests and view their own requests. Venue managers and organization admins can view and review all requests in their venue.
 - **`prepare_staff_request_insert` trigger**: Derives `organization_id` from `venue_id`, forces `user_id` to `auth.uid()`, forces initial status to `pending`, and validates `requested_shift_id` belongs to the venue.
 - **`enforce_staff_request_update` trigger**: Narrows update permissions so that the original requester can only transition a pending request to `cancelled`, and only a manager can transition a pending request to `approved` or `denied`.

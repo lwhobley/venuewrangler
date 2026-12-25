@@ -466,7 +466,7 @@ class _CreateStaffRequestDialogState
                         const <Shift>[];
                     final choices = shifts.where(
                       (shift) =>
-                          shift.status != ShiftStatus.cancelled &&
+                          shift.status == ShiftStatus.scheduled &&
                           shift.startTime.isAfter(DateTime.now()) &&
                           (_kind == StaffRequestKind.addShift
                               ? shift.staffId == null

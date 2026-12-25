@@ -46,7 +46,7 @@ This is the loop that built every feature in Phases 1–3. Follow it in order, e
    - **Column-level secrets**: if a table holds something a row-visible user must never read
      (an OAuth token, a webhook secret), don't rely on RLS alone — RLS is row-granular only.
      Use `revoke all ... from authenticated; grant select (col, col, ...) to authenticated;`
-     the way `supabase/migrations/20261002140000_payroll_connections_schema.sql` does for
+     the way `supabase/migrations/20261002182919_payroll_connections_schema.sql` does for
      `payroll_connections.encrypted_access_token`. This matters directly for `pos` (webhook
      secrets), `reservations`/`guests` (webhook secrets), `documents` (if any scan result
      token is stored).
@@ -165,7 +165,7 @@ before `notifications` for the table, but the alerting half waits on it.
 
 ### `documents`
 Prisma model `VenueDocument`. Needs Supabase Storage (a new private bucket, policies following
-the exact pattern in `supabase/migrations/20261002040000_storage_buckets.sql`). **Decision
+the exact pattern in `supabase/migrations/20261002154223_storage_buckets.sql`). **Decision
 needed before porting**: the legacy code streams every upload to a live ClamAV daemon over raw
 TCP and rejects infected files before accepting them (`document-malware-scanner.service.ts`).
 There is no equivalent running in this environment. Options: (a) stand up a ClamAV instance

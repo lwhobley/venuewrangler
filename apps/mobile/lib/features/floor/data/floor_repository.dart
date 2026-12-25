@@ -1,4 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../../core/network/paged_rows.dart';
+import '../../../core/network/watch_rows.dart';
 import '../domain/editor_table.dart';
 import '../domain/floor_plan.dart';
 import '../domain/floor_table.dart';
@@ -58,11 +60,15 @@ class SupabaseFloorRepository implements FloorRepository {
 
   @override
   Future<List<FloorPlan>> getFloorPlans({required String venueId}) async {
-    final response = await _client
-        .from('floor_plans')
-        .select()
-        .eq('venue_id', venueId)
-        .order('name', ascending: true);
+    final response = await fetchAllRows(
+      (from, to) => _client
+          .from('floor_plans')
+          .select()
+          .eq('venue_id', venueId)
+          .order('name', ascending: true)
+          .order('id')
+          .range(from, to),
+    );
 
     return (response as List<dynamic>)
         .map((row) => FloorPlan.fromJson(row as Map<String, dynamic>))
@@ -71,11 +77,15 @@ class SupabaseFloorRepository implements FloorRepository {
 
   @override
   Future<List<FloorTable>> getFloorTables({required String floorPlanId}) async {
-    final response = await _client
-        .from('floor_tables')
-        .select()
-        .eq('floor_plan_id', floorPlanId)
-        .order('label', ascending: true);
+    final response = await fetchAllRows(
+      (from, to) => _client
+          .from('floor_tables')
+          .select()
+          .eq('floor_plan_id', floorPlanId)
+          .order('label', ascending: true)
+          .order('id')
+          .range(from, to),
+    );
 
     return (response as List<dynamic>)
         .map((row) => FloorTable.fromJson(row as Map<String, dynamic>))
@@ -126,12 +136,24 @@ class SupabaseFloorRepository implements FloorRepository {
 
   @override
   Stream<List<FloorTable>> streamFloorTables({required String venueId}) {
-    return _client
-        .from('floor_tables')
-        .stream(primaryKey: ['id'])
-        .eq('venue_id', venueId)
-        .order('label', ascending: true)
-        .map((rows) => rows.map(FloorTable.fromJson).toList());
+    return watchRows(
+      _client,
+      table: 'floor_tables',
+      column: 'venue_id',
+      value: venueId,
+      load: () async {
+        final rows = await fetchAllRows(
+          (from, to) => _client
+              .from('floor_tables')
+              .select()
+              .eq('venue_id', venueId)
+              .order('label')
+              .order('id')
+              .range(from, to),
+        );
+        return rows.map(FloorTable.fromJson).toList();
+      },
+    );
   }
 
   @override

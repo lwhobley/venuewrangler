@@ -50,8 +50,17 @@ class _ChecklistCompletionScreenState
   final _writing = <String>{};
   bool _submitting = false;
 
-  Map<String, ChecklistItemCheck> get _live =>
-      ref.read(checklistLiveChecksProvider(widget.templateId)).valueOrNull ??
+  String? _activeDay;
+  int _generation = 0;
+
+  Map<String, ChecklistItemCheck> _live(String day) =>
+      ref
+          .read(
+            checklistLiveChecksProvider(
+              (templateId: widget.templateId, date: day),
+            ),
+          )
+          .valueOrNull ??
       const {};
 
   bool _isChecked(String itemId, Map<String, ChecklistItemCheck> live) =>
@@ -60,7 +69,13 @@ class _ChecklistCompletionScreenState
   Future<void> _toggle(String itemId, bool checked) async {
     final date = ref.read(checklistBusinessDateProvider(widget.templateId));
     final businessDate = date.valueOrNull;
-    if (_writing.contains(itemId) || date.isLoading || businessDate == null) {
+    final generation = _generation;
+    if (_submitting ||
+        _writing.contains(itemId) ||
+        date.isLoading ||
+        date.hasError ||
+        businessDate == null ||
+        businessDate != _activeDay) {
       return;
     }
     setState(() {
@@ -73,13 +88,13 @@ class _ChecklistCompletionScreenState
             businessDate: businessDate,
             checked: checked,
           );
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
       // The stream normally confirms within moments; if it already has, stop overriding.
-      if (_live.containsKey(itemId) == checked) {
+      if (_live(businessDate).containsKey(itemId) == checked) {
         setState(() => _pending.remove(itemId));
       }
     } on PostgrestException catch (error) {
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
       if (isEditConflict(error.code)) {
         ref.invalidate(checklistBusinessDateProvider(widget.templateId));
         setState(() => _pending.clear());
@@ -92,9 +107,11 @@ class _ChecklistCompletionScreenState
         _showToggleFailure(itemId);
       }
     } catch (_) {
-      if (mounted) _showToggleFailure(itemId);
+      if (mounted && generation == _generation) _showToggleFailure(itemId);
     } finally {
-      if (mounted) setState(() => _writing.remove(itemId));
+      if (mounted && generation == _generation) {
+        setState(() => _writing.remove(itemId));
+      }
     }
   }
 
@@ -126,25 +143,40 @@ class _ChecklistCompletionScreenState
   Widget build(BuildContext context) {
     final itemsAsync =
         ref.watch(checklistItemsForTemplateProvider(widget.templateId));
-    final liveAsync = ref.watch(checklistLiveChecksProvider(widget.templateId));
-    final live = liveAsync.valueOrNull ?? const <String, ChecklistItemCheck>{};
-    // Until today's checks have arrived every item reads as unticked, so a submission would
-    // record finished work as not done. A connection lost after that keeps the last known
-    // checks and can still be submitted (and queued). A failed or running business-day lookup
-    // means the checks on hand may be yesterday's.
     final dateAsync =
         ref.watch(checklistBusinessDateProvider(widget.templateId));
-    final checksLoading = liveAsync.isLoading || dateAsync.isLoading;
-    final checksReady =
-        liveAsync.hasValue && !checksLoading && !dateAsync.hasError;
-    ref.listen(checklistLiveChecksProvider(widget.templateId), (_, next) {
-      final checks = next.valueOrNull;
-      if (checks == null || _pending.isEmpty) return;
-      setState(
-        () =>
-            _pending.removeWhere((id, want) => checks.containsKey(id) == want),
-      );
-    });
+    final day = dateAsync.valueOrNull;
+    // Never carry an optimistic check or a late write across a business day.
+    if (day != _activeDay) {
+      _activeDay = day;
+      _generation++;
+      _pending.clear();
+      _writing.clear();
+    }
+    final provider = day == null
+        ? null
+        : checklistLiveChecksProvider(
+            (templateId: widget.templateId, date: day),
+          );
+    final liveAsync = provider == null ? null : ref.watch(provider);
+    final live = liveAsync?.valueOrNull ?? const <String, ChecklistItemCheck>{};
+    final checksLoading =
+        dateAsync.isLoading || (liveAsync?.isLoading ?? false);
+    // Keep a known snapshot usable offline, but only within the same day.
+    final checksReady = day != null &&
+        liveAsync?.hasValue == true &&
+        !checksLoading &&
+        !dateAsync.hasError;
+    if (provider != null) {
+      ref.listen(provider, (_, next) {
+        final checks = next.valueOrNull;
+        if (day != _activeDay || checks == null || _pending.isEmpty) return;
+        setState(
+          () => _pending
+              .removeWhere((id, want) => checks.containsKey(id) == want),
+        );
+      });
+    }
     final checkerIds = (live.values
             .map((c) => c.checkedBy)
             .whereType<String>()
@@ -194,7 +226,7 @@ class _ChecklistCompletionScreenState
                 ),
                 title: Text('$done of ${items.length} done today'),
                 subtitle: Text(
-                  liveAsync.hasError
+                  liveAsync?.hasError == true
                       ? 'Live updates are unavailable right now.'
                       : widget.perPerson
                           ? 'Everyone ticks this checklist for themselves.'
@@ -212,9 +244,10 @@ class _ChecklistCompletionScreenState
                           null => null,
                         },
                   value: _isChecked(item.id, live),
-                  onChanged: _writing.contains(item.id)
-                      ? null
-                      : (checked) => _toggle(item.id, checked ?? false),
+                  onChanged:
+                      !checksReady || _submitting || _writing.contains(item.id)
+                          ? null
+                          : (checked) => _toggle(item.id, checked ?? false),
                 ),
               if (!checksReady)
                 Padding(
@@ -234,17 +267,14 @@ class _ChecklistCompletionScreenState
                             ),
                             const SizedBox(width: 12),
                             OutlinedButton(
-                              onPressed: () => ref
-                                ..invalidate(
+                              onPressed: () {
+                                ref.invalidate(
                                   checklistBusinessDateProvider(
                                     widget.templateId,
                                   ),
-                                )
-                                ..invalidate(
-                                  checklistLiveChecksProvider(
-                                    widget.templateId,
-                                  ),
-                                ),
+                                );
+                                if (provider != null) ref.invalidate(provider);
+                              },
                               child: const Text('Retry'),
                             ),
                           ],
@@ -253,9 +283,9 @@ class _ChecklistCompletionScreenState
               Padding(
                 padding: const EdgeInsets.all(16),
                 child: FilledButton(
-                  onPressed: _submitting || !checksReady
+                  onPressed: _submitting || !checksReady || _writing.isNotEmpty
                       ? null
-                      : () => _submit(items.map((i) => i.id)),
+                      : () => _submit(items.map((i) => i.id), day),
                   child: _submitting
                       ? const SizedBox(
                           height: 20,
@@ -272,14 +302,15 @@ class _ChecklistCompletionScreenState
     );
   }
 
-  Future<void> _submit(Iterable<String> itemIds) async {
+  Future<void> _submit(Iterable<String> itemIds, String day) async {
+    if (_submitting || _writing.isNotEmpty || day != _activeDay) return;
     setState(() => _submitting = true);
 
     // Captured while mounted: if the screen is closed mid-submit, `ref` throws and the
     // sign-off would not be queued.
     final container = ProviderScope.containerOf(context, listen: false);
     final completionId = _uuid.v4();
-    final live = _live;
+    final live = _live(day);
     final itemResults = [
       for (final itemId in itemIds)
         ItemResult(itemId: itemId, checked: _isChecked(itemId, live)),
@@ -290,6 +321,7 @@ class _ChecklistCompletionScreenState
             completionId: completionId,
             templateId: widget.templateId,
             itemResults: itemResults,
+            businessDate: day,
           );
       if (!mounted) return;
       context.pop();
@@ -316,7 +348,7 @@ class _ChecklistCompletionScreenState
         );
         return;
       }
-      await _queueOffline(container, completionId, itemResults);
+      await _queueOffline(container, completionId, itemResults, day);
     }
   }
 
@@ -324,11 +356,13 @@ class _ChecklistCompletionScreenState
     ProviderContainer container,
     String completionId,
     List<ItemResult> itemResults,
+    String day,
   ) async {
     final mutation = buildChecklistCompletionMutation(
       completionId: completionId,
       templateId: widget.templateId,
       itemResults: itemResults,
+      businessDate: day,
     );
     await container
         .read(offlineQueueControllerProvider.notifier)

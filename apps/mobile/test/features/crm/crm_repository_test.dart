@@ -30,7 +30,7 @@ void main() {
       beoId: 'beo-1',
       venueId: 'venue-1',
       description: 'Linen rental',
-      category: 'rental',
+      category: 'other',
       amountCents: 4550,
     );
 

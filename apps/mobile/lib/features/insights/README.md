@@ -10,7 +10,7 @@ Replaces legacy `CosmicInsight` with venue- and shift-scoped Groq-powered AI ope
 - `presentation/shift_insights_screen.dart` — Screen displaying categorized shift insights with visual metadata, retry logic, delete confirmation, and an interactive "Generate AI Insights" modal that calls the `ai-assistant` Edge Function.
 
 ### Authorization & Database Controls
-Authorization is enforced entirely at the database layer via RLS and PostgreSQL triggers in `supabase/migrations/20261002210000_shift_insights_schema.sql`:
+Authorization is enforced entirely at the database layer via RLS and PostgreSQL triggers in `supabase/migrations/20261002233843_shift_insights_schema.sql`:
 - **RLS**: Venue members can read all shift insights for their venue (`shift_insights_select_venue_members`). Managers, organization owners, and organization admins have full write access (`insert`, `update`, `delete`).
 - **`prepare_shift_insight_insert` trigger**: Derives `organization_id` from `venue_id` (or from `shift_id` if only `shift_id` is supplied) using "derive, don't trust". Validates that if both `venue_id` and `shift_id` are provided, the shift genuinely belongs to that venue. Sets `created_by` to `auth.uid()`.
 - **`sync_shift_insight_update` trigger**: Maintains `updated_at = now()` and prevents cross-tenant organization hijacking.

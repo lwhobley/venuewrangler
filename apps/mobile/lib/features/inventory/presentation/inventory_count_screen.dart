@@ -230,6 +230,9 @@ class _CountState extends ConsumerState<InventoryCountScreen> {
   /// The server value each row's field was last synced to. A field whose text still matches
   /// it has not been edited here, so it follows reloads and is never submitted.
   final baselines = <String, String>{};
+  // Keep the revision of the value we actually edited. A background refresh
+  // must never silently authorize replacing a different manager's draft.
+  final revisions = <String, int>{};
   final focus = <String, FocusNode>{};
 
   /// Bottle-by-bottle counts made here. One stops applying as soon as a different number is
@@ -374,6 +377,7 @@ class _CountState extends ConsumerState<InventoryCountScreen> {
               final saved = r.counted ?? '';
               final controller = controllers.putIfAbsent(r.id, () {
                 baselines[r.id] = saved;
+                revisions[r.id] = r.revision;
                 return TextEditingController(text: saved);
               });
               final node = focus.putIfAbsent(r.id, FocusNode.new);
@@ -381,8 +385,10 @@ class _CountState extends ConsumerState<InventoryCountScreen> {
               // the count is closed), but never under the cursor or from rows that are still
               // being reloaded.
               if (!lines.isLoading &&
+                  r.revision >= revisions[r.id]! &&
                   (!open ||
                       (!node.hasFocus &&
+                          bottleCounts[r.id] == null &&
                           _sameCount(
                             controller.text.trim(),
                             baselines[r.id]!,
@@ -391,6 +397,7 @@ class _CountState extends ConsumerState<InventoryCountScreen> {
                   controller.text = saved;
                 }
                 baselines[r.id] = saved;
+                revisions[r.id] = r.revision;
               }
               // Once the server has a breakdown, its copy is the one to follow.
               if (!lines.isLoading && bottleCounts[r.id] == r.bottles) {
@@ -503,6 +510,28 @@ class _CountState extends ConsumerState<InventoryCountScreen> {
                                 Text(
                                   'Previous: ${r.previous ?? 'Unknown'}',
                                 ),
+                                if (open &&
+                                    !busy &&
+                                    !lines.isLoading &&
+                                    r.revision > revisions[r.id]!) ...[
+                                  Text(
+                                    "Another save changed this row. Saved: ${r.counted ?? 'blank'}. Your entry: ${controllers[r.id]!.text.isEmpty ? 'blank' : controllers[r.id]!.text}.",
+                                  ),
+                                  Wrap(
+                                    children: [
+                                      TextButton(
+                                        onPressed: () =>
+                                            _resolve(r, keepMine: false),
+                                        child: const Text('Use saved value'),
+                                      ),
+                                      TextButton(
+                                        onPressed: () =>
+                                            _resolve(r, keepMine: true),
+                                        child: const Text('Keep my edit'),
+                                      ),
+                                    ],
+                                  ),
+                                ],
                                 if (_bottles(r) case final bottles?)
                                   Text(bottles.summary),
                                 if (open && manager && bottleRows.contains(r))
@@ -628,6 +657,23 @@ class _CountState extends ConsumerState<InventoryCountScreen> {
     );
   }
 
+  void _resolve(InventoryCountLine row, {required bool keepMine}) {
+    setState(() {
+      final id = row.id;
+      revisions[id] = row.revision;
+      baselines[id] = row.counted ?? '';
+      if (!keepMine) {
+        controllers[id]!.text = baselines[id]!;
+        bottleCounts.remove(id);
+      }
+      dirty = bottleCounts.isNotEmpty ||
+          controllers.entries.any(
+            (e) => !_sameCount(e.value.text.trim(), baselines[e.key]!),
+          );
+      error = null;
+    });
+  }
+
   Future<void> _save(bool complete) async {
     final rows =
         ref.read(inventoryCountLinesProvider(widget.count.id)).valueOrNull;
@@ -670,6 +716,7 @@ class _CountState extends ConsumerState<InventoryCountScreen> {
     final bottles = _bottles(r);
     return {
       'id': r.id,
+      'edit_revision': revisions[r.id]!,
       'quantity': text.isEmpty ? null : text,
       if (bottles != null) 'bottles': bottles.toJson(),
     };
@@ -691,7 +738,9 @@ class _CountState extends ConsumerState<InventoryCountScreen> {
           .saveCount(widget.count.id, values, complete: complete);
       if (!mounted) return;
       for (final value in values) {
-        baselines[value['id'] as String] = value['quantity'] as String? ?? '';
+        final id = value['id'] as String;
+        baselines[id] = value['quantity'] as String? ?? '';
+        revisions[id] = (value['edit_revision'] as int) + 1;
       }
       setState(() {
         // Saving one product leaves anything typed in the other rows unsaved.

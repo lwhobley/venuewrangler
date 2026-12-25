@@ -14,7 +14,7 @@ data and Edge Functions, with Firebase only for Android push notifications.
 
 - Supabase dashboard identifies `puttwjwmwrzmhpsjykuj` as the production project.
 - Its latest recorded migration is `attestation_challenges_schema`. The committed
-  `20261003005000_payment_and_notification_hardening.sql` is not recorded as applied.
+  `20261004023154_payment_and_notification_hardening.sql` is not recorded as applied.
 - The project is on the Free plan. Its Backups page says project backups are not
   included, and the overview shows no last backup. Do not apply the payment
   migration or move legacy data until a restorable backup has been created and
@@ -43,7 +43,7 @@ data and Edge Functions, with Firebase only for Android push notifications.
    credentials into this repository.
 2. Compare all local migration effects with the live schema, including the
    manually applied storage worker. Apply
-   `20261003005000_payment_and_notification_hardening.sql` to the target project
+   `20261004023154_payment_and_notification_hardening.sql` to the target project
    and confirm its recorded version and resulting grants. Do not run a blind
    `db push` against the old ignored project reference or infer migration state
    from filenames alone.

@@ -572,7 +572,7 @@ class _ShiftTile extends ConsumerWidget {
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (isMine && !shift.hasEnded(DateTime.now()))
+          if (isMine && shift.canSwap(DateTime.now()))
             IconButton(
               icon: const Icon(Icons.swap_horiz_outlined),
               tooltip: 'Request a swap',
@@ -607,9 +607,11 @@ class _ShiftTile extends ConsumerWidget {
       );
     } on PostgrestException catch (error) {
       if (!context.mounted) return;
-      final message = error.code == '42501'
-          ? 'You can only request a swap for your own shift.'
-          : 'Something went wrong. Please try again.';
+      final message = isEditConflict(error.code)
+          ? 'This shift is no longer available to swap.'
+          : error.code == '42501'
+              ? 'You can only request a swap for your own shift.'
+              : 'Something went wrong. Please try again.';
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(message)));
     } catch (_) {
@@ -703,12 +705,15 @@ class _SwapTile extends ConsumerWidget {
     final names = _rosterNames(ref, swap.venueId);
     final requester = names[swap.requestedBy] ?? 'a teammate';
     final taker = names[swap.acceptedBy] ?? 'A teammate';
+    final eligible = shift != null &&
+        shift.canSwap(DateTime.now()) &&
+        shift.staffId == swap.requestedBy;
     final canTake = !claimed &&
-        shift != null &&
+        eligible &&
         !isRequester &&
         currentUserId != null &&
         (swap.offeredTo == null || swap.offeredTo == currentUserId);
-    final canDecide = claimed && canManage && !isRequester;
+    final canDecide = claimed && canManage && !isRequester && eligible;
     // Wait for job roles before warning, so a listed Bartender is never flagged as new.
     final jobRoles = claimed && canManage
         ? ref.watch(venueJobRolesProvider(swap.venueId)).valueOrNull
@@ -731,7 +736,9 @@ class _SwapTile extends ConsumerWidget {
       shift == null
           ? 'Loading shift details…'
           : '${clock.formatDateTime(shift.startTime)} – ${clock.formatDateTime(shift.endTime)} · ${shift.roleLabel ?? 'Shift'}',
-      if (claimed)
+      if (!eligible && shifts != null)
+        'This shift is no longer available to swap.'
+      else if (claimed)
         isTaker
             ? 'You offered to take it. Waiting for a manager to approve.'
             : '$taker wants to take it. Waiting for a manager to approve.',
@@ -771,11 +778,13 @@ class _SwapTile extends ConsumerWidget {
         ListTile(
           leading: const Icon(Icons.swap_horiz_outlined),
           title: Text(
-            claimed
-                ? 'Needs manager approval'
-                : swap.offeredTo != null
-                    ? 'Offered to one teammate'
-                    : 'Open to anyone',
+            !eligible && shifts != null
+                ? 'Swap unavailable'
+                : claimed
+                    ? 'Needs manager approval'
+                    : swap.offeredTo != null
+                        ? 'Offered to one teammate'
+                        : 'Open to anyone',
           ),
           subtitle: Text(lines.join('\n')),
         ),
@@ -923,7 +932,7 @@ class _SwapTile extends ConsumerWidget {
       if (!context.mounted) return;
       final message = error.code == '23P01'
           ? 'You already have a shift at this time. Resolve the overlap before accepting.'
-          : error.code == '42501'
+          : error.code == '42501' || isEditConflict(error.code)
               ? 'This swap is no longer available to you.'
               : 'Something went wrong. Please try again.';
       ScaffoldMessenger.of(context)

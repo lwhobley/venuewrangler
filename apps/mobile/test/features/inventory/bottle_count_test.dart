@@ -410,6 +410,7 @@ void main() {
       expect(repo.saves.single, [
         {
           'id': 'l1',
+          'edit_revision': 0,
           'quantity': '1.55',
           'bottles': {
             'sealed': 1,
@@ -549,7 +550,7 @@ void main() {
       expect(find.textContaining('sealed +'), findsNothing);
       await tap(tester, 'Save progress');
       expect(repo.saves.last, [
-        {'id': 'l1', 'quantity': '3'},
+        {'id': 'l1', 'edit_revision': 1, 'quantity': '3'},
       ]);
     });
 
@@ -586,7 +587,7 @@ void main() {
       await tester.pumpAndSettle(const Duration(seconds: 5));
       await tap(tester, 'Save progress');
       expect(repo.saves.last, [
-        {'id': 'l4', 'quantity': '12'},
+        {'id': 'l4', 'edit_revision': 0, 'quantity': '12'},
       ]);
     });
 

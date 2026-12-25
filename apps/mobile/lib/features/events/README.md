@@ -1,7 +1,7 @@
 # features/events
 
 A venue's calendar of planned events, backed by
-`supabase/migrations/20261002180000_events_schema.sql`. This is a simple event list — not the
+`supabase/migrations/20261002184707_events_schema.sql`. This is a simple event list — not the
 reference app's full CRM/BEO/contract "event command center" (leads, BEOs, contracts,
 forecasting), which is a separate, larger feature not covered by this rebuild pass.
 

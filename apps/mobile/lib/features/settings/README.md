@@ -2,7 +2,7 @@
 
 Profile, account, and app settings. Uses the `profiles` table directly (no new migration —
 `profiles_select_self`/`profiles_update_self` in
-`supabase/migrations/20261002000000_foundation_schema.sql` already scope a user to their own
+`supabase/migrations/20261002154052_foundation_schema.sql` already scope a user to their own
 row).
 
 - `domain/profile.dart` — `Profile`.

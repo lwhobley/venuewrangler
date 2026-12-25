@@ -176,6 +176,73 @@ Future<_Repo> _pump(
 }
 
 void main() {
+  for (final scenario in ['cancelled', 'past']) {
+    final start =
+        DateTime.now().toUtc().add(Duration(days: scenario == 'past' ? -2 : 2));
+    final shift = Shift(
+      id: 'bar-1',
+      venueId: 'venue-1',
+      staffId: 'alice-id',
+      roleLabel: 'Bartender',
+      startTime: start,
+      endTime: start.add(const Duration(hours: 5)),
+      status:
+          scenario == 'past' ? ShiftStatus.scheduled : ShiftStatus.cancelled,
+    );
+    if (scenario == 'cancelled') {
+      testWidgets('cannot request a swap on a cancelled shift', (tester) async {
+        await _pump(
+          tester,
+          userId: 'alice-id',
+          canManage: false,
+          shifts: [shift],
+        );
+        expect(find.byTooltip('Request a swap'), findsNothing);
+      });
+    }
+    testWidgets('take unavailable for $scenario shift', (tester) async {
+      final repo = await _pump(
+        tester,
+        userId: 'bob-id',
+        canManage: false,
+        shifts: [
+          shift,
+        ],
+        swaps: const [
+          ShiftSwap(
+            id: 'swap-1',
+            venueId: 'venue-1',
+            shiftId: 'bar-1',
+            requestedBy: 'alice-id',
+            status: ShiftSwapStatus.pending,
+          ),
+        ],
+      );
+      expect(find.widgetWithText(FilledButton, 'Take shift'), findsNothing);
+      expect(repo.swapCalls, isEmpty);
+    });
+    testWidgets('approval unavailable for $scenario shift', (tester) async {
+      final repo = await _pump(
+        tester,
+        shifts: [
+          shift,
+        ],
+        swaps: const [
+          ShiftSwap(
+            id: 'swap-1',
+            venueId: 'venue-1',
+            shiftId: 'bar-1',
+            requestedBy: 'alice-id',
+            acceptedBy: 'bob-id',
+            status: ShiftSwapStatus.claimed,
+          ),
+        ],
+      );
+      expect(find.widgetWithText(FilledButton, 'Approve'), findsNothing);
+      expect(repo.swapCalls, isEmpty);
+    });
+  }
+
   testWidgets('Add shift offers a roster picker, not a typed user id',
       (tester) async {
     final repo = await _pump(tester);

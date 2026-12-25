@@ -62,13 +62,13 @@ final checklistBusinessDateProvider =
 /// Today's live checks on one checklist that apply to the signed-in user, keyed by item id:
 /// shared checks everyone at the venue sees, plus the user's own per-person checks. Updates in
 /// real time as anyone ticks or unticks an item on any device.
-final checklistLiveChecksProvider = StreamProvider.autoDispose
-    .family<Map<String, ChecklistItemCheck>, String>((ref, templateId) async* {
+final checklistLiveChecksProvider = StreamProvider.autoDispose.family<
+    Map<String, ChecklistItemCheck>,
+    ({String templateId, String date})>((ref, key) {
   final repo = ref.watch(checklistsRepositoryProvider);
   final userId = ref.watch(currentUserIdProvider);
-  final businessDate =
-      await ref.watch(checklistBusinessDateProvider(templateId).future);
-  yield* repo.streamChecks(businessDate).map(
+  final templateId = key.templateId;
+  return repo.streamChecks(templateId, key.date).map(
         (checks) => checksForUser(
           checks,
           templateId: templateId,
@@ -102,6 +102,7 @@ PendingMutation buildChecklistCompletionMutation({
   required String templateId,
   required List<ItemResult> itemResults,
   String? notes,
+  String? businessDate,
   String? userId,
 }) {
   return PendingMutation(
@@ -112,6 +113,7 @@ PendingMutation buildChecklistCompletionMutation({
     payload: {
       'completionId': completionId,
       'templateId': templateId,
+      if (businessDate != null) 'businessDate': businessDate,
       'itemResults': itemResults.map((r) => r.toJson()).toList(),
       if (notes != null) 'notes': notes,
     },
@@ -134,6 +136,7 @@ final checklistMutationHandlersProvider =
             .map((entry) => ItemResult.fromJson(entry as Map<String, dynamic>))
             .toList(),
         notes: payload['notes'] as String?,
+        businessDate: payload['businessDate'] as String?,
       );
       return const MutationResult(MutationOutcome.applied);
     } on PostgrestException catch (error) {

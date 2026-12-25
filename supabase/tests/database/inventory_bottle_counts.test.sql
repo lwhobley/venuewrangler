@@ -1,6 +1,6 @@
 -- Bottle breakdowns on count rows (supabase/migrations/20261225140000).
 begin;
-select plan(23);
+select plan(26);
 
 insert into auth.users(id,email) values
 ('91000000-0000-0000-0000-000000000002','bottle-manager@test.example'),
@@ -37,6 +37,7 @@ returns void language sql as $$
   select public.inventory_save_count(
     (select id from ids where key='count'),
     jsonb_build_array(jsonb_build_object('id',(select id from ids where key='titos'),
+      'edit_revision',(select edit_revision from public.inventory_count_items where id=(select id from ids where key='titos')),
       'quantity',p_quantity,'bottles',p_bottles)), p_complete);
 $$;
 create function pg_temp.detail() returns jsonb language sql as $$
@@ -82,8 +83,21 @@ select throws_ok($$ select pg_temp.save(1,'{"sealed":1,"open":[]}') $$,'42501',n
 
 set local "request.jwt.claim.sub"='91000000-0000-0000-0000-000000000002';
 select public.inventory_save_count((select id from ids where key='count'),
-  jsonb_build_array(jsonb_build_object('id',(select id from ids where key='titos'),'quantity',3)));
+  jsonb_build_array(jsonb_build_object('id',(select id from ids where key='titos'),'edit_revision',1,'quantity',3)));
 select is(pg_temp.detail(),null,'a number typed over a bottle count clears the old breakdown');
+
+-- A second writer read revision 1 before the manual change. Neither a
+-- stale breakdown nor an unversioned retry may erase the manual correction.
+select throws_ok($$ select public.inventory_save_count((select id from ids where key='count'),
+  jsonb_build_array(jsonb_build_object('id',(select id from ids where key='titos'),
+    'edit_revision',1,'quantity',2,'bottles','{"sealed":2,"open":[]}'::jsonb)),true) $$,
+  'PT409',null,'a stale edit cannot finish the count');
+select throws_ok($$ select public.inventory_save_count((select id from ids where key='count'),
+  jsonb_build_array(jsonb_build_object('id',(select id from ids where key='titos'),'quantity',1))) $$,
+  '22023',null,'a legacy client cannot replace a saved row');
+select ok((select counted_quantity=3 and edit_revision=2 and bottle_detail is null
+  from public.inventory_count_items where id=(select id from ids where key='titos')),
+  'both refusals preserve the manual count and its revision');
 
 select pg_temp.save(2.4,'{"sealed":2,"open":[{"percent":40,"source":"photo","suggested":null}]}',true);
 select is((select s.quantity from public.inventory_stock s join public.inventory_count_items c on c.stock_id=s.id

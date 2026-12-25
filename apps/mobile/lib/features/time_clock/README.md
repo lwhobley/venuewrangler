@@ -11,7 +11,7 @@ Provides geofenced time attendance, break tracking, and anti-replay GPS fix veri
 - `presentation/time_clock_screen.dart` — Full time clock UI (clock in/out and breaks are mobile-only: on web the buttons are replaced by a "requires the mobile app" notice because a browser GPS fix can be spoofed; history and the Clock Board stay readable) with live clock timer, punch status banner, break management (paid/unpaid), punch history, and venue-wide active Clock Board.
 
 ### Authorization & Database Controls
-Authorization is enforced entirely at the database layer via RLS and PostgreSQL triggers in `supabase/migrations/20261002220000_time_clock_schema.sql`:
+Authorization is enforced entirely at the database layer via RLS and PostgreSQL triggers in `supabase/migrations/20261002233921_time_clock_schema.sql`:
 - **RLS**: Venue members can insert punches and view their own entries. Venue managers, organization owners, and organization admins can view and review all entries across the venue.
 - **Geofencing**: Haversine distance (`app_hidden.haversine_distance_m`) runs inside the `prepare_time_entry_insert` and `enforce_time_entry_update` triggers. Punches outside `venue.geofence_radius_m` or reporting accuracy > 50m are rejected.
 - **Anti-Replay GPS Detection**: Punches with identical coordinates to fixes from earlier calendar days are evaluated against `GNSS_ACCURACY_THRESHOLD_M` (10m). Exact satellite-grade repeats are rejected; coarse Wi-Fi/cell repeats are permitted but tagged with `location_anomaly = 'repeated_fix'`.

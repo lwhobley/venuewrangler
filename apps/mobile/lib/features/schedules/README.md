@@ -1,7 +1,7 @@
 # features/schedules
 
-Shift scheduling + swaps, backed by `supabase/migrations/20261002120000_schedules_schema.sql`
-and `20261002160000_shift_swaps_schema.sql`.
+Shift scheduling + swaps, backed by `supabase/migrations/20261002175340_schedules_schema.sql`
+and `20261002184109_shift_swaps_schema.sql`.
 
 - `domain/shift.dart` — `Shift`, `ShiftStatus`, `ShiftSwap`, `ShiftSwapStatus`.
 - `data/schedules_repository.dart` — `SchedulesRepository` interface + Supabase

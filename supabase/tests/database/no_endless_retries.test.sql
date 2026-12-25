@@ -8,7 +8,7 @@ select is((select string_agg(n.nspname || '.' || p.proname, ', ') from pg_proc p
   where n.nspname in ('public', 'app_hidden') and p.prosrc ~ '40001|40P01|serialization_failure|deadlock_detected'), null,
   'no function raises an error the API would retry for ever');
 select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-  where n.nspname in ('public', 'app_hidden') and p.prosrc like '%''PT409''%'), 8, 'the conflicts are still reported');
+  where n.nspname in ('public', 'app_hidden') and p.prosrc like '%''PT409''%'), 10, 'the conflicts are still reported');
 select ok((select bool_and(p.prosecdef and p.proconfig @> array['search_path=""']) from pg_proc p where p.proname in ('update_floor_table_status', 'seat_reservation_holds')),
   'rewritten functions keep their settings');
 
@@ -26,7 +26,7 @@ select ('b5600000-0000-4000-8000-00000000000' || n)::uuid, 'b5300000-0000-4000-8
 insert into ids select public.inventory_start_count_once(gen_random_uuid(), 'b5300000-0000-4000-8000-000000000001', 'full');
 
 create function pg_temp.save(n int, p_quantity numeric) returns void language sql as $$
-  select public.inventory_save_count((select count_id from ids), (select jsonb_build_array(jsonb_build_object('id', id, 'quantity', p_quantity))
+  select public.inventory_save_count((select count_id from ids), (select jsonb_build_array(jsonb_build_object('id', id, 'edit_revision', edit_revision, 'quantity', p_quantity))
     from public.inventory_count_items where count_id = (select count_id from ids) and item_name = 'Item ' || n)) $$;
 create function pg_temp.finish_count() returns void language sql as $$ select public.inventory_save_count((select count_id from ids), '[]', true) $$;
 create function pg_temp.stock(n int) returns numeric language sql as $$ select quantity from public.inventory_items where name = 'Item ' || n and venue_id = 'b5300000-0000-4000-8000-000000000001' $$;

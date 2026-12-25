@@ -48,6 +48,7 @@ class _FakeChecklistsRepository implements ChecklistsRepository {
     required String completionId,
     required String templateId,
     required List<ItemResult> itemResults,
+    String? businessDate,
     String? notes,
   }) async {}
 
@@ -55,7 +56,10 @@ class _FakeChecklistsRepository implements ChecklistsRepository {
   Future<String> fetchBusinessDate(String templateId) async => '2026-12-09';
 
   @override
-  Stream<List<ChecklistItemCheck>> streamChecks(String businessDate) =>
+  Stream<List<ChecklistItemCheck>> streamChecks(
+    String templateId,
+    String businessDate,
+  ) =>
       Stream.value(const []);
 
   @override

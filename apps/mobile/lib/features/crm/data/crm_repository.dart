@@ -311,11 +311,15 @@ class SupabaseCrmRepository implements CrmRepository {
 
   @override
   Future<List<CrmBeoCharge>> getBeoCharges({required String beoId}) async {
-    final response = await _client
-        .from('crm_beo_charges')
-        .select()
-        .eq('beo_id', beoId)
-        .order('created_at');
+    final response = await fetchAllRows(
+      (from, to) => _client
+          .from('crm_beo_charges')
+          .select()
+          .eq('beo_id', beoId)
+          .order('created_at')
+          .order('id')
+          .range(from, to),
+    );
     return (response as List<dynamic>)
         .map((row) => CrmBeoCharge.fromJson(row as Map<String, dynamic>))
         .toList();

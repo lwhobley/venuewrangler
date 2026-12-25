@@ -1,6 +1,6 @@
 # features/workforce
 
-Staff roster + invites, backed by `supabase/migrations/20261002100000_workforce_invites.sql`.
+Staff roster + invites, backed by `supabase/migrations/20261002174928_workforce_invites.sql`.
 
 - `domain/workforce_models.dart` — `RosterMember` (a `memberships` row joined with its
   `profiles.display_name`), `Invite`, `WorkforceRole`.

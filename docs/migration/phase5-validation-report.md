@@ -64,7 +64,7 @@ yet — a universal link reopens the app, but doesn't navigate anywhere specific
 Phase 4 flagged CRM's Stripe deposit checkout as unbuilt. This phase first built it
 (`crm-create-deposit-checkout`, a BEO-deposit-paid path in `stripe-webhook`, a "Collect" button
 in Flutter), via Stripe Connect connected accounts — then removed all of it in a later commit
-the same phase (`20261004010000_remove_beo_deposit_and_stripe_connect.sql` and its
+the same phase (`20261004144042_remove_beo_deposit_and_stripe_connect.sql` and its
 accompanying Flutter/Edge Function changes): Stripe is subscription billing only now, with no
 connected-account/Connect usage anywhere. There is no other mechanism to ever mark a BEO
 deposit "paid", so the half-built feature was removed rather than left dangling. CRM BEOs no

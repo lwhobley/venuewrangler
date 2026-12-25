@@ -11,6 +11,8 @@ String inventoryError(Object error) => switch (error) {
           // The inventory functions raise this code with wording written for the user.
           // Any other code carries raw database text (constraint names and the like).
           '22023' => e.message,
+          'PT409' =>
+            'Another manager edited this count. Review the changed rows before saving.',
           _ => 'Could not save. Please try again.',
         },
       AppError e => e.message,

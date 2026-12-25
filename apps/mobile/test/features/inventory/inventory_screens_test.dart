@@ -153,6 +153,7 @@ class ImportTestRepository extends InventoryTestRepository {
 /// Keeps saved counts the way the server does, so a test can act as a second device by
 /// changing [counted] or [status] behind the screen's back.
 class CountingRepository extends InventoryTestRepository {
+  final versions = <String, int>{};
   final counted = <String, double?>{'line1': null, 'line2': null};
   final saves = <List<Map<String, dynamic>>>[];
   String status = 'in_progress';
@@ -190,6 +191,7 @@ class CountingRepository extends InventoryTestRepository {
             'location_name': 'Main Bar',
             'count_unit': 'Bottle',
             'counted_quantity': line.value,
+            'edit_revision': versions[line.key] ?? 0,
           }),
       ];
 
@@ -204,6 +206,7 @@ class CountingRepository extends InventoryTestRepository {
     saves.add(values);
     for (final value in values) {
       final quantity = value['quantity'] as String?;
+      versions[value['id'] as String] = (value['edit_revision'] as int) + 1;
       counted[value['id'] as String] =
           quantity == null ? null : double.parse(quantity);
     }
@@ -404,7 +407,7 @@ void main() {
     await tester.tap(find.text('Confirm'));
     await tester.pumpAndSettle();
     expect(repo.saved, [
-      {'id': 'line1', 'quantity': '4.5'},
+      {'id': 'line1', 'edit_revision': 0, 'quantity': '4.5'},
     ]);
     expect(repo.completed, true);
     expect(find.text('Known variance value: -\$49.00'), findsOneWidget);
@@ -452,7 +455,7 @@ void main() {
     await tester.tap(find.text('Save progress'));
     await tester.pumpAndSettle();
     expect(repo.saves.last, [
-      {'id': 'line1', 'quantity': '5'},
+      {'id': 'line1', 'edit_revision': 0, 'quantity': '5'},
     ]);
     // The reload after the save brought the other device's value into the untouched field.
     expect(fieldText(tester, find.byType(TextField).last), '7.0');
@@ -463,6 +466,30 @@ void main() {
     // Neither the other device's row nor this device's "5" (stored as 5.0) is sent again.
     expect(repo.saves.last, isEmpty);
     expect(repo.counted, {'line1': 5.0, 'line2': 7.0});
+  });
+
+  testWidgets(
+      'a stale edit keeps its original revision until explicitly resolved',
+      (tester) async {
+    final repo = CountingRepository();
+    await tester.pumpWidget(
+      app(InventoryCountScreen(scope: scope, count: count), repo),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, '5');
+    repo.counted['line1'] = 6;
+    repo.versions['line1'] = 1;
+    repo.saveError = const PostgrestException(message: 'stale', code: 'PT409');
+    await tester.tap(find.text('Save progress'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Saved: 6.0. Your entry: 5.'), findsOneWidget);
+    await tester.tap(find.text('Keep my edit'));
+    await tester.pumpAndSettle();
+    repo.saveError = null;
+    await tester.tap(find.text('Save progress'));
+    await tester.pumpAndSettle();
+    expect(repo.saves.single.single['edit_revision'], 1);
+    expect(repo.counted['line1'], 5);
   });
 
   testWidgets('a reload does not replace an entry that is still unsaved',
@@ -488,7 +515,7 @@ void main() {
     await tester.tap(find.text('Save progress'));
     await tester.pumpAndSettle();
     expect(repo.saves.last, [
-      {'id': 'line2', 'quantity': '3'},
+      {'id': 'line2', 'edit_revision': 0, 'quantity': '3'},
     ]);
   });
 

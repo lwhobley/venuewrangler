@@ -1,7 +1,7 @@
 # features/integrations
 
 Square/QuickBooks/Gusto connection, status, and disconnect, backed by
-`supabase/migrations/20261002140000_payroll_connections_schema.sql` and the
+`supabase/migrations/20261002182919_payroll_connections_schema.sql` and the
 `square-oauth`, `quickbooks-oauth`, `gusto-oauth` Edge Functions. Never renders a provider
 secret or raw OAuth token; all of that lives only in `payroll_connections`' encrypted columns,
 which a client can never select at all (RLS limits the row to a venue's manager tier, and a
