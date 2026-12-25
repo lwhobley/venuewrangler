@@ -16,6 +16,9 @@ import {
   initObservability,
 } from "../_shared/observability.ts";
 import { planItem, subscriptionEventAction } from "../_shared/stripe-price.ts";
+import { readBoundedText, RequestTooLargeError } from "../_shared/request-body.ts";
+
+const MAX_STRIPE_WEBHOOK_BYTES = 512 * 1024;
 
 initObservability();
 
@@ -56,7 +59,19 @@ export async function handleStripeWebhook(
     );
   }
 
-  const rawBody = await req.text();
+  let rawBody: string;
+  try {
+    rawBody = await readBoundedText(req, MAX_STRIPE_WEBHOOK_BYTES);
+  } catch (err) {
+    if (err instanceof RequestTooLargeError) {
+      return new Response(JSON.stringify({ error: "payload_too_large" }), {
+        status: 413,
+      });
+    }
+    return new Response(JSON.stringify({ error: "invalid_body" }), {
+      status: 400,
+    });
+  }
   const stripe = deps.createStripeClient();
 
   let event: Stripe.Event;

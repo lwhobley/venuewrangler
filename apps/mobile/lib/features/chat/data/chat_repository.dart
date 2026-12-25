@@ -83,8 +83,9 @@ class SupabaseChatRepository implements ChatRepository {
           }
         });
       },
-      onCancel: () {
-        unawaited(_client.removeChannel(channel));
+      onCancel: () async {
+        await _client.removeChannel(channel);
+        if (!controller.isClosed) await controller.close();
       },
     );
     return controller.stream;

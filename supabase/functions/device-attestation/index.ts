@@ -23,6 +23,13 @@ import {
   createUserClient,
 } from "../_shared/supabase-clients.ts";
 import { getGoogleAccessToken } from "../_shared/google-auth.ts";
+import { readBoundedJson, RequestTooLargeError } from "../_shared/request-body.ts";
+
+const MAX_ATTESTATION_BODY_BYTES = 64 * 1024;
+const MAX_CHALLENGE_LEN = 1024;
+const MAX_INTEGRITY_TOKEN_LEN = 16_384;
+const MAX_KEY_ID_LEN = 200;
+const MAX_ATTESTATION_OBJECT_LEN = 48 * 1024;
 import { enforceRateLimit } from "../_shared/rate-limit.ts";
 import {
   sha256Hex,
@@ -124,8 +131,15 @@ async function handleRequest(req: Request): Promise<Response> {
     challenge?: string;
   };
   try {
-    payload = await req.json();
-  } catch {
+    const parsed = await readBoundedJson(req, MAX_ATTESTATION_BODY_BYTES);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return jsonResponse({ error: "invalid_json_body" }, 400);
+    }
+    payload = parsed as typeof payload;
+  } catch (err) {
+    if (err instanceof RequestTooLargeError) {
+      return jsonResponse({ error: "payload_too_large" }, 413);
+    }
     return jsonResponse({ error: "invalid_json_body" }, 400);
   }
 
@@ -201,7 +215,14 @@ async function handleRequest(req: Request): Promise<Response> {
   let detail: Record<string, unknown> = {};
 
   if (payload.platform === "android") {
-    if (!payload.integrity_token || !payload.challenge) {
+    if (
+      typeof payload.integrity_token !== "string" ||
+      payload.integrity_token.length === 0 ||
+      payload.integrity_token.length > MAX_INTEGRITY_TOKEN_LEN ||
+      typeof payload.challenge !== "string" ||
+      payload.challenge.length === 0 ||
+      payload.challenge.length > MAX_CHALLENGE_LEN
+    ) {
       return jsonResponse(
         { error: "missing_integrity_token_or_challenge" },
         400,
@@ -293,7 +314,17 @@ async function handleRequest(req: Request): Promise<Response> {
     }
   } else {
     // iOS — real cryptographic verification via app-attest.ts.
-    if (!payload.key_id || !payload.attestation_object || !payload.challenge) {
+    if (
+      typeof payload.key_id !== "string" ||
+      payload.key_id.length === 0 ||
+      payload.key_id.length > MAX_KEY_ID_LEN ||
+      typeof payload.attestation_object !== "string" ||
+      payload.attestation_object.length === 0 ||
+      payload.attestation_object.length > MAX_ATTESTATION_OBJECT_LEN ||
+      typeof payload.challenge !== "string" ||
+      payload.challenge.length === 0 ||
+      payload.challenge.length > MAX_CHALLENGE_LEN
+    ) {
       return jsonResponse({
         error: "missing_key_id_attestation_object_or_challenge",
       }, 400);

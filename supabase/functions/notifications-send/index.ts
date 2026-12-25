@@ -2,6 +2,7 @@ import { corsHeaders, serveWithCors } from "../_shared/cors.ts";
 import { createServiceClient, createUserClient } from "../_shared/supabase-clients.ts";
 import { deliverPush } from "../_shared/push-delivery.ts";
 import { enforceRateLimit } from "../_shared/rate-limit.ts";
+import { getCallerVenueRoles, venueLookupUnavailable } from "../_shared/venue-auth.ts";
 import { initObservability, captureException, flushObservability } from "../_shared/observability.ts";
 
 initObservability();
@@ -131,32 +132,23 @@ serveWithCors(async (req: Request) => {
       });
     if (limited) return limited;
 
-    const { data: venue } = await adminClient
-      .from("venues")
-      .select("organization_id")
-      .eq("id", venue_id)
-      .maybeSingle();
+    let callerVenue: { organizationId: string; roles: string[] } | null;
+    try {
+      callerVenue = await getCallerVenueRoles(userClient, user.id, venue_id);
+    } catch (lookupError) {
+      const unavailable = venueLookupUnavailable(lookupError);
+      if (unavailable) return unavailable;
+      throw lookupError;
+    }
 
-    // Membership is either venue-scoped (venue_manager/supervisor/staff, venue_id set) or
-    // org-scoped (organization_owner/admin, venue_id null — enforced by
-    // memberships_org_level_roles_check). Same model as app_hidden.is_venue_member. Read
-    // through the caller's own RLS-respecting client, never trusting venue_id alone.
-    const { data: callerMemberships, error: callerMembershipError } = venue
-      ? await userClient
-          .from("memberships")
-          .select("role")
-          .eq("user_id", user.id)
-          .or(`venue_id.eq.${venue_id},and(venue_id.is.null,organization_id.eq.${venue.organization_id})`)
-      : { data: null, error: null };
-
-    if (callerMembershipError || !callerMemberships || callerMemberships.length === 0) {
+    if (!callerVenue || callerVenue.roles.length === 0) {
       return new Response(JSON.stringify({ error: "Forbidden: not a member of this venue" }), {
         status: 403,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
 
-    const isManager = callerMemberships.some((m: { role: string }) => MANAGER_ROLES.includes(m.role));
+    const isManager = callerVenue.roles.some((role) => MANAGER_ROLES.includes(role));
     if (audience !== "user" && !isManager) {
       return new Response(JSON.stringify({ error: "Forbidden: manager role required to notify a venue-wide audience" }), {
         status: 403,
@@ -174,7 +166,7 @@ serveWithCors(async (req: Request) => {
       const { data: memberships, error: recipientError } = await adminClient
         .from("memberships")
         .select("user_id")
-        .eq("organization_id", venue!.organization_id)
+        .eq("organization_id", callerVenue.organizationId)
         .in("user_id", recipients)
         .or(`venue_id.eq.${venue_id},venue_id.is.null`);
       if (recipientError) throw recipientError;
@@ -218,7 +210,7 @@ serveWithCors(async (req: Request) => {
     // 2. Deliver (shared with notifications-dispatch — see _shared/push-delivery.ts)
     const result = await deliverPush(adminClient, {
       venueId: venue_id,
-      organizationId: venue!.organization_id,
+      organizationId: callerVenue.organizationId,
       audience,
       targetUserIds: uniqueTargetUserIds,
       kind,

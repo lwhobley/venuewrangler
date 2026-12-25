@@ -217,13 +217,13 @@ void main() {
       expect(fetches, count);
     }
 
-    // Once to load, once when the channel is live.
+    // Once to load; the initial subscribe handshake does not trigger a duplicate fetch.
     container.listen(shiftsForVenueProvider('venue-1'), (_, __) {});
-    await fetched(2);
+    await fetched(1);
     expect(sockets, hasLength(1));
 
     // The connection drops, as it does when the app goes to the background.
     await sockets.single.close();
-    await fetched(3);
+    await fetched(2);
   });
 }

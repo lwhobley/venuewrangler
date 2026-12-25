@@ -27,7 +27,7 @@ describe('marketing site CSP', () => {
 
   it('finds the known inline scripts, so the hash check is not vacuous', () => {
     const files = collectInlineScripts().map((s: { file: string }) => s.file).sort();
-    expect(files).toContain('billing/index.html');
+    expect(files).not.toContain('billing/index.html');
     expect(files).toContain('faq/index.html');
   });
 

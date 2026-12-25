@@ -102,7 +102,9 @@ function asciiAt(data: Uint8Array, start: number, end: number): string {
 /** Validates claimed MIME + extension against the file's actual magic bytes. Returns the trusted MIME. */
 export function assertAllowedDocumentBytes(data: Uint8Array, claimedMime: string, fileName: string): string {
   const extension = fileName.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1] ?? "";
-  const trustedMime = MIME_BY_EXTENSION[extension];
+  const trustedMime = Object.hasOwn(MIME_BY_EXTENSION, extension)
+    ? MIME_BY_EXTENSION[extension]
+    : undefined;
   if (!trustedMime) {
     throw new DocumentValidationError(
       "Unsupported file type. Use PDF, modern Office, image, text, CSV, or RTF files.",

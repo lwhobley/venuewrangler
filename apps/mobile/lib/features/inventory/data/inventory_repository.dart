@@ -75,11 +75,16 @@ class SupabaseInventoryRepository implements InventoryRepository {
 
   @override
   Future<List<InventoryItem>> fetchItemsForVenue(String venueId) async {
-    final rows = await _client
-        .from('inventory_items')
-        .select()
-        .eq('venue_id', venueId)
-        .order('name');
+    final rows = await _pages(
+      (a, b) => _client
+          .from('inventory_items')
+          .select()
+          .eq('venue_id', venueId)
+          .eq('is_active', true)
+          .order('name')
+          .order('id')
+          .range(a, b),
+    );
 
     return rows.map(InventoryItem.fromJson).toList(growable: false);
   }

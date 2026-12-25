@@ -25,6 +25,7 @@ import {
   handleCorsPreflight,
   serveWithCors,
 } from "../_shared/cors.ts";
+import { readBoundedText, RequestTooLargeError } from "../_shared/request-body.ts";
 import { createServiceClient } from "../_shared/supabase-clients.ts";
 import {
   captureException,
@@ -179,19 +180,15 @@ export async function handleRequest(req: Request): Promise<Response> {
         return jsonResponse({ error: "unauthorized_webhook" }, 401);
       }
     }
-    const contentLength = Number(req.headers.get("content-length") ?? "0");
-    if (contentLength > MAX_WEBHOOK_BYTES) {
-      return jsonResponse({ error: "payload_too_large" }, 413);
-    }
     let payload: Record<string, unknown>;
     let rawBody: string;
     try {
-      rawBody = await req.text();
-      if (new TextEncoder().encode(rawBody).length > MAX_WEBHOOK_BYTES) {
+      rawBody = await readBoundedText(req, MAX_WEBHOOK_BYTES);
+      payload = JSON.parse(rawBody);
+    } catch (error) {
+      if (error instanceof RequestTooLargeError) {
         return jsonResponse({ error: "payload_too_large" }, 413);
       }
-      payload = JSON.parse(rawBody);
-    } catch {
       return jsonResponse({ error: "invalid_json_body" }, 400);
     }
     if (

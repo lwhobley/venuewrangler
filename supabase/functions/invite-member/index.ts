@@ -4,7 +4,10 @@ import {
   createUserClient,
 } from "../_shared/supabase-clients.ts";
 import { enforceRateLimit } from "../_shared/rate-limit.ts";
+import { captureException, flushObservability, initObservability } from "../_shared/observability.ts";
 import { isUuid } from "../_shared/venue-auth.ts";
+
+initObservability();
 
 function json(body: Record<string, unknown>, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -90,25 +93,36 @@ export async function handleInvite(
   }
   // No bearer token in this link: membership acceptance requires a confirmed session for
   // exactly the stored email. The configured URL is a deployment value, never request input.
-  const response = await deps.send("https://api.resend.com/emails", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${key}`,
-      "Content-Type": "application/json",
-      // A repeat invite reuses the pending invite id, and Resend replays its stored response
-      // for a repeated key without sending. The minute keeps a double-submitted request to one
-      // email while a deliberate re-invite still sends.
-      "Idempotency-Key": `staff-invite-${invite.id}-${Math.floor(Date.now() / 60000)}`,
-    },
-    body: JSON.stringify({
-      from,
-      to: [invite.email],
-      subject: "Join your team on Venue Wrangler",
-      text:
-        `Your manager invited you to Venue Wrangler. Open ${appUrl}, choose Join your team and sign up with ${invite.email}. Confirm your email, then accept your pending invitation. If you already have an account, sign in and open Invitations. This invitation expires in 14 days.`,
-    }),
-    signal: AbortSignal.timeout(10000),
-  });
+  let response: Response;
+  try {
+    response = await deps.send("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${key}`,
+        "Content-Type": "application/json",
+        // A repeat invite reuses the pending invite id, and Resend replays its stored response
+        // for a repeated key without sending. The minute keeps a double-submitted request to one
+        // email while a deliberate re-invite still sends.
+        "Idempotency-Key": `staff-invite-${invite.id}-${Math.floor(Date.now() / 60000)}`,
+      },
+      body: JSON.stringify({
+        from,
+        to: [invite.email],
+        subject: "Join your team on Venue Wrangler",
+        text:
+          `Your manager invited you to Venue Wrangler. Open ${appUrl}, choose Join your team and sign up with ${invite.email}. Confirm your email, then accept your pending invitation. If you already have an account, sign in and open Invitations. This invitation expires in 14 days.`,
+      }),
+      signal: AbortSignal.timeout(10000),
+    });
+  } catch (sendError) {
+    console.error("invite-member: resend request threw", sendError);
+    captureException(sendError, { function: "invite-member", invite_id: invite.id });
+    await flushObservability();
+    return json(
+      { error: "invite_saved_email_failed", invite_id: invite.id },
+      502,
+    );
+  }
   if (!response.ok) {
     return json(
       { error: "invite_saved_email_failed", invite_id: invite.id },
@@ -122,7 +136,10 @@ if (import.meta.main) {
   serveWithCors(async (req) => {
     try {
       return await handleInvite(req);
-    } catch {
+    } catch (error) {
+      console.error("invite-member: unexpected error", error);
+      captureException(error, { function: "invite-member" });
+      await flushObservability();
       return json({ error: "invite_unavailable" }, 503);
     }
   });

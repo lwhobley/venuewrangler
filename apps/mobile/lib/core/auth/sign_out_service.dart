@@ -172,8 +172,12 @@ Future<void> signOutAndClearScopedData(
   } catch (_) {
     // The auth client drops the local session before it calls the server, so an unreachable
     // server still leaves the person signed out here: finish the cleanup. Only when a session
-    // is really still alive is the queue and secure storage left untouched.
-    if (auth.currentSession != null) rethrow;
+    // is really still alive is the queue and secure storage left untouched; rebuild the push
+    // registration service since _revokePushToken disposed the old instance.
+    if (auth.currentSession != null) {
+      container.invalidate(pushRegistrationServiceProvider);
+      rethrow;
+    }
   }
   await runSignOutCleanup(container, userId: userId);
 }

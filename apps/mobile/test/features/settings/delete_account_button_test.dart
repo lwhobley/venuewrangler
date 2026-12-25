@@ -15,8 +15,23 @@ import 'package:venuewrangler_mobile/features/settings/presentation/delete_accou
 import '../mfa/fake_mfa_repository.dart';
 
 class _FakeAuthRepository implements AuthRepository {
-  /// A signed-in email/password user when set; null means no password to re-enter.
-  Session? session;
+  /// Defaults to a signed-in OAuth-only user (no password to re-enter); tests
+  /// exercising password reauth override this with [passwordSession].
+  Session? session = Session(
+    accessToken: 'token',
+    tokenType: 'bearer',
+    user: User(
+      id: 'u1',
+      appMetadata: const {
+        'provider': 'google',
+        'providers': ['google'],
+      },
+      userMetadata: const {},
+      aud: 'authenticated',
+      createdAt: '2026-01-01T00:00:00Z',
+      email: 'owner@example.com',
+    ),
+  );
   bool signOutCalled = false;
   final signIns = <String>[];
 
@@ -182,6 +197,7 @@ void main() {
       overrides: [
         settingsRepositoryProvider.overrideWithValue(settingsRepo),
         authRepositoryProvider.overrideWithValue(authRepo),
+        mfaRepositoryProvider.overrideWithValue(FakeMfaRepository()),
       ],
     );
     addTearDown(container.dispose);

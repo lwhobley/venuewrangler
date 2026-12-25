@@ -702,6 +702,7 @@ function resize() {
 window.addEventListener('resize', resize);
 
 window.addEventListener('message', (event) => {
+  if (event.origin !== window.location.origin) return;
   const data = event.data;
   if (data && data.type === 'eventtwin-room-scene') {
     renderSafely(data.payload);
@@ -751,7 +752,7 @@ applyPendingScene();
 
 // `frame` lets a host with several previews tell which iframe is ready.
 const frameId = new URLSearchParams(window.location.search).get('frame');
-window.parent.postMessage({ type: 'eventtwin-room-scene-ready', frame: frameId }, '*');
+window.parent.postMessage({ type: 'eventtwin-room-scene-ready', frame: frameId }, window.location.origin);
 report('ready');
 </script>
 </body>

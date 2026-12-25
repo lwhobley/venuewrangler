@@ -22,7 +22,7 @@
 # HTTPS. Add it only as a separate, deliberate decision once every subdomain is
 # confirmed HTTPS-only.
 /*
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-KQIs7Jr13j3VDIIMUDNRwBUWBbH9Bk01sbyF0CiNZ6w=' 'sha256-Y0RFDgNxaSarV5gGm2RcV00pgUtl+I24C1GlgbWSC0Q='; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; media-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-Y0RFDgNxaSarV5gGm2RcV00pgUtl+I24C1GlgbWSC0Q='; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; media-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
   Strict-Transport-Security: max-age=31536000; includeSubDomains
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY

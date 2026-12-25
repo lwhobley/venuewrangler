@@ -39,6 +39,7 @@ class _FloorStudio3DViewState extends State<FloorStudio3DView> {
         .registerViewFactory(_viewType, (int viewId) => _iframe);
     _messageListener = (event) {
       final message = event as html.MessageEvent;
+      if (message.origin != html.window.location.origin) return;
       final data = message.data;
       // Match on the frame id the scene echoes back: dart:html wraps cross-frame windows in a
       // new object on every access, so comparing event.source to contentWindow never matches.
@@ -67,7 +68,7 @@ class _FloorStudio3DViewState extends State<FloorStudio3DView> {
         'type': 'eventtwin-room-scene',
         'payload': widget.sceneData,
       },
-      '*',
+      html.window.location.origin,
     );
   }
 

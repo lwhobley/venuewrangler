@@ -250,6 +250,8 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
     // to the list this loop started from: handlers are awaited, and anything enqueued (or
     // cleared by a sign-out) in the meantime must survive the flush.
     final settled = <String>{};
+    final applied = <String>{};
+    final conflictedIds = <String>{};
     final retried = <String, PendingMutation>{};
     final newConflicts = <PendingMutation>[];
     final generation = _queueGeneration;
@@ -269,12 +271,26 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
         continue;
       }
       // Not attempted while the change it depends on is still waiting (it stays in
-      // state.pending until this pass ends, hence the settled check).
+      // state.pending until this pass ends, hence the applied check). If the parent
+      // failed or conflicted, cascade-conflict this child so it never runs against
+      // a missing parent (e.g., uploading orphaned Storage files).
       final dependsOn = mutation.dependsOn;
-      if (dependsOn != null &&
-          !settled.contains(dependsOn) &&
-          state.pending.any((m) => m.id == dependsOn)) {
-        continue;
+      if (dependsOn != null) {
+        if (conflictedIds.contains(dependsOn) ||
+            state.conflicts.any((m) => m.id == dependsOn)) {
+          settled.add(mutation.id);
+          conflictedIds.add(mutation.id);
+          newConflicts.add(
+            mutation.withConflict(
+              'This change could not be saved because the item it depends on failed.',
+            ),
+          );
+          continue;
+        }
+        if (!applied.contains(dependsOn) &&
+            state.pending.any((m) => m.id == dependsOn)) {
+          continue;
+        }
       }
       final handler = _handlers[mutation.kind];
       if (handler == null) {
@@ -293,8 +309,10 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
       switch (result.outcome) {
         case MutationOutcome.applied:
           settled.add(mutation.id);
+          applied.add(mutation.id);
         case MutationOutcome.conflict:
           settled.add(mutation.id);
+          conflictedIds.add(mutation.id);
           newConflicts.add(mutation.withConflict(result.message));
         case MutationOutcome.retryableFailure:
           final attempted = mutation.withIncrementedAttempt();
@@ -304,6 +322,7 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
               'This change reached the retry limit and needs your review.',
             );
             settled.add(mutation.id);
+            conflictedIds.add(mutation.id);
             newConflicts.add(conflicted);
           } else {
             retried[mutation.id] = attempted;

@@ -452,6 +452,17 @@ async function handleRequest(
     return jsonResponse({ error: "ai_response_not_valid_json" }, 502);
   }
 
+  if (!isPhoto && !hasExpectedTextTaskShape(task, parsedResult)) {
+    console.error(`[${correlationId}]`, "Groq response did not match expected task schema");
+    await commitUsage(
+      billedPrompt,
+      groqResult.completionTokens > 0
+        ? groqResult.completionTokens
+        : Math.min(maxOutputTokens, estimateInputTokens(groqResult.content)),
+    );
+    return jsonResponse({ error: "ai_response_invalid_shape" }, 502);
+  }
+
   const billedCompletion = groqResult.completionTokens > 0
     ? groqResult.completionTokens
     : Math.min(maxOutputTokens, estimateInputTokens(groqResult.content));
@@ -472,6 +483,25 @@ async function handleRequest(
     },
     cost_usd: actualCost,
   });
+}
+
+function hasExpectedTextTaskShape(task: string, value: unknown): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const obj = value as Record<string, unknown>;
+  switch (task) {
+    case "staff_import_parse":
+      return Array.isArray(obj.staff);
+    case "inventory_parse":
+      return Array.isArray(obj.items);
+    case "scheduling_suggestion":
+      return Array.isArray(obj.suggestions);
+    case "wrangler_ask":
+      return typeof obj.answer === "string" && typeof obj.needs_more_info === "boolean";
+    case "shift_insights":
+      return Array.isArray(obj.insights);
+    default:
+      return true;
+  }
 }
 
 /** Active items in this venue that could be a bottle (food and supplies are left out). */

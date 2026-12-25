@@ -58,7 +58,7 @@ workflows:
       - name: Verify formatting
         script: dart format --output=none --set-exit-if-changed lib test
       - name: Static analysis
-        script: flutter analyze
+        script: dart analyze --fatal-infos
       - name: Run tests
         script: flutter test
       - name: Set up iOS code signing

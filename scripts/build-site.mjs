@@ -50,7 +50,7 @@ const flutterWeb = spawnSync('flutter', [
   // Self-host CanvasKit/skwasm instead of loading them from gstatic, so the
   // /app/ CSP in site/_worker.js can keep script-src to 'self'.
   '--no-web-resources-cdn',
-], { cwd: mobileDir, stdio: 'inherit', shell: true });
+], { cwd: mobileDir, stdio: 'inherit', shell: process.platform === 'win32' });
 if (flutterWeb.error) throw flutterWeb.error;
 if (flutterWeb.status !== 0) process.exit(flutterWeb.status ?? 1);
 cpSync(join(mobileDir, 'build/web'), join(output, 'app'), { recursive: true });

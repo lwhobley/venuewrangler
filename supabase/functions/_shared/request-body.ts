@@ -1,9 +1,9 @@
 export class RequestTooLargeError extends Error {}
 
-// Parses a JSON body without ever buffering more than `maxBytes`: rejects early on a declared
+// Reads a text body without ever buffering more than `maxBytes`: rejects early on a declared
 // Content-Length, and also counts streamed bytes so a missing/lying header (chunked transfer)
 // cannot bypass the cap.
-export async function readBoundedJson(req: Request, maxBytes: number): Promise<unknown> {
+export async function readBoundedText(req: Request, maxBytes: number): Promise<string> {
   const declared = req.headers.get("Content-Length");
   if (declared !== null) {
     const length = Number(declared);
@@ -26,5 +26,9 @@ export async function readBoundedJson(req: Request, maxBytes: number): Promise<u
     }
     text += decoder.decode(value, { stream: true });
   }
-  return JSON.parse(text + decoder.decode());
+  return text + decoder.decode();
+}
+
+export async function readBoundedJson(req: Request, maxBytes: number): Promise<unknown> {
+  return JSON.parse(await readBoundedText(req, maxBytes));
 }

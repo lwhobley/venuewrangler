@@ -75,6 +75,11 @@ class SupabaseSchedulesRepository implements SchedulesRepository {
   Stream<void> watchShifts(String venueId) {
     late RealtimeChannel channel;
     late StreamController<void> changes;
+    var hasSubscribed = false;
+    void notify() {
+      if (!changes.isClosed) changes.add(null);
+    }
+
     changes = StreamController<void>(
       onListen: () {
         final venueFilter = PostgresChangeFilter(
@@ -91,32 +96,37 @@ class SupabaseSchedulesRepository implements SchedulesRepository {
               schema: 'public',
               table: 'shifts',
               filter: venueFilter,
-              callback: (_) => changes.add(null),
+              callback: (_) => notify(),
             )
             .onPostgresChanges(
               event: PostgresChangeEvent.update,
               schema: 'public',
               table: 'shifts',
               filter: venueFilter,
-              callback: (_) => changes.add(null),
+              callback: (_) => notify(),
             )
             // Realtime cannot filter DELETE events, so any delete refreshes.
             .onPostgresChanges(
               event: PostgresChangeEvent.delete,
               schema: 'public',
               table: 'shifts',
-              callback: (_) => changes.add(null),
+              callback: (_) => notify(),
             )
-            // Changes made while the connection was down are not replayed.
+            // Changes made while the connection was down are not replayed. Skip the
+            // initial subscribe handshake to avoid a duplicate fetch on first load.
             .subscribe((status, _) {
-          if (status == RealtimeSubscribeStatus.subscribed &&
-              !changes.isClosed) {
-            changes.add(null);
+          if (status == RealtimeSubscribeStatus.subscribed) {
+            if (hasSubscribed) {
+              notify();
+            } else {
+              hasSubscribed = true;
+            }
           }
         });
       },
       onCancel: () async {
         await _client.removeChannel(channel);
+        if (!changes.isClosed) await changes.close();
       },
     );
     return changes.stream;

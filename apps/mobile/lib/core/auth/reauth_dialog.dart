@@ -27,7 +27,8 @@ Future<bool> confirmPasswordReauth(
   String reason = 'Enter your current password to continue.',
 }) async {
   final user = ref.read(authRepositoryProvider).currentSession?.user;
-  if (user == null) return true;
+  // Fail closed: if no signed-in session exists, never allow a gated action to proceed.
+  if (user == null) return false;
 
   final email = user.email;
   final needsPassword = email != null && email.isNotEmpty && _hasPassword(user);

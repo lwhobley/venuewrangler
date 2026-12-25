@@ -5,23 +5,28 @@ const worker = new Function(`return (${readFileSync('site/_worker.js', 'utf8').r
   fetch(request: Request, env: { ASSETS: { fetch(request: Request): Promise<Response> } }): Promise<Response>;
 };
 const env = { ASSETS: { async fetch() {
-  return new Response('<html></html>', { headers: {
-    'Content-Security-Policy': "default-src 'self'; frame-ancestors 'none'",
-    'X-Frame-Options': 'DENY',
-  } });
+  // Cloudflare Pages Advanced Mode does not apply site/_headers to worker-handled
+  // env.ASSETS.fetch responses, so the mock returns bare headers.
+  return new Response('<html></html>');
 } } };
 
 describe('3D scene embedding policy', () => {
   it('permits only same-origin framing of the actual scene asset', async () => {
     const response = await worker.fetch(new Request('https://example.test/app/assets/assets/three/scene.html?frame=1'), env);
     expect(response.headers.get('X-Frame-Options')).toBe('SAMEORIGIN');
+    expect(response.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(response.headers.get('Strict-Transport-Security')).toBe('max-age=31536000; includeSubDomains');
+    expect(response.headers.get('Cross-Origin-Resource-Policy')).toBe('same-site');
     expect(response.headers.get('Content-Security-Policy')).toContain("frame-ancestors 'self'");
     expect(response.headers.get('Content-Security-Policy')).toContain("script-src 'self' 'unsafe-inline'");
   });
-  it('keeps anti-framing protection on other assets and the app shell', async () => {
+  it('keeps anti-framing and baseline security headers on other assets and the app shell', async () => {
     for (const path of ['/app/', '/app/assets/other.html', '/app/assets/assets/three/scene-other']) {
       const response = await worker.fetch(new Request(`https://example.test${path}`), env);
       expect(response.headers.get('X-Frame-Options')).toBe('DENY');
+      expect(response.headers.get('X-Content-Type-Options')).toBe('nosniff');
+      expect(response.headers.get('Strict-Transport-Security')).toBe('max-age=31536000; includeSubDomains');
+      expect(response.headers.get('Cross-Origin-Resource-Policy')).toBe('same-site');
       expect(response.headers.get('Content-Security-Policy')).toContain("frame-ancestors 'none'");
     }
   });

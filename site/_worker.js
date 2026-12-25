@@ -16,11 +16,20 @@ export default {
       // Flutter reuses engine and bootstrap file names across releases. Keep
       // one release's shell from loading another release's cached assets.
       response.headers.set('Cache-Control', 'no-store');
+      // In Cloudflare Pages Advanced Mode, site/_headers does not run for
+      // requests routed to _worker.js, so attach baseline security headers here.
+      response.headers.set('X-Content-Type-Options', 'nosniff');
+      response.headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+      response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+      response.headers.set('Cross-Origin-Resource-Policy', 'same-site');
       if (url.pathname === '/app/assets/assets/three/scene.html' || url.pathname === '/app/assets/assets/three/scene') {
         // This one asset is deliberately embedded by the operator app. Override
-        // the static catch-all anti-framing headers only for its same-origin host.
+        // the anti-framing headers only for its same-origin host.
         response.headers.set('X-Frame-Options', 'SAMEORIGIN');
         response.headers.set('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'none'");
+      } else {
+        response.headers.set('X-Frame-Options', 'DENY');
+        response.headers.set('Content-Security-Policy', "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
       }
       return response;
     }

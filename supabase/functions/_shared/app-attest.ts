@@ -363,6 +363,9 @@ export async function verifyAppAttest(params: VerifyAppAttestParams): Promise<Ap
   }
 
   // Step 6: authData's rpIdHash (first 32 bytes) must equal SHA256(teamId.bundleId).
+  if (authData.length < 55) {
+    throw new Error("app-attest: authData is too short");
+  }
   const appIdHash = await sha256(new TextEncoder().encode(`${teamIdentifier}.${bundleIdentifier}`));
   const rpIdHash = authData.subarray(0, 32);
   if (bytesToHex(rpIdHash) !== bytesToHex(appIdHash)) {
@@ -391,6 +394,9 @@ export async function verifyAppAttest(params: VerifyAppAttestParams): Promise<Ap
   // Step 9: credentialId (bytes 55+, length-prefixed at 53-55) must equal the keyId too.
   const credentialIdLengthView = new DataView(authData.buffer, authData.byteOffset + 53, 2);
   const credentialIdLength = credentialIdLengthView.getUint16(0, false);
+  if (55 + credentialIdLength > authData.length) {
+    throw new Error("app-attest: authData credentialId length exceeds authData bounds");
+  }
   const credentialId = authData.subarray(55, 55 + credentialIdLength);
   if (bytesToBase64(credentialId) !== keyId) {
     throw new Error("app-attest: authData credentialId does not match the supplied keyId");

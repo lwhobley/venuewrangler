@@ -19,6 +19,7 @@ jobs:
   rls-authorization-tests:
     name: Apply migrations and run RLS authorization tests
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     services:
       # supabase/postgres (not vanilla postgres:16): bundles pgtap, pg_net and pg_cron, none
@@ -129,6 +130,7 @@ jobs:
   edge-functions-check:
     name: Deno check, lint and test Edge Functions
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

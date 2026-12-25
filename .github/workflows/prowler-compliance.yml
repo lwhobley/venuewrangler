@@ -106,19 +106,18 @@ jobs:
           echo "Starting Prowler GCP compliance scan..."
           
           FRAMEWORK="$PROWLER_FRAMEWORK"
-          COMPLIANCE_FLAG=""
+          args=()
           if [ "$FRAMEWORK" = "soc2" ]; then
-            COMPLIANCE_FLAG="--compliance soc2_gcp"
+            args+=(--compliance soc2_gcp)
           elif [ "$FRAMEWORK" = "cis" ]; then
-            COMPLIANCE_FLAG="--compliance cis_1.3_gcp"
+            args+=(--compliance cis_1.3_gcp)
           fi
 
-          PROJECT_ARG=""
           if [ -n "$GCP_PROJECT_ID" ]; then
-            PROJECT_ARG="--project-ids $GCP_PROJECT_ID"
+            args+=(--project-ids "$GCP_PROJECT_ID")
           fi
 
-          prowler gcp $COMPLIANCE_FLAG $PROJECT_ARG \
+          prowler gcp "${args[@]}" \
             --output-directory prowler_output/gcp \
             --output-modes html csv json-ocsf \
             --output-filename prowler-gcp-report
@@ -135,14 +134,14 @@ jobs:
           echo "Starting Prowler AWS compliance scan..."
           
           FRAMEWORK="$PROWLER_FRAMEWORK"
-          COMPLIANCE_FLAG=""
+          args=()
           if [ "$FRAMEWORK" = "soc2" ]; then
-            COMPLIANCE_FLAG="--compliance soc2_aws"
+            args+=(--compliance soc2_aws)
           elif [ "$FRAMEWORK" = "cis" ]; then
-            COMPLIANCE_FLAG="--compliance cis_3.0_aws"
+            args+=(--compliance cis_3.0_aws)
           fi
 
-          prowler aws $COMPLIANCE_FLAG \
+          prowler aws "${args[@]}" \
             --output-directory prowler_output/aws \
             --output-modes html csv json-ocsf \
             --output-filename prowler-aws-report

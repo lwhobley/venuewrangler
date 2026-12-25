@@ -63,10 +63,12 @@ async function revokeAbandonedPending(
       .limit(20);
     for (const row of rows ?? []) {
       try {
-        if (provider === "quickbooks" && row.external_account_id) {
+        if (provider === "quickbooks") {
           // Intuit revocation drops the whole company connection, including the grant this very
-          // call is about to store when it is for the same company.
-          let shared = row.external_account_id === incomingExternalAccountId;
+          // call is about to store when it is for the same company. An unknown external_account_id
+          // counts as shared (matching accountUsedByAnotherVenue) so we never risk revoking
+          // another venue's active company connection.
+          let shared = !row.external_account_id || row.external_account_id === incomingExternalAccountId;
           if (!shared) {
             const { data: active, error } = await serviceClient
               .from("payroll_connections")

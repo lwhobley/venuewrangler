@@ -122,18 +122,31 @@ jobs:
           for b in $buckets; do
             # sync makes the mirror match Supabase; --backup-dir moves anything it would
             # overwrite or delete into storage-changes/<date>/ instead of destroying it.
-            rclone sync "SUPA:${b}" "R2:${R2_BUCKET}/storage-mirror/${b}" \
-              --backup-dir "R2:${R2_BUCKET}/storage-changes/${day}/${b}" \
-              --transfers 8 --checkers 16 --retries 3 --stats-one-line --stats 30s \
-              --max-delete 1000
-            src="$(rclone size "SUPA:${b}" --json)"
-            dst="$(rclone size "R2:${R2_BUCKET}/storage-mirror/${b}" --json)"
-            echo "${b}: source ${src} | mirror ${dst}"
-            python3 - "$src" "$dst" "$b" <<'PY'
+            # Retry once if a concurrent production upload/delete changed the bucket mid-sync.
+            matched=0
+            for attempt in 1 2; do
+              rclone sync "SUPA:${b}" "R2:${R2_BUCKET}/storage-mirror/${b}" \
+                --backup-dir "R2:${R2_BUCKET}/storage-changes/${day}/${b}" \
+                --transfers 8 --checkers 16 --retries 3 --stats-one-line --stats 30s \
+                --max-delete 1000
+              src="$(rclone size "SUPA:${b}" --json)"
+              dst="$(rclone size "R2:${R2_BUCKET}/storage-mirror/${b}" --json)"
+              echo "${b} (attempt ${attempt}): source ${src} | mirror ${dst}"
+              if python3 - "$src" "$dst" <<'PY'
           import json, sys
-          src, dst, bucket = json.loads(sys.argv[1]), json.loads(sys.argv[2]), sys.argv[3]
-          if (src["count"], src["bytes"]) != (dst["count"], dst["bytes"]):
-              raise SystemExit(f"::error::{bucket}: mirror does not match source "
-                               f"({dst['count']} files/{dst['bytes']} bytes vs {src['count']}/{src['bytes']})")
+          src, dst = json.loads(sys.argv[1]), json.loads(sys.argv[2])
+          raise SystemExit(0 if (src["count"], src["bytes"]) == (dst["count"], dst["bytes"]) else 1)
           PY
+              then
+                matched=1
+                break
+              fi
+              if [ "$attempt" -eq 1 ]; then
+                echo "::warning::${b}: mirror size differed after first sync (likely concurrent upload); retrying incremental sync"
+              fi
+            done
+            if [ "$matched" -ne 1 ]; then
+              echo "::error::${b}: mirror does not match source after retry (${dst} vs ${src})"
+              exit 1
+            fi
           done

@@ -101,10 +101,18 @@ public class PushNotificationsPlugin: NSObject, FlutterPlugin, UNUserNotificatio
     withCompletionHandler completionHandler: @escaping () -> Void
   ) {
     let payload = response.notification.request.content.userInfo as? [String: Any] ?? [:]
-    pendingTappedPayload = payload
-    // Harmless no-op if Dart hasn't registered a handler yet (e.g. a cold launch still
-    // bootstrapping) — that case is covered by "consumePendingNotificationTap" instead.
-    channel?.invokeMethod("onNotificationTapped", arguments: payload)
+    // Deliver live when Dart has already registered its handler; only stash in
+    // pendingTappedPayload when the channel is not ready yet (e.g. cold launch)
+    // so a live tap is never delivered twice via consumePendingNotificationTap.
+    if let channel = channel {
+      channel.invokeMethod("onNotificationTapped", arguments: payload) { [weak self] result in
+        if result is FlutterMethodNotImplemented {
+          self?.pendingTappedPayload = payload
+        }
+      }
+    } else {
+      pendingTappedPayload = payload
+    }
     completionHandler()
   }
 

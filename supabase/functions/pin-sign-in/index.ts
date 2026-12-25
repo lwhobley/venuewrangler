@@ -18,7 +18,10 @@
 import { corsHeaders, handleCorsPreflight, serveWithCors } from "../_shared/cors.ts";
 import { createServiceClient } from "../_shared/supabase-clients.ts";
 import { enforceRateLimit } from "../_shared/rate-limit.ts";
+import { readBoundedJson, RequestTooLargeError } from "../_shared/request-body.ts";
 import { sha256Hex } from "../_shared/crypto.ts";
+
+const MAX_PIN_BODY_BYTES = 4 * 1024;
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PIN_RE = /^[0-9]{4}$/;
@@ -58,7 +61,23 @@ export async function handlePinSignIn(
   if (preflight) return preflight;
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
 
-  const raw = await req.json().catch(() => null);
+  const service = deps.serviceClient();
+  const ip = clientIp(req) ?? "unknown";
+  const ipHash = await sha256Hex(new TextEncoder().encode(`pin-ip:${ip}`));
+  const ipLimited = await deps.rateLimit(service, `pin-signin:ip:${ipHash}`, 30, 900, {
+    failOpen: false,
+  });
+  if (ipLimited) return ipLimited;
+
+  let raw: unknown;
+  try {
+    raw = await readBoundedJson(req, MAX_PIN_BODY_BYTES);
+  } catch (err) {
+    if (err instanceof RequestTooLargeError) {
+      return json({ error: "payload_too_large" }, 413);
+    }
+    return json({ error: "invalid_request" }, 400);
+  }
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return json({ error: "invalid_request" }, 400);
   }
@@ -69,14 +88,6 @@ export async function handlePinSignIn(
   if (!email || email.length > 254 || !EMAIL_RE.test(email) || !PIN_RE.test(pin)) {
     return json({ error: "invalid_request" }, 400);
   }
-
-  const service = deps.serviceClient();
-  const ip = clientIp(req) ?? "unknown";
-  const ipHash = await sha256Hex(new TextEncoder().encode(`pin-ip:${ip}`));
-  const ipLimited = await deps.rateLimit(service, `pin-signin:ip:${ipHash}`, 30, 900, {
-    failOpen: false,
-  });
-  if (ipLimited) return ipLimited;
 
   const emailHash = await sha256Hex(new TextEncoder().encode(`pin-email:${email}`));
   const emailLimited = await deps.rateLimit(service, `pin-signin:email:${emailHash}`, 10, 900, {

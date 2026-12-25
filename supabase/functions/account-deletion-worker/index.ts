@@ -93,6 +93,7 @@ Deno.serve(async (req) => {
         updated_at: new Date().toISOString() })
       .eq("id", job_id)
       .eq("status", "processing")
+      .eq("attempts", job.attempts)
       .select("id")
       .maybeSingle();
     if (completionError) throw completionError;
@@ -109,6 +110,7 @@ Deno.serve(async (req) => {
       })
       .eq("id", job_id)
       .eq("status", "processing")
+      .eq("attempts", job.attempts)
       .select("id")
       .maybeSingle();
     if (failureError || !failed) {

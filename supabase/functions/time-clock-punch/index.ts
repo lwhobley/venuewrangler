@@ -44,6 +44,17 @@ import {
   verifyAppAttestAssertion,
 } from "../_shared/punch-attestation.ts";
 import { sha256Hex } from "../_shared/crypto.ts";
+import { readBoundedJson, RequestTooLargeError } from "../_shared/request-body.ts";
+
+const ALLOWED_IOS_ASSERTION_REASONS = new Set([
+  "assertion_invalid",
+  "assertion_malformed",
+  "assertion_cbor_invalid",
+  "assertion_rp_id_mismatch",
+  "assertion_counter_replay",
+  "assertion_signature_invalid",
+  "assertion_auth_data_too_short",
+]);
 
 initObservability();
 
@@ -90,21 +101,17 @@ async function handle(req: Request): Promise<Response> {
 
   const authHeader = req.headers.get("Authorization");
   if (!authHeader) return json({ error: "missing_authorization_header" }, 401);
-  const contentLength = Number(req.headers.get("content-length") ?? "0");
-  if (Number.isFinite(contentLength) && contentLength > 16 * 1024) return json({ error: "payload_too_large" }, 413);
-
   let body: Record<string, unknown>;
   try {
-    const rawBody = await req.text();
-    if (new TextEncoder().encode(rawBody).length > 16 * 1024) {
-      return json({ error: "payload_too_large" }, 413);
-    }
-    const parsed: unknown = JSON.parse(rawBody);
+    const parsed = await readBoundedJson(req, 16 * 1024);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return json({ error: "invalid_json_body" }, 400);
     }
     body = parsed as Record<string, unknown>;
-  } catch {
+  } catch (err) {
+    if (err instanceof RequestTooLargeError) {
+      return json({ error: "payload_too_large" }, 413);
+    }
     return json({ error: "invalid_json_body" }, 400);
   }
 
@@ -300,9 +307,12 @@ async function verifyIos(
       expectedRpIdHash: await sha256Bytes(utf8(`${teamId}.${bundleId}`)),
     }));
   } catch (verificationError) {
+    const candidate = verificationError instanceof Error
+      ? verificationError.message.replace(/^assertion: /, "assertion_")
+      : "assertion_invalid";
     return {
       attested: false,
-      reason: verificationError instanceof Error ? verificationError.message.replace(/^assertion: /, "assertion_") : "assertion_invalid",
+      reason: ALLOWED_IOS_ASSERTION_REASONS.has(candidate) ? candidate : "assertion_invalid",
     };
   }
 

@@ -41,6 +41,18 @@ class _FloorStudio3DViewState extends State<FloorStudio3DView> {
       )
       ..setNavigationDelegate(
         NavigationDelegate(
+          onNavigationRequest: (request) {
+            final expected = _server?.sceneUri;
+            final target = Uri.tryParse(request.url);
+            if (expected != null &&
+                target != null &&
+                target.scheme == expected.scheme &&
+                target.host == expected.host &&
+                target.port == expected.port) {
+              return NavigationDecision.navigate;
+            }
+            return NavigationDecision.prevent;
+          },
           onPageFinished: (_) {
             _pageLoaded = true;
             // A (re)loaded page has none of the earlier data, so always resend.
@@ -73,7 +85,9 @@ class _FloorStudio3DViewState extends State<FloorStudio3DView> {
   void _onSceneMessage(String raw) {
     Map<String, Object?> message;
     try {
-      message = (jsonDecode(raw) as Map).cast<String, Object?>();
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return;
+      message = decoded.cast<String, Object?>();
     } on FormatException {
       return;
     }

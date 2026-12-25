@@ -51,18 +51,30 @@ class PushRegistrationService {
   Future<String>? _installationSecret;
   bool _disposed = false;
 
-  Future<String> _getInstallationSecret() => _installationSecret ??= () async {
-        final existing =
-            await _sessionStorage.read(pushInstallationSecretStorageKey);
-        if (existing != null) return existing;
-        final random = Random.secure();
-        final secret = List.generate(
-          32,
-          (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
-        ).join();
-        await _sessionStorage.write(pushInstallationSecretStorageKey, secret);
-        return secret;
-      }();
+  Future<String> _getInstallationSecret() {
+    final existingFuture = _installationSecret;
+    if (existingFuture != null) return existingFuture;
+    final future = () async {
+      final existing =
+          await _sessionStorage.read(pushInstallationSecretStorageKey);
+      if (existing != null) return existing;
+      final random = Random.secure();
+      final secret = List.generate(
+        32,
+        (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+      ).join();
+      await _sessionStorage.write(pushInstallationSecretStorageKey, secret);
+      return secret;
+    }();
+    _installationSecret = future;
+    future.catchError((Object _) {
+      if (identical(_installationSecret, future)) {
+        _installationSecret = null;
+      }
+      return '';
+    });
+    return future;
+  }
 
   FirebaseMessaging get _firebaseMessaging =>
       _firebaseMessagingOverride ?? FirebaseMessaging.instance;

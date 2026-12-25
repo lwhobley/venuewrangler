@@ -124,13 +124,13 @@ void main() {
     expect(find.text('Confirm your password'), findsNothing);
   });
 
-  testWidgets('skips the prompt when there is no session', (tester) async {
+  testWidgets('refuses when there is no session', (tester) async {
     await pumpTrigger(tester, auth: _FakeAuthRepository(null));
 
     await tester.tap(find.text('go'));
     await tester.pumpAndSettle();
 
-    expect(result, isTrue);
+    expect(result, isFalse);
   });
 
   testWidgets('the right password lets the action continue', (tester) async {
