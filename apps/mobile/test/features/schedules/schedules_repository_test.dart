@@ -163,14 +163,19 @@ void main() {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
     final sockets = <WebSocket>[];
+    final firstRead = Completer<void>();
+    var inserted = false;
     server.listen((request) async {
       final socket = await WebSocketTransformer.upgrade(request);
       sockets.add(socket);
-      socket.listen((frame) {
+      socket.listen((frame) async {
         final [joinRef, ref, topic, event, payload] =
             jsonDecode(frame as String) as List<dynamic>;
         Object? response = <String, Object?>{};
         if (event == 'phx_join') {
+          // A shift added after the REST snapshot, before the channel is live.
+          await firstRead.future;
+          inserted = true;
           final changes =
               ((payload as Map)['config'] as Map)['postgres_changes'];
           response = {
@@ -200,7 +205,17 @@ void main() {
       httpClient: MockClient((r) async {
         fetches++;
         events.add(null);
-        return _json(r, <Object?>[]);
+        if (!firstRead.isCompleted) firstRead.complete();
+        return _json(r, [
+          if (inserted)
+            {
+              'id': 'added-before-join',
+              'venue_id': 'venue-1',
+              'start_time': '2026-10-05T18:00:00Z',
+              'end_time': '2026-10-05T22:00:00Z',
+              'status': 'scheduled',
+            },
+        ]);
       }),
     );
     addTearDown(client.dispose);
@@ -217,13 +232,17 @@ void main() {
       expect(fetches, count);
     }
 
-    // Once to load; the initial subscribe handshake does not trigger a duplicate fetch.
-    container.listen(shiftsForVenueProvider('venue-1'), (_, __) {});
-    await fetched(1);
+    final shifts = shiftsForVenueProvider('venue-1');
+    container.listen(shifts, (_, __) {});
+    await fetched(2);
+    expect(
+      (await container.read(shifts.future)).single.id,
+      'added-before-join',
+    );
     expect(sockets, hasLength(1));
 
     // The connection drops, as it does when the app goes to the background.
     await sockets.single.close();
-    await fetched(2);
+    await fetched(3);
   });
 }

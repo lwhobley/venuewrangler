@@ -44,8 +44,7 @@ class ChecklistCompletionScreen extends ConsumerStatefulWidget {
 
 class _ChecklistCompletionScreenState
     extends ConsumerState<ChecklistCompletionScreen> {
-  /// Ticks sent to the server but not yet seen on the live stream, so the box responds at
-  /// once. An entry is dropped when the stream agrees, or reverted if the save fails.
+  /// Optimistic edits until the write fails or a current snapshot supersedes it.
   final Map<String, bool> _pending = {};
   final _writing = <String>{};
   bool _submitting = false;
@@ -89,9 +88,17 @@ class _ChecklistCompletionScreenState
             checked: checked,
           );
       if (!mounted || generation != _generation) return;
-      // The stream normally confirms within moments; if it already has, stop overriding.
       if (_live(businessDate).containsKey(itemId) == checked) {
-        setState(() => _pending.remove(itemId));
+        _pending.remove(itemId);
+      } else {
+        // A second device can reverse our write before its echo is delivered.
+        // Discard reads started before the acknowledgement. The new snapshot
+        // wins even if it disagrees. Keep the saved edit if we go offline.
+        ref.invalidate(
+          checklistLiveChecksProvider(
+            (templateId: widget.templateId, date: businessDate),
+          ),
+        );
       }
     } on PostgrestException catch (error) {
       if (!mounted || generation != _generation) return;
@@ -169,12 +176,14 @@ class _ChecklistCompletionScreenState
         !dateAsync.hasError;
     if (provider != null) {
       ref.listen(provider, (_, next) {
-        final checks = next.valueOrNull;
-        if (day != _activeDay || checks == null || _pending.isEmpty) return;
-        setState(
-          () => _pending
-              .removeWhere((id, want) => checks.containsKey(id) == want),
-        );
+        if (day != _activeDay ||
+            next.isLoading ||
+            next.hasError ||
+            !next.hasValue ||
+            _pending.isEmpty) {
+          return;
+        }
+        setState(() => _pending.removeWhere((id, _) => !_writing.contains(id)));
       });
     }
     final checkerIds = (live.values

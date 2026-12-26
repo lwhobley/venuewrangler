@@ -106,7 +106,7 @@ public class PushNotificationsPlugin: NSObject, FlutterPlugin, UNUserNotificatio
     // so a live tap is never delivered twice via consumePendingNotificationTap.
     if let channel = channel {
       channel.invokeMethod("onNotificationTapped", arguments: payload) { [weak self] result in
-        if result is FlutterMethodNotImplemented {
+        if (result as AnyObject?) === FlutterMethodNotImplemented {
           self?.pendingTappedPayload = payload
         }
       }

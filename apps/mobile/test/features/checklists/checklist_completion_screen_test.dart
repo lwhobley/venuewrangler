@@ -329,6 +329,44 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    testWidgets('a reversal before the check echo wins at sign-off',
+        (tester) async {
+      final repo = _FakeChecklistsRepository(items)..missEvent = true;
+      await open(tester, repo);
+      repo.checksGate = Completer<void>();
+      await tester.tap(find.text('Unlock door'));
+      await tester.pumpAndSettle();
+      expect(repo.checks.single.itemId, 'item-1');
+      expect(submitEnabled(tester), isFalse);
+
+      // The next snapshot contains only the other worker's change.
+      repo.checks.clear();
+      repo.checkFromAnotherDevice('item-2', by: 'user-2');
+      repo.checksGate!.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('1 of 2 done today'), findsOneWidget);
+      await tester.tap(submit());
+      await tester.pumpAndSettle();
+      expect(
+        {for (final r in repo.lastSubmittedResults!) r.itemId: r.checked},
+        {'item-1': false, 'item-2': true},
+      );
+    });
+
+    testWidgets('a failed refresh preserves an acknowledged check',
+        (tester) async {
+      final repo = _FakeChecklistsRepository(items)..missEvent = true;
+      await open(tester, repo);
+      repo.checksError = const SocketException('offline');
+      await tester.tap(find.text('Unlock door'));
+      await tester.pumpAndSettle();
+      expect(find.text('1 of 2 done today'), findsOneWidget);
+      expect(submitEnabled(tester), isTrue);
+      await tester.tap(submit());
+      await tester.pumpAndSettle();
+      expect(repo.lastSubmittedResults!.first.checked, isTrue);
+    });
+
     testWidgets('a rejected check cannot enter a sign-off', (tester) async {
       final repo = _FakeChecklistsRepository(items)..write = Completer<void>();
       await open(tester, repo);

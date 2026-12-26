@@ -8,7 +8,10 @@ select is((select string_agg(n.nspname || '.' || p.proname, ', ') from pg_proc p
   where n.nspname in ('public', 'app_hidden') and p.prosrc ~ '40001|40P01|serialization_failure|deadlock_detected'), null,
   'no function raises an error the API would retry for ever');
 select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-  where n.nspname in ('public', 'app_hidden') and p.prosrc like '%''PT409''%'), 10, 'the conflicts are still reported');
+  where n.nspname in ('public', 'app_hidden') and p.prosrc like '%''PT409''%'), 11, 'the conflicts are still reported');
+select ok((select prosrc like '%''PT409''%' from pg_proc
+  where oid = 'app_hidden.lock_requested_shift_hours()'::regprocedure),
+  'a concurrent shift edit is reported as a conflict when a request is created');
 select ok((select bool_and(p.prosecdef and p.proconfig @> array['search_path=""']) from pg_proc p where p.proname in ('update_floor_table_status', 'seat_reservation_holds')),
   'rewritten functions keep their settings');
 

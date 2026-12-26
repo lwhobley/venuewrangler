@@ -2,7 +2,7 @@
 -- its table reserved, and clearing a table keeps that marker.
 
 begin;
-select plan(11);
+select plan(13);
 
 insert into auth.users (id, email, email_confirmed_at) values
   ('d1000000-0000-4000-8000-0000000000b1', 'promote-mgr@example.com', now());
@@ -31,6 +31,31 @@ insert into public.floor_table_assignments (table_id, reservation_id, hold_type,
   ('d6000000-0000-4000-8000-0000000000b1', 'd7000000-0000-4000-8000-0000000000b1', 'reserved', now() + interval '10 minutes', now() + interval '100 minutes'),
   ('d6000000-0000-4000-8000-0000000000b2', 'd7000000-0000-4000-8000-0000000000b2', 'reserved', now() + interval '10 minutes', now() + interval '100 minutes'),
   ('d6000000-0000-4000-8000-0000000000b3', 'd7000000-0000-4000-8000-0000000000b3', 'reserved', now() + interval '4 hours', now() + interval '330 minutes');
+
+-- Simulate the same SQLSTATE as statement_timeout during the update.
+-- Catch it outside the promoter so we can inspect this same session.
+create function pg_temp.cancel_promotion() returns trigger language plpgsql as $$
+begin
+  raise exception 'cancel promotion' using errcode = '57014';
+end;
+$$;
+create trigger cancel_promotion before update on public.floor_tables
+  for each row execute function pg_temp.cancel_promotion();
+do $$
+begin
+  perform app_hidden.promote_due_floor_holds();
+  raise exception 'the promotion should have been cancelled';
+exception when query_canceled then
+  null;
+end;
+$$;
+drop trigger cancel_promotion on public.floor_tables;
+select ok((select status = 'available' from public.floor_tables where id='d6000000-0000-4000-8000-0000000000b1'),
+  'cancellation rolls back the promotion');
+-- Only a leaked session lock could be unlocked here. Transaction locks
+-- from the assignment fixture do not count.
+select ok(not pg_advisory_unlock(hashtext('floor-table:d3000000-0000-4000-8000-0000000000b1:d6000000-0000-4000-8000-0000000000b1')),
+  'cancelled promotion leaves no session lock');
 
 -- 1. The promoter marks only the table whose hold is due within the lead window.
 select is(app_hidden.promote_due_floor_holds(), 1, 'one available table has a hold due soon');

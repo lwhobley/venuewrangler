@@ -75,7 +75,6 @@ class SupabaseSchedulesRepository implements SchedulesRepository {
   Stream<void> watchShifts(String venueId) {
     late RealtimeChannel channel;
     late StreamController<void> changes;
-    var hasSubscribed = false;
     void notify() {
       if (!changes.isClosed) changes.add(null);
     }
@@ -112,16 +111,10 @@ class SupabaseSchedulesRepository implements SchedulesRepository {
               table: 'shifts',
               callback: (_) => notify(),
             )
-            // Changes made while the connection was down are not replayed. Skip the
-            // initial subscribe handshake to avoid a duplicate fetch on first load.
+            // The first REST read can finish before the channel joins. Refresh
+            // on every join to cover edits made while we were disconnected.
             .subscribe((status, _) {
-          if (status == RealtimeSubscribeStatus.subscribed) {
-            if (hasSubscribed) {
-              notify();
-            } else {
-              hasSubscribed = true;
-            }
-          }
+          if (status == RealtimeSubscribeStatus.subscribed) notify();
         });
       },
       onCancel: () async {
