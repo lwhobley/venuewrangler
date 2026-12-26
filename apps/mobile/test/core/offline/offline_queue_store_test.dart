@@ -27,10 +27,10 @@ void main() {
 
     final restored = await store.loadAll();
     expect(restored, hasLength(1));
-    expect(restored.single.id, mutation.id);
+    expect(restored!.single.id, mutation.id);
     expect(restored.single.userId, mutation.userId);
 
     await file.writeAsString('{incomplete');
-    expect((await store.loadAll()).single.id, mutation.id);
+    expect((await store.loadAll())!.single.id, mutation.id);
   });
 }

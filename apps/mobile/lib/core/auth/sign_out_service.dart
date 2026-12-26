@@ -132,7 +132,9 @@ Future<void> _cleanup(ProviderContainer container, String? userId) async {
     // sent are kept too.
     final queue = container.read(offlineQueueControllerProvider);
     if (defaultTargetPlatform != TargetPlatform.iOS ||
-        (queue.pending.isEmpty && queue.conflicts.isEmpty)) {
+        (queue.pending.isEmpty &&
+            queue.conflicts.isEmpty &&
+            !queue.storeBehind)) {
       await container.read(pickerTemporaryFilesCleanerProvider)();
     }
   } catch (error) {
@@ -225,6 +227,9 @@ Future<void> confirmAndSignOut(
     }
   } catch (error) {
     debugPrint('Sign-out: unsent changes could not be counted: $error');
+    final known =
+        container.read(offlineQueueControllerProvider).forUser(userId);
+    unsent = known.pending.length + known.conflicts.length;
   }
   try {
     draft = userId != null &&

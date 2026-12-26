@@ -12,11 +12,18 @@ import 'package:venuewrangler_mobile/core/offline/offline_queue_store.dart';
 import 'package:venuewrangler_mobile/core/offline/pending_mutation.dart';
 
 class _Store implements OfflineQueueStore {
-  @override
-  Future<List<PendingMutation>> loadAll() async => const [];
+  List<PendingMutation> saved = const [];
+  bool failing = false;
 
   @override
-  Future<void> saveAll(List<PendingMutation> mutations) async {}
+  Future<List<PendingMutation>> loadAll() async =>
+      failing ? throw StateError('storage is locked') : saved;
+
+  @override
+  Future<void> saveAll(List<PendingMutation> mutations) async {
+    if (failing) throw StateError('storage is locked');
+    saved = mutations;
+  }
 }
 
 class _RecordingController extends OfflineQueueController {
@@ -160,6 +167,46 @@ void main() {
       expect(controller.flushes, isEmpty);
 
       container.dispose();
+    });
+
+    testWidgets('storage that failed is tried again with nothing pending',
+        (tester) async {
+      for (final atLaunch in [true, false]) {
+        final store = _Store()
+          ..saved = [
+            if (atLaunch)
+              queued('m1', 'user-1')
+            else
+              queued('m1', 'user-1').withConflict('changed'),
+          ]
+          ..failing = atLaunch;
+        final container = ProviderContainer(
+          overrides: [
+            offlineQueueStoreProvider.overrideWithValue(store),
+            offlineQueueHandlersProvider.overrideWithValue({
+              'test_kind': (_) async =>
+                  const MutationResult(MutationOutcome.applied),
+            }),
+            currentUserIdProvider.overrideWith((ref) => 'user-1'),
+            connectivityChangesProvider.overrideWithValue(const Stream.empty()),
+          ],
+        );
+        container.read(offlineQueueConnectivityProvider);
+        await tester.pump(const Duration(milliseconds: 10));
+        if (!atLaunch) {
+          store.failing = true;
+          await container
+              .read(offlineQueueControllerProvider.notifier)
+              .dismissConflict('m1');
+        }
+        expect(store.saved, hasLength(1));
+
+        store.failing = false;
+        await tester.pump(kOfflineQueueFirstRetryDelay * 2);
+        await tester.pump(const Duration(milliseconds: 10));
+        expect(store.saved, isEmpty, reason: 'at launch: $atLaunch');
+        container.dispose();
+      }
     });
 
     testWidgets('disposing the provider cancels the retry', (tester) async {

@@ -36,7 +36,8 @@ never undone. One tab sends at a time (`whileSending`), so a change is not sent 
 for over a minute loses its turn, so handlers still have to be safe to repeat.
 
 A store that cannot be read is never saved over. Until it can be, new work stays in memory,
-`enqueue` returns false and the person is told to keep the app open.
+`enqueue` returns false and the person is told to keep the app open. `OfflineQueueState.storeBehind`
+keeps the retry timer going until storage works again.
 
 Consumers, each registering its own `MutationHandler`(s) into `offlineQueueHandlersProvider`
 (merged in `app/bootstrap.dart`) rather than this folder growing feature-specific branches:
