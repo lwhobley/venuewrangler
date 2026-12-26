@@ -841,6 +841,103 @@ void main() {
         expect(stored(), ['m2']);
       });
 
+      test('a queue that cannot be read is never saved over', () async {
+        store.saved = [_mutation(id: 'earlier')];
+        store.failReads = true;
+        final controller = await tab(online: false);
+        expect(await controller.enqueue(_mutation(id: 'new')), isFalse);
+        expect(stored(), ['earlier']);
+        expect(controller.state.pending.map((m) => m.id), ['new']);
+
+        // The next pass that can read it saves both.
+        store.failReads = false;
+        await controller.flush();
+        expect(stored().toSet(), {'earlier', 'new'});
+        expect(await controller.enqueue(_mutation(id: 'more')), isTrue);
+      });
+
+      test("an older copy does not undo another tab's conflict", () async {
+        store.saved = [_mutation()];
+        final refused = OfflineQueueController(
+          store,
+          {
+            'test_kind': (_) async => const MutationResult(
+                  MutationOutcome.conflict,
+                  message: 'changed by someone else',
+                ),
+          },
+          storeIsShared: true,
+        );
+        addTearDown(refused.dispose);
+        final stale = await tab();
+        await refused.flush();
+
+        await stale.enqueue(_mutation(id: 'unrelated'));
+        expect(
+          store.saved.singleWhere((m) => m.id == 'm1').conflictReason,
+          'changed by someone else',
+        );
+        expect(stale.state.conflicts.map((m) => m.id), ['m1']);
+        await stale.flush();
+        expect(sent, ['sent']);
+
+        // Resolving it in one tab resolves it in both.
+        await stale.dismissConflict('m1');
+        await refused.flush();
+        expect(refused.state.conflicts, isEmpty);
+        expect(stored(), isEmpty);
+      });
+
+      test('work of a tab that was closed is sent by the one still open',
+          () async {
+        final open = await tab();
+        final closed = await tab(online: false);
+        await closed.enqueue(_mutation());
+        await open.flush();
+        expect(sent, ['sent']);
+        expect(stored(), isEmpty);
+      });
+
+      test('two tabs reconnecting together send a change once', () async {
+        for (final outcome in [
+          MutationOutcome.applied,
+          MutationOutcome.retryableFailure,
+        ]) {
+          store.saved = [_mutation()];
+          Future<void> turn = Future.value();
+          final calls = <String>[];
+          OfflineQueueController open(String name) {
+            final controller = OfflineQueueController(
+              store,
+              {
+                'test_kind': (_) async {
+                  calls.add(name);
+                  await Future<void>.delayed(const Duration(milliseconds: 5));
+                  return MutationResult(outcome);
+                },
+              },
+              storeIsShared: true,
+              whileSending: (send) => turn = turn.then((_) => send()),
+            );
+            addTearDown(controller.dispose);
+            return controller;
+          }
+
+          final a = open('a');
+          final b = open('b');
+          await Future.wait([a.ready, b.ready]);
+          await Future.wait([a.flush(), b.flush()]);
+          expect(calls, ['a'], reason: '$outcome');
+
+          // Something that failed is tried again on the next occasion, by either.
+          await b.flush();
+          expect(
+            calls,
+            outcome == MutationOutcome.applied ? ['a'] : ['a', 'b'],
+          );
+        }
+      });
+
       test('work that could not be read at launch is kept, then sent',
           () async {
         store.saved = [_mutation(id: 'earlier')];

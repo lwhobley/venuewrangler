@@ -204,6 +204,38 @@ void main() {
     expect(find.byType(AlertDialog), findsNothing);
   });
 
+  testWidgets('breaks that overlap are pointed out and cannot be saved',
+      (tester) async {
+    TimeBreak at(int from, int to) => TimeBreak(
+          type: 'unpaid',
+          startAt: DateTime.utc(2026, 3, 8, 4, from),
+          endAt: DateTime.utc(2026, 3, 8, 4, to),
+        );
+    final repo = await _pumpReview(
+      tester,
+      'America/Chicago',
+      breaks: [at(0, 30), at(10, 40), at(20, 50)],
+    );
+    expect(find.textContaining('Breaks overlap'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'tapped twice');
+    await tester.pump();
+
+    Future<void> removeFirstAndSave() async {
+      await tester.ensureVisible(find.text('Remove break').first);
+      await tester.tap(find.text('Remove break').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save correction'));
+      await tester.pumpAndSettle();
+    }
+
+    await removeFirstAndSave();
+    expect(find.textContaining('Two breaks overlap'), findsOneWidget);
+    expect(repo.corrections, isEmpty);
+
+    await removeFirstAndSave();
+    expect(repo.corrections.single.breaks, hasLength(1));
+  });
+
   testWidgets('a refused correction keeps what was entered and says why',
       (tester) async {
     final repo =

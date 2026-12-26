@@ -100,7 +100,17 @@ class SecureStorageOfflineQueueStore implements OfflineQueueStore {
 
   @override
   Future<List<PendingMutation>> loadAll() async {
-    final raw = await _storage.read(key: key);
+    final String? raw;
+    try {
+      raw = await _storage.read(key: key);
+    } catch (error) {
+      // A browser that cannot decrypt it never will: the key it was saved with is gone. Anything
+      // else may pass, and the queue is not saved over until it can be read.
+      if (!kIsWeb || !'$error'.contains('OperationError')) rethrow;
+      debugPrint('Offline queue can no longer be decrypted; dropped: $error');
+      await _storage.delete(key: key);
+      return const [];
+    }
     if (raw == null || raw.trim().isEmpty) {
       if (migrateLegacyFile) return _importLegacyFile();
       return const [];

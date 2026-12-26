@@ -58,6 +58,25 @@ class PendingMutation {
         dependsOn: dependsOn,
       );
 
+  /// The further along of two copies of the same change, held by two browser tabs: a conflict
+  /// stays a conflict until someone resolves it (which removes it), and attempts only go up.
+  PendingMutation mergedWith(PendingMutation other) {
+    final attempts =
+        attemptCount > other.attemptCount ? attemptCount : other.attemptCount;
+    final reason = conflictReason ?? other.conflictReason;
+    if (attempts == attemptCount && reason == conflictReason) return this;
+    return PendingMutation(
+      id: id,
+      kind: kind,
+      payload: payload,
+      createdAt: createdAt,
+      attemptCount: attempts,
+      userId: userId,
+      conflictReason: reason,
+      dependsOn: dependsOn,
+    );
+  }
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'kind': kind,

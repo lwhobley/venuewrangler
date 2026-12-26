@@ -10,6 +10,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../../core/auth/auth_providers.dart';
 import '../../../core/errors/transport_failure.dart';
+import '../../../core/offline/offline_queue_controller.dart';
 import '../../../core/offline/offline_queue_providers.dart';
 import '../../../core/widgets/offline_conflict_banner.dart';
 import '../../../core/widgets/show_dialog_disposing.dart';
@@ -325,15 +326,12 @@ class IncidentListScreen extends ConsumerWidget {
       description: description,
       severity: severity,
     );
-    await container
+    final saved = await container
         .read(offlineQueueControllerProvider.notifier)
         .enqueue(mutation);
 
     messenger.showSnackBar(
-      const SnackBar(
-        content:
-            Text("Saved offline — this will sync once you're back online."),
-      ),
+      SnackBar(content: Text(queuedOfflineMessage(saved: saved))),
     );
   }
 }
@@ -405,7 +403,7 @@ Future<void> _attachPhoto(
       );
       return;
     }
-    await _attachPhotoOffline(
+    final saved = await _attachPhotoOffline(
       container,
       incidentId: incidentId,
       venue: venue,
@@ -416,16 +414,21 @@ Future<void> _attachPhoto(
     messenger.showSnackBar(
       SnackBar(
         content: Text(
-          justReported
-              ? "Incident reported. The photo will upload once you're back online."
-              : "The photo will upload once you're back online.",
+          [
+            if (justReported) 'Incident reported.',
+            if (saved)
+              "The photo will upload once you're back online."
+            else
+              "The photo isn't saved for sending yet. Keep the app open until you're back online.",
+          ].join(' '),
         ),
       ),
     );
   }
 }
 
-Future<void> _attachPhotoOffline(
+/// Returns whether the upload is stored on this device (see [OfflineQueueController.enqueue]).
+Future<bool> _attachPhotoOffline(
   ProviderContainer container, {
   required String incidentId,
   required Venue venue,
@@ -444,7 +447,7 @@ Future<void> _attachPhotoOffline(
     objectPath: resolvedObjectPath,
     localFilePath: photoPath,
   );
-  await container
+  return container
       .read(offlineQueueControllerProvider.notifier)
       .enqueue(mutation);
 }
