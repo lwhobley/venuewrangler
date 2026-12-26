@@ -66,20 +66,16 @@ class SupabaseEmployeeProfilesRepository implements EmployeeProfilesRepository {
   Future<void> saveHr(StaffProfileKey key, Map<String, dynamic> fields) async {
     // Only known HR columns reach the DB; RLS and the employment guard are authoritative.
     final allowed = {...personalHrFields.keys, ...employmentHrFields.keys};
-    final row = await client
-        .from('employee_hr_profiles')
-        .upsert(
-          {
-            for (final e in fields.entries)
-              if (allowed.contains(e.key)) e.key: e.value,
-            'venue_id': key.venueId,
-            'user_id': key.userId,
-          },
-          onConflict: 'venue_id,user_id',
-        )
-        .select('user_id')
-        .maybeSingle();
-    if (row == null) {
+    final rows = await client.from('employee_hr_profiles').upsert(
+      {
+        for (final e in fields.entries)
+          if (allowed.contains(e.key)) e.key: e.value,
+        'venue_id': key.venueId,
+        'user_id': key.userId,
+      },
+      onConflict: 'venue_id,user_id',
+    ).select('user_id');
+    if (rows.isEmpty) {
       await throwForUnappliedUpdate(
         rowExists: () async {
           final existing = await client

@@ -84,11 +84,10 @@ class ScheduleListScreen extends ConsumerWidget {
                   ),
                 ),
                 data: (shifts) {
-                  final pendingSwaps = swapsAsync.maybeWhen(
-                    data: (swaps) =>
-                        swaps.where((s) => s.status.isOpen).toList(),
-                    orElse: () => const <ShiftSwap>[],
-                  );
+                  // The last ones that loaded, when a reload got no answer.
+                  final pendingSwaps = [
+                    ...?swapsAsync.valueOrNull?.where((s) => s.status.isOpen),
+                  ];
                   if (shifts.isEmpty && pendingSwaps.isEmpty) {
                     return LayoutBuilder(
                       builder: (context, constraints) => SingleChildScrollView(

@@ -91,20 +91,25 @@ class _TimeReviewScreenState extends ConsumerState<TimeReviewScreen> {
     if (!ensureSupported(context, clock)) return;
     final container = ProviderScope.containerOf(context, listen: false);
     final repository = ref.read(timeReviewRepositoryProvider);
+    var tried = false;
     await showDialog<void>(
       context: context,
       builder: (_) => PunchCorrectionDialog(
         entry: entry,
         clock: clock,
         name: name,
-        save: ({out, breaks, required reason}) => repository.correct(
-          entry,
-          out: out,
-          breaks: breaks,
-          reason: reason,
-        ),
+        save: ({out, breaks, required reason}) {
+          tried = true;
+          return repository.correct(
+            entry,
+            out: out,
+            breaks: breaks,
+            reason: reason,
+          );
+        },
       ),
     );
+    if (!tried) return;
     // Also after a refusal: the punch may have changed since it was listed.
     container
       ..invalidate(timeReviewProvider(key))
@@ -179,9 +184,10 @@ class _TimeReviewScreenState extends ConsumerState<TimeReviewScreen> {
                 'Open punches are provisional. Export includes unpaid-break deductions.',
               ),
             ),
+            if (review.isLoading && review.hasValue)
+              const LinearProgressIndicator(),
             Expanded(
               child: review.when(
-                skipLoadingOnRefresh: false,
                 loading: () => const Center(child: CircularProgressIndicator()),
                 error: (_, __) => Center(
                   child: TextButton(

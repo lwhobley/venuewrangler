@@ -1,8 +1,8 @@
 import 'dart:async';
 
-import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/network/reload_on_resume.dart';
 import '../../../core/network/supabase_providers.dart';
 import '../data/schedules_repository.dart';
 import '../domain/shift.dart';
@@ -69,9 +69,11 @@ final shiftSwapsForVenueProvider =
   ref.listen(_swapChangesForVenueProvider(venueId), (_, next) {
     if (next.hasValue) ref.invalidateSelf();
   });
-  final lifecycle = AppLifecycleListener(onResume: ref.invalidateSelf);
-  ref.onDispose(lifecycle.dispose);
-  return ref.watch(schedulesRepositoryProvider).fetchSwapsForVenue(venueId);
+  final repository = ref.watch(schedulesRepositoryProvider);
+  return loadAndReloadOnResume(
+    ref,
+    () => repository.fetchSwapsForVenue(venueId),
+  );
 });
 
 /// user id → the job roles they hold at the venue (e.g. Server, Bartender).

@@ -128,7 +128,13 @@ Future<void> _cleanup(ProviderContainer container, String? userId) async {
     }
   }
   try {
-    await container.read(pickerTemporaryFilesCleanerProvider)();
+    // On iOS this empties the whole temporary folder, where photos that are still waiting to be
+    // sent are kept too.
+    final queue = container.read(offlineQueueControllerProvider);
+    if (defaultTargetPlatform != TargetPlatform.iOS ||
+        (queue.pending.isEmpty && queue.conflicts.isEmpty)) {
+      await container.read(pickerTemporaryFilesCleanerProvider)();
+    }
   } catch (error) {
     debugPrint('Sign-out: picker temp files not cleared: $error');
   }

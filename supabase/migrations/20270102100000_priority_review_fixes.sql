@@ -5,6 +5,85 @@
 -- Team: removing someone also withdraws invitations still waiting for them, which would let them
 -- straight back in. Removing a co-owner or organization admin ends every role they hold there.
 -- ---------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION app_hidden.enforce_invite_revoke_only()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+begin
+  if app_hidden.account_deletion_in_progress() then
+    return new;
+  end if;
+
+  if old.status <> 'pending' then
+    raise exception 'invites can only move from pending to revoked or accepted'
+      using errcode = '42501';
+  end if;
+
+  -- Revoking or reconciling a live invite needs authority over the role it ALREADY grants, not
+  -- just the role being requested. Otherwise a venue_manager could re-invite (or revoke) an email
+  -- that an organization admin had invited as venue_manager. Every client and DEFINER path that
+  -- revokes or reconciles (direct RLS update, revoke_invite, prepare_staff_invite) lands here.
+  -- Accepting is the invitee's own action and is gated separately below; expired invites grant
+  -- nothing, so any manager may clear them.
+  if new.status in ('revoked', 'pending')
+     and old.expires_at > now()
+     and auth.uid() is not null
+     -- remove_member has already checked that the caller may remove this person.
+     and not (new.status = 'revoked' and app_hidden.privilege_gate_is_open('member_removal')) then
+    if not app_hidden.can_manage_member_role(old.organization_id, old.venue_id, old.role) then
+      raise exception 'Only organization owners and admins may change a manager invite'
+        using errcode = '42501';
+    end if;
+    if old.role = 'venue_manager' and not app_hidden.mfa_satisfied() then
+      raise exception 'mfa_required' using errcode = '42501';
+    end if;
+  end if;
+
+  -- DEFINER reconcile path: status stays pending; only role / display_name may change, the expiry may be extended, and
+  -- invited_by may only become the re-inviting caller.
+  if new.status = 'pending'
+     and app_hidden.privilege_gate_is_open('invite_reconcile') then
+    if new.organization_id is distinct from old.organization_id
+      or new.venue_id is distinct from old.venue_id
+      or new.email is distinct from old.email
+      or (new.invited_by is distinct from old.invited_by
+          and new.invited_by is distinct from auth.uid())
+      or new.created_at is distinct from old.created_at
+      or new.expires_at < old.expires_at
+    then
+      raise exception 'only an invite''s role, display_name or expiry may be reconciled'
+        using errcode = '42501';
+    end if;
+    return new;
+  end if;
+
+  if new.status = 'revoked' then
+    null; -- managers (RLS) or revoke_invite
+  elsif new.status = 'accepted' then
+    if not app_hidden.privilege_gate_is_open('invite_accept') then
+      raise exception 'invites are accepted through accept_invite' using errcode = '42501';
+    end if;
+  else
+    raise exception 'invites can only move from pending to revoked or accepted'
+      using errcode = '42501';
+  end if;
+
+  if new.organization_id is distinct from old.organization_id
+    or new.venue_id is distinct from old.venue_id
+    or new.email is distinct from old.email
+    or new.role is distinct from old.role
+    or new.invited_by is distinct from old.invited_by
+    or new.created_at is distinct from old.created_at
+    or new.expires_at is distinct from old.expires_at
+  then
+    raise exception 'only an invite''s status may be changed' using errcode = '42501';
+  end if;
+  return new;
+end;
+$function$;
+
 CREATE OR REPLACE FUNCTION public.remove_member(p_membership_id uuid)
  RETURNS void
  LANGUAGE plpgsql
@@ -64,12 +143,14 @@ begin
   where m.id = v_m.id
      or (v_m.venue_id is null and m.user_id = v_m.user_id and m.organization_id = v_m.organization_id);
 
+  perform app_hidden.open_privilege_gate('member_removal');
   update public.invites i
      set status = 'revoked'
    where i.organization_id = v_m.organization_id
      and i.status = 'pending'
      and lower(i.email) = (select lower(u.email) from auth.users u where u.id = v_m.user_id)
      and (v_m.venue_id is null or i.venue_id = v_m.venue_id);
+  perform app_hidden.close_privilege_gate('member_removal');
 
   for v_entry in
     select * from public.time_entries te
@@ -168,11 +249,16 @@ begin
   end if;
   return query
     select t.id, t.anonymized_user_label,
-      -- Kept with the wage record the venue must hold, and needed to pay the last wages.
-      (select w.legal_name from public.retained_wage_profiles w
-       where w.venue_id = p_venue_id and w.anonymized_user_label = t.anonymized_user_label
-         and nullif(trim(w.legal_name), '') is not null
-       order by w.retained_at desc limit 1),
+      -- Kept with the wage record the venue must hold, and needed to pay the last wages. Like any
+      -- former employee's record, it is for owners and organization admins only.
+      case when app_hidden.has_venue_role(
+        p_venue_id, array['organization_owner', 'organization_admin']::public.app_role[]
+      ) then
+        (select w.legal_name from public.retained_wage_profiles w
+         where w.venue_id = p_venue_id and w.anonymized_user_label = t.anonymized_user_label
+           and nullif(trim(w.legal_name), '') is not null
+         order by w.retained_at desc limit 1)
+      end,
       t.clock_in_at, t.clock_out_at, t.breaks
     from public.retained_time_entries t
     where t.venue_id = p_venue_id and t.retention_reason = 'account_deletion'
@@ -248,6 +334,14 @@ $function$;
 revoke all on function public.correct_time_entry(uuid, timestamptz, jsonb, text, timestamptz) from public, anon;
 grant execute on function public.correct_time_entry(uuid, timestamptz, jsonb, text, timestamptz) to authenticated;
 
+-- Hours kept so far from someone who was clocked in end when the account was deleted.
+update public.retained_time_entries t
+set clock_out_at = t.retained_at,
+    breaks = case when jsonb_array_length(t.breaks) > 0 and (t.breaks -> -1 ->> 'end_at') is null
+      then jsonb_set(t.breaks, array[(jsonb_array_length(t.breaks) - 1)::text, 'end_at'], to_jsonb(t.retained_at))
+      else t.breaks end
+where t.clock_out_at is null and t.retention_reason = 'account_deletion';
+
 -- Deleting an account while clocked in ends the punch, and an open break, at that moment. The kept
 -- record had no end, so its hours could not be worked out.
 do $$
@@ -292,10 +386,12 @@ begin
           select 1 from public.reservations held
           where held.beo_id = b.id and held.status not in ('cancelled', 'no_show')
         )))
-        -- Marked complete: the party has left, so the rest of its time is free again.
+        -- Marked complete: the party has left, so the rest of its time is free again. Not before
+        -- it was due, which is a mistake, and not for the new date of one being moved.
         and not exists (
           select 1 from public.reservations done
-          where done.beo_id = b.id and done.status = 'completed' and done.reservation_time = b.event_date
+          where done.beo_id = b.id and done.status = 'completed' and done.reservation_time <= now()
+            and (b.status = 'confirmed' or done.reservation_time = b.event_date)
         )
         and b.event_date is not null
         and new.beo_id is distinct from b.id
@@ -307,7 +403,8 @@ begin
       join public.crm_beos b on b.id = held.beo_id
       where held.venue_id = new.venue_id
         and held.id <> new.id
-        and held.status not in ('cancelled', 'no_show', 'completed')
+        and held.status not in ('cancelled', 'no_show')
+        and (held.status <> 'completed' or held.reservation_time > now())
         and b.status in ('confirmed', 'amended')
         and new.beo_id is distinct from b.id
         and new.reservation_time < held.reservation_time + make_interval(mins => held.duration_minutes)
@@ -315,6 +412,18 @@ begin
     )
   ) then
     raise exception 'reservation_hold_conflict: the requested time overlaps a confirmed event'
+      using errcode = '23505';
+  end if;
+  -- An event put back after it was completed: its time may have been booked since.
+  if tg_op = 'UPDATE' and new.beo_id is not null and old.status = 'completed'
+     and new.status not in ('cancelled', 'no_show', 'completed') and exists (
+      select 1 from public.reservations r
+      where r.venue_id = new.venue_id and r.id <> new.id
+        and r.status not in ('cancelled', 'no_show', 'completed')
+        and r.reservation_time < new.reservation_time + make_interval(mins => new.duration_minutes)
+        and r.reservation_time + make_interval(mins => r.duration_minutes) > new.reservation_time
+    ) then
+    raise exception 'reservation_hold_conflict: the time was booked after this event was completed'
       using errcode = '23505';
   end if;
   return new;
@@ -362,11 +471,12 @@ begin
     if not exists (
       select 1 from public.reservations done
       where done.beo_id = new.id and done.status = 'completed'
-        and done.reservation_time = new.event_date
+        and done.reservation_time = new.event_date and done.reservation_time <= now()
     ) and exists (
       select 1 from public.reservations r
       where r.venue_id = new.venue_id
-        and r.status not in ('cancelled', 'no_show', 'completed')
+        and r.status not in ('cancelled', 'no_show')
+        and (r.status <> 'completed' or (r.beo_id is not null and r.reservation_time > now()))
         and r.beo_id is distinct from new.id
         and r.reservation_time < new.event_date + interval '240 minutes'
         and r.reservation_time + make_interval(mins => r.duration_minutes)
@@ -421,7 +531,7 @@ begin
   if tg_op = 'UPDATE' then
     if new.status = 'cancelled' and old.status is distinct from 'cancelled' then
       update public.reservations set status = 'cancelled', updated_at = now()
-        where beo_id = new.id and status <> 'completed';
+        where beo_id = new.id and (status <> 'completed' or reservation_time > now());
     end if;
     if new.status is distinct from old.status then
       insert into public.crm_activity_log (venue_id, lead_id, actor_id, kind, detail)
@@ -503,6 +613,7 @@ declare
   c_later_hold_lead constant interval := interval '30 minutes';
   v_later_hold boolean;
   v_ends_at timestamptz := p_ends_at;
+  v_own_turn boolean;
 begin
   if not app_hidden.has_venue_role(
     p_venue_id,
@@ -573,6 +684,16 @@ begin
   ) then
     raise exception 'reservation already assigned' using errcode = '23505';
   end if;
+  -- Being seated at the tables it booked, with nobody else due there before it.
+  v_own_turn := p_hold_type = 'seated' and v_held_ids @> p_table_ids and not exists (
+    select 1 from public.floor_table_assignments a
+    where a.table_id = any (p_table_ids) and a.released_at is null and a.ends_at > now()
+      and a.reservation_id is distinct from p_reservation_id
+      and a.starts_at < (
+        select min(own.starts_at) from public.floor_table_assignments own
+        where own.reservation_id = p_reservation_id and own.released_at is null
+      )
+  );
   -- This booking's open holds, on these tables or any other, are replaced by this assignment.
   if cardinality(v_held_ids) > 0 then
     perform app_hidden.release_floor_assignments(p_venue_id, v_held_ids, p_reservation_id);
@@ -593,7 +714,7 @@ begin
       t.status = 'available'
       or (v_later_hold and t.status <> 'out_of_service')
       -- Its own table, still shown as reserved because the next booking is near too.
-      or (p_hold_type = 'seated' and v_held_ids @> p_table_ids and t.status in ('reserved', 'held'))
+      or (v_own_turn and t.status in ('reserved', 'held'))
     );
   if v_table_count <> cardinality(p_table_ids) then
     raise exception 'one or more selected tables are unavailable at this venue'
@@ -606,7 +727,7 @@ begin
 
   -- A party seated late at the table it booked keeps it until the next booking, which was already
   -- allowed to follow it. At any other table the whole visit has to fit.
-  if p_hold_type = 'seated' and v_held_ids @> p_table_ids then
+  if v_own_turn then
     select least(p_ends_at, min(a.starts_at)) into v_ends_at
     from public.floor_table_assignments a
     where a.table_id = any (p_table_ids) and a.released_at is null and a.starts_at > p_starts_at;
@@ -645,7 +766,8 @@ CREATE OR REPLACE FUNCTION public.erase_guest(p_guest_id uuid)
 AS $function$
 declare
   v_g public.guests;
-  v_shared boolean;
+  v_phone_shared boolean;
+  v_email_shared boolean;
   v_reservations uuid[];
   v_leads uuid[];
   v_beos uuid[];
@@ -661,22 +783,23 @@ begin
   end if;
   -- Bookings and leads that are not linked to any guest are matched by phone or email. When another
   -- guest here uses the same one (a couple, an assistant), the name has to match as well.
-  v_shared := exists (
-    select 1 from public.guests o
-    where o.venue_id = v_g.venue_id and o.id <> v_g.id
-      and (nullif(trim(o.phone), '') = trim(v_g.phone)
-        or nullif(lower(trim(o.email)), '') = lower(trim(v_g.email)))
-  );
+  select coalesce(bool_or(nullif(trim(o.phone), '') = trim(v_g.phone)), false),
+      coalesce(bool_or(nullif(lower(trim(o.email)), '') = lower(trim(v_g.email))), false)
+    into v_phone_shared, v_email_shared
+  from public.guests o
+  where o.venue_id = v_g.venue_id and o.id <> v_g.id;
   select coalesce(array_agg(l.id), '{}') into v_leads
   from public.crm_leads l
+  cross join lateral (select lower(trim(l.full_name)) = lower(trim(v_g.full_name)) as same_name) n
   where l.venue_id = v_g.venue_id
     and (
       l.guest_id = v_g.id
       or (
         l.guest_id is null
-        and (nullif(trim(l.phone), '') = trim(v_g.phone)
-          or nullif(lower(trim(l.email)), '') = lower(trim(v_g.email)))
-        and (not v_shared or lower(trim(l.full_name)) = lower(trim(v_g.full_name)))
+        and (
+          (nullif(trim(l.phone), '') = trim(v_g.phone) and (not v_phone_shared or n.same_name))
+          or (nullif(lower(trim(l.email)), '') = lower(trim(v_g.email)) and (not v_email_shared or n.same_name))
+        )
       )
     );
   select coalesce(array_agg(r.id), '{}'),
@@ -685,16 +808,24 @@ begin
   from public.reservations r
   left join public.crm_beos b on b.id = r.beo_id
   left join public.crm_leads l on l.id = b.lead_id
+  cross join lateral (select lower(trim(r.guest_name)) = lower(trim(v_g.full_name)) as same_name) n
   where r.venue_id = v_g.venue_id
     and (
       r.guest_id = v_g.id
       or (
         r.guest_id is null
-        -- An event booked for another guest stays theirs.
-        and (l.guest_id is null or l.guest_id = v_g.id)
-        and (nullif(trim(r.guest_phone), '') = trim(v_g.phone)
-          or nullif(lower(trim(r.guest_email)), '') = lower(trim(v_g.email)))
-        and (not v_shared or lower(trim(r.guest_name)) = lower(trim(v_g.full_name)))
+        and (
+          -- Their event, whatever name and contact its booking carries.
+          l.id = any (v_leads)
+          or (
+            -- An event booked for another guest stays theirs.
+            l.guest_id is null
+            and (
+              (nullif(trim(r.guest_phone), '') = trim(v_g.phone) and (not v_phone_shared or n.same_name))
+              or (nullif(lower(trim(r.guest_email)), '') = lower(trim(v_g.email)) and (not v_email_shared or n.same_name))
+            )
+          )
+        )
       )
     );
   update public.reservations r
@@ -1007,7 +1138,7 @@ begin
     cross join lateral (select ci.count_unit is distinct from case when i.count_unit='Custom' then i.custom_count_unit else i.count_unit end
       or ci.size_label is distinct from case when i.size_amount is not null then i.size_amount::text||' '||i.size_unit end as redefined) d
     where ci.count_id=c.id and ci.counted_quantity is not null and ci.stock_version<>s.version;
-  if v_units is not null then raise exception 'The unit or size changed after this count started: %. Change it back to finish this count.',left(v_units,400) using errcode='22023'; end if;
+  if v_units is not null then raise exception 'The unit or size changed after this count started: %. Change it back to finish this count. An item''s stock has to be 0 before its unit or size can change.',left(v_units,400) using errcode='22023'; end if;
   if v_changed is not null then raise exception 'Stock changed after this count started: %. Check the shelf. If the count is right, open the item and count it there first. If the stock is right, change the count. Then finish.',left(v_changed,400) using errcode='22023'; end if;
   select string_agg(ci.item_name,', ' order by ci.item_name) into v_changed
     from public.inventory_count_items ci left join public.inventory_stock s on s.id=ci.stock_id

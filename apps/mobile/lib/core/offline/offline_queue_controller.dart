@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../platform/browser_tabs.dart';
 import '../errors/transport_failure.dart';
 import 'offline_queue_store.dart';
 import 'pending_mutation.dart';
@@ -49,8 +50,12 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
     this._handlers, {
     String? Function()? currentUserId,
     bool storeIsShared = kIsWeb,
+    Future<void> Function(Future<void> Function() change)? exclusively,
   })  : _currentUserId = currentUserId,
         _storeIsShared = storeIsShared,
+        _exclusively = exclusively ??
+            ((change) =>
+                inOneTabAtATime('venuewrangler-offline-queue', change)),
         super(const OfflineQueueState()) {
     _loaded = _load();
   }
@@ -62,6 +67,10 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
   /// Whether other controllers write to the same store (browser tabs). Where none do, an entry
   /// missing from the store was lost, not sent, so the copy held here is kept.
   final bool _storeIsShared;
+
+  /// Runs a change to the store while no other tab is making one. Rereading the queue and saving
+  /// it are separate steps, and what another tab saved in between would be lost.
+  final Future<void> Function(Future<void> Function() change) _exclusively;
   late final Future<void> _loaded;
   Future<void>? _flushing;
   bool _flushRequested = false;
@@ -184,17 +193,19 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
   Future<void> _persist({String? dropUserId}) {
     // Conflicts are persisted alongside pending so they survive an app restart; _load() splits
     // them back apart via isConflict.
-    final write = _writeChain.then((_) async {
-      final others = await _reconcile();
-      final entries = [
-        for (final m in others)
-          if (dropUserId == null || m.userId != dropUserId) m,
-        ...state.pending,
-        ...state.conflicts,
-      ];
-      await _store.saveAll(entries);
-      _stored = {for (final m in entries) m.id};
-    });
+    final write = _writeChain.then(
+      (_) => _exclusively(() async {
+        final others = await _reconcile();
+        final entries = [
+          for (final m in others)
+            if (dropUserId == null || m.userId != dropUserId) m,
+          ...state.pending,
+          ...state.conflicts,
+        ];
+        await _store.saveAll(entries);
+        _stored = {for (final m in entries) m.id};
+      }),
+    );
     // A failed write must not wedge every later one; the caller still sees its own error.
     _writeChain = write.then((_) {}, onError: (_) {});
     return write;
