@@ -104,15 +104,15 @@ server-side; compensate with the in-app idle lock (audit F-10) and keep JWT expi
 ## 7. Multi-factor authentication (Authentication -> Sign In / Providers -> Multi-Factor)
 
 - Enable **TOTP** enrolment and verification (matches `[auth.mfa.totp]`).
-- Enabling this only exposes the API. Server-side enforcement is controlled by the platform
-  flag `app_hidden.platform_settings.require_mfa_for_admin_actions` (default off). When it is
-  on, an `aal2` session is required to change manager-level roles or transfer ownership, and
-  (since the 2026-11-25 security review, F04) also to edit wages, start Stripe subscription
-  checkout or open the billing portal, and connect a payroll provider through
-  OAuth. **Owners and admins must enrol TOTP in the app before the flag is
-  turned on**, or they lose access to those actions. See `docs/production-operations.md`
-  ("Production flags and settings"). Operations not listed here are not MFA-gated; do not
-  describe MFA as enforced for them (see `docs/soc2/soc2-controls-matrix.md`).
+- The platform flag `app_hidden.platform_settings.require_mfa_for_admin_actions` controls
+  enforcement separately and defaults to off. Before enabling it, have **organization
+  owners, organization admins and venue managers** enrol TOTP in **Settings → Two-factor
+  authentication** and verify that they can sign in with a code.
+- With enforcement on, a permitted action also requires a session verified with a second
+  factor (`aal2`). This includes editing wages or leave balances and connecting or
+  disconnecting Toast. Venue managers who perform those tasks need MFA too. Protected
+  role changes, ownership transfers, Stripe checkout and portal access, and payroll OAuth
+  also require it. See the [rollout steps](../production-operations.md#production-flags-and-settings).
 - Enable WebAuthn when it becomes generally available.
 
 ## 8. Sign-up providers and verified emails

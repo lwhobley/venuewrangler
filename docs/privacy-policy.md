@@ -1,13 +1,13 @@
 # Venue Wrangler Privacy Policy
 
-Last updated: December 23, 2026 (DRAFT for counsel review)
+Last updated: December 26, 2026 (DRAFT for counsel review)
 
 > **Maintainer notes (remove before publishing; the published copy is `site/privacy/index.html`, which must say the same thing).**
 > - This file and `site/privacy/index.html` are one policy. Edit both together, and edit the subprocessor list in `docs/production-operations.md` at the same time.
 > - Items marked **[counsel to confirm]** are legal wording or conclusions that have not been reviewed by a lawyer.
 > - Items marked **[operator to confirm]** are facts that depend on production configuration (regions, plan, dates) that the repository cannot show.
 > - The retention periods below match `supabase/migrations`. The shorter purges (raw POS payloads, guest data on old reservations, invites, notification events, raw GPS) are defined in `20261017110000_audit_privacy_retention_and_evidence.sql`; confirm that migration is applied to production before publishing.
-> - Sections 4 and 8 describe the in-app AI consent and organization AI switch; confirm the release containing them is live before publishing.
+> - Section 4 describes the AI setting and the consent prompt. Verify both against the deployed app and Edge Function before publishing.
 
 ## 1. Who we are
 
@@ -48,7 +48,13 @@ To provide and secure the service (scheduling, time clock, reservations, chat, i
 
 ## 4. AI assistant
 
-Venue Wrangler includes optional AI features (an assistant, roster import and bottle photos for inventory counts). They are available only when your organization has enabled them, and the app asks you to consent before first use. When used, the text you submit (which may include names, emails, phone numbers and job titles pasted into a roster import) and relevant context are sent to **Groq** to generate a response. A bottle photo is sent with your venue's drink names, after location data is removed; Venue Wrangler does not store it. A photo shows anything in view, so keep people out of the frame. Do not submit personal data you do not need to. Groq's handling of retention and training is governed by our agreement and settings with Groq **[operator to confirm zero-data-retention status]**. Organizations that do not enable AI do not send data to Groq.
+Venue Wrangler offers optional AI features, including Ask Wrangler, roster import and bottle photos for inventory counts. New organizations start with AI off. When we introduced the organization setting, we left AI on for existing organizations without requiring an owner or administrator to opt in.
+
+An owner or administrator can turn AI on or off in Settings under “AI features for this organization”. When the setting is off, Venue Wrangler blocks new AI requests for everyone in the organization. When it is on, the app asks each person for consent before first use. You can decline and continue using the app without AI.
+
+When you use an AI feature, Venue Wrangler sends the text you submit and relevant context to **Groq** to generate a response. Roster imports may include names, email addresses, phone numbers and job titles. For bottle counts, the app removes location data and sends your photo with the venue’s drink names. Venue Wrangler does not store the photo. Keep people out of the frame and avoid submitting unnecessary personal data.
+
+> **Maintainer note** Confirm Groq’s retention and training settings against the current agreement before making any claim about zero data retention.
 
 ## 5. Who we share data with (subprocessors)
 
@@ -61,7 +67,7 @@ We use the following service providers to run Venue Wrangler. They process perso
 | **Stripe** | Subscription billing and payments | Billing contact, organization and subscription identifiers, payment details (entered directly with Stripe) |
 | **Resend** | Transactional email (invitations, notices, verification and recovery emails) | Recipient email address, name, message content |
 | **Sentry** | Crash and error diagnostics | Technical error data, device and app information; no intentional personal content |
-| **Groq** | AI assistant, **only when the organization enables AI** | The text, bottle photos and context you submit to AI features |
+| **Groq** | Optional AI features when the organization’s AI setting is on | The text, bottle photos and context you submit to AI features |
 | **Google Firebase Cloud Messaging** and **Apple Push Notification service** | Delivering push notifications to Android and iOS devices | Device push token and notification content |
 | **Google (Play Integrity) and Apple (App Attest)** | Device and app integrity checks | Device attestation tokens |
 | **Cloudmersive** and **ClamAV** (self-operated scanner) | Malware scanning of uploaded documents | The uploaded file |

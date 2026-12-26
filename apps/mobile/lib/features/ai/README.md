@@ -26,7 +26,11 @@ previewed/advisory for the user to accept, edit, or ignore.
 - `presentation/ai_consent_dialog.dart` — one-time disclosure: Groq is the processor, what is
   sent, link to the privacy policy.
 - `presentation/org_ai_toggle_tile.dart` — "AI features for this organization" switch, shown in
-  Settings to owners and admins. New organizations start with AI off.
+  Settings to owners and admins. New organizations start with AI off. Existing
+  organizations retained access when the switch was introduced. A true flag
+  alone does not establish that someone opted in. Check the
+  `organization.ai_enabled` audit events for recorded changes. The app stores
+  each user’s consent separately on their device.
 - `presentation/wrangler_assistant_screen.dart` — free-text question/answer screen for the
   general "Wrangler" assistant (`wrangler_ask`), routed at `/wrangler`.
 

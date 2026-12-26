@@ -5,7 +5,8 @@ without recording the tested commit, platform, scenario, and observed outcome.
 
 ## Automated regression gates
 
-- TypeScript, API build, Expo diagnostics, dependency audit, and web export pass.
+- Run the applicable Site, Flutter and Supabase CI checks, including TypeScript,
+  dependency audit, Dart analysis, Flutter tests, Deno checks and pgTAP.
 - Core and UI tests pass their repository-wide coverage thresholds. Do not narrow
   coverage includes to raise the percentage. Reports use separate directories.
 - Onboarding covers invalid credentials, duplicate submissions, API failure and
@@ -28,10 +29,13 @@ without recording the tested commit, platform, scenario, and observed outcome.
 
 ## Release sign-off
 
-- Current-commit API/Mobile CI is green; cloud security scans complete and findings
-  are reviewed rather than treating report generation as proof of compliance.
-- Run staging smoke tests without creating test users, charges, or records in
-  production. Verify error monitoring and the previous-version rollback path.
+- Review CI and scan results for the release commit. Follow the
+  [production release checklist](production-operations.md#release-and-rollback).
+  Apply pending migrations and deploy affected Edge Functions, including consumers
+  of changed shared modules. Record the hosted migration versions, function versions,
+  JWT settings and verification results separately from the Pages deployment.
+- Run smoke tests without creating test users, charges or records in production.
+  Verify error monitoring and the previous-version rollback path.
 - Observe representative venue operators completing their first shift workflow;
   record confusing steps and failed tasks before adding more features.
 

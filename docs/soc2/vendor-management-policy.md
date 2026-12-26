@@ -25,7 +25,7 @@ Columns "DPA on file", "SOC 2 / ISO report on file" and "Last review" record evi
 | **Stripe** | Subscription billing | Billing contact, subscription IDs; card data goes to Stripe directly | `supabase/functions/stripe-*` | No | No | Never |
 | **Resend** | Transactional email | Recipient email, name, message content | `supabase/functions/crm-send-email` | No | No | Never |
 | **Sentry** | Error diagnostics | Technical error data | `_shared/observability.ts`, `error_reporter.dart` | No | No | Never |
-| **Groq** | AI assistant, only when an organization enables AI | Text and context submitted to the assistant | `_shared/groq.ts` | No | No | Never (confirm zero-retention setting) |
+| **Groq** | Optional AI features when the organization’s AI setting is on | Submitted text, bottle photos and relevant context | `_shared/groq.ts` | No | No | Never (confirm zero-retention setting) |
 | **Google (Firebase Cloud Messaging)** | Android push | Push token, notification content | `_shared/push-delivery.ts` | No | No | Never |
 | **Apple (APNs)** | iOS push | Push token, notification content | `_shared/apns.ts` | No | No | Never |
 | **Google Play Integrity / Apple App Attest** | Device integrity | Attestation tokens | `device-attestation` function | No | No | Never |

@@ -13,7 +13,7 @@ This list must match `docs/privacy-policy.md`, `site/privacy/index.html` and `do
 | Stripe | Subscription payments |
 | Resend | Transactional email |
 | Sentry | Crash and error diagnostics |
-| Groq | AI assistant, only when an organization enables AI |
+| Groq | Optional AI features when the organization’s AI setting is on |
 | Google Firebase Cloud Messaging, Apple APNs | Push notifications |
 | Google Play Integrity, Apple App Attest | Device/app integrity |
 | Cloudmersive, ClamAV | Malware scanning of uploaded documents |
@@ -31,19 +31,21 @@ Not used by the current product and not to be listed: AWS S3, Google Cloud Run/C
 
 ## Release and rollback
 
-**Web app and site.** Pushing to `main` runs `.github/workflows/deploy-cloudflare-pages.yml` (tests, `npm audit` gate, Flutter analyze/test, build, `wrangler pages deploy`). The job is bound to the GitHub `production` environment: configure required reviewers and a `main`-only deployment rule on it so a push alone cannot ship. To roll back, promote the previous deployment in the Cloudflare Pages dashboard or revert the commit and let the workflow redeploy. Then verify `https://venuewrangler.com/app/` loads and sign-in works.
+**Web app and site.** Pushing a change covered by the workflow’s path filters to `main` runs `.github/workflows/deploy-cloudflare-pages.yml` (tests, `npm audit` gate, Flutter analyze/test, build, `wrangler pages deploy`). The job is bound to the GitHub `production` environment: configure required reviewers and a `main`-only deployment rule on it so a push alone cannot ship. To roll back, promote the previous deployment in the Cloudflare Pages dashboard or revert the commit and let the workflow redeploy. Then verify `https://venuewrangler.com/app/` loads and sign-in works.
 
 **Database and Edge Functions.** There is no automated deployment. Migrations (`supabase db push` or the SQL editor) and functions (`supabase functions deploy`) are applied by hand by the principal. Migrations are forward-only; to undo one, write a new forward migration. Take a manual backup (run `Supabase Database Backup` via `workflow_dispatch`) before a risky migration.
 
 **Mobile apps.** Codemagic builds iOS for TestFlight from `ios-v*` tags on `main`. There is no Android pipeline: build and sign the bundle locally (`apps/mobile/README.md`) and upload it to Play. Store review and phased rollout are the rollback levers (expedited review for fixes).
 
 **Release checklist**
-1. CI is green: Site CI, Supabase CI (pgTAP + Deno), Flutter CI.
-2. Review pending migrations; back up first if destructive.
-3. Merge to `main` (approve the `production` environment if reviewers are configured).
-4. Smoke test sign-in, the time clock, and checkout against Stripe.
-5. Record the previous Pages deployment ID for rollback.
-6. Confirm the `retention-cleanup` pg_cron job's latest run succeeded.
+
+1. Record the release commit, production project ref, previous Pages deployment ID and current Edge Function versions. Check the applicable Site, Supabase (pgTAP and Deno) and Flutter CI runs for that commit.
+2. From the repository root, confirm that `supabase/.temp/project-ref` matches the intended project. Run `supabase db push --linked --dry-run` and compare the pending filenames with the release. Resolve unexpected versions before proceeding. Back up before risky migrations.
+3. Plan the order before merging. A qualifying push to `main` starts Pages automatically. If a client requires backend changes, release those changes first or hold the Pages deployment until the backend checks pass. Keep older mobile builds working.
+4. **Apply the reviewed migrations** with `supabase db push --linked`. Repeat the dry run, confirm no migrations remain and verify the affected objects in the hosted database. CI tests a disposable database.
+5. **Deploy the changed Edge Functions** from the tested commit. Include every function importing changed shared code. Check required secrets by name and each function’s JWT setting in `supabase/config.toml`. With Supabase CLI 2.x, run `supabase functions deploy <function-name> --project-ref <project-ref> --import-map supabase/functions/deno.json --use-api` for each affected function. Replace both placeholders.
+6. Run `supabase functions list --project-ref <project-ref>`. Record the active versions. Compare the hosted source and JWT settings with the release, send safe test requests and check logs. If a function fails, redeploy its last working source with compatible shared modules. Use a forward migration for a schema correction.
+7. Complete the merge and Pages approval as planned in step 3. Verify the live deployment, sign-in, time clock and Stripe checkout without creating a live charge. Confirm the latest `retention-cleanup` cron run succeeded.
 
 ## Database backups and restore
 
@@ -106,7 +108,7 @@ Platform flags live in the single row of `app_hidden.platform_settings`; change 
 
 | Setting | Where | Default | Effect |
 |---|---|---|---|
-| `require_mfa_for_admin_actions` | `app_hidden.platform_settings` | false | Requires an MFA (`aal2`) session for role changes, ownership transfer, wage edits, Stripe checkout/portal, and payroll OAuth connect. |
+| `require_mfa_for_admin_actions` | `app_hidden.platform_settings` | false | Requires an MFA (`aal2`) session for protected role and ownership changes, wage and leave balance edits, Stripe checkout and portal access, payroll OAuth and Toast connection changes. |
 | `require_attested_punches` | `app_hidden.platform_settings` | false | The database refuses self-service punches that did not come through `time-clock-punch`. |
 | `TIME_CLOCK_ATTESTATION_MODE` | Edge Function secret (`time-clock-punch`) | `observe` | `enforce` refuses punches without a valid App Attest / Play Integrity proof and fails closed on verification errors. |
 | `TIME_CLOCK_REQUIRE_ATTESTED` | Flutter `--dart-define` (production build) | false | `true` makes the app fail closed instead of writing a punch directly when the function is unreachable. |
@@ -114,7 +116,11 @@ Platform flags live in the single row of `app_hidden.platform_settings`; change 
 | `CORS_ALLOWED_ORIGINS` | Edge Function secret | see the function code | Allowlist of browser origins the Edge Functions answer with CORS headers. Requests from other origins get no CORS grant. |
 | Auth redirect allowlist | Supabase dashboard | n/a | `https://venuewrangler.com/reset-password` for iOS/web; `venuewrangler://reset-password` for Android only, until `site/.well-known/assetlinks.json` has the real fingerprint. See `docs/security/hosted-auth-settings.md` section 5. |
 
-**`require_mfa_for_admin_actions`.** Owners and admins must enrol TOTP in the app before this is turned on; otherwise they cannot change roles, edit wages, manage billing, or connect payroll. Enable with `update app_hidden.platform_settings set require_mfa_for_admin_actions = true;`.
+**Before enabling `require_mfa_for_admin_actions`**
+
+1. Have organization owners, organization admins and venue managers enrol an authenticator app under **Settings → Two-factor authentication**. Verify that each person can sign in with a code. An existing session may need another code to reach `aal2`.
+2. Check the protected workflows for each role in a test environment. Venue managers need the second factor to edit permitted wages, PTO or sick leave balances and to connect or disconnect Toast. Test billing and role changes with authorized owners or admins. MFA does not grant additional permissions.
+3. Once those checks pass, the platform operator can run `update app_hidden.platform_settings set require_mfa_for_admin_actions = true;`. Verify the flag and confirm protected actions reject a single-factor session and succeed with an authorized `aal2` session.
 
 **Enforcing attested punches (rollout order).** Do these in order; doing them out of order blocks legitimate punches.
 1. Deploy `time-clock-punch` in `observe` mode and ship app builds that send per-punch proofs.

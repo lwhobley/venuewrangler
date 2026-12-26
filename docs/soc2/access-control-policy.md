@@ -36,7 +36,9 @@ The previous version of this policy described PBKDF2 hashing, an 8-attempt locko
 
 ### 2.3 Multi-factor authentication
 
-MFA (TOTP) can be enrolled in the app (Settings). **It is optional today:** `require_mfa_for_admin_actions` in `app_hidden.platform_settings` would require it for sensitive admin actions and is off. Roadmap: mandatory for owners and admins, and RLS requiring `aal2` for HR pay data, billing, payroll/POS connections and account deletion.
+Users can enrol an authenticator app (TOTP) in **Settings → Two-factor authentication**. The platform flag `require_mfa_for_admin_actions` is currently off. Before enabling it, verify enrolment for organization owners, organization admins and venue managers. When enabled, a manager editing permitted wages or leave balances or connecting or disconnecting Toast must have an `aal2` session. See [production operations](../production-operations.md#production-flags-and-settings) for the other protected actions and rollout checks.
+
+Broader role-wide MFA requirements and additional row-level restrictions on HR, billing, payroll, POS and account deletion remain planned.
 
 ### 2.4 Sessions and tokens
 

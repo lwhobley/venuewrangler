@@ -41,7 +41,7 @@ graph TD
     Client --> Fn[Supabase Edge Functions]
     Fn --> Stripe[Stripe]
     Fn --> Resend[Resend]
-    Fn --> Groq[Groq, only if org enables AI]
+    Fn --> Groq[Groq, while the organization AI setting is on]
     Fn --> Push[FCM / APNs]
     Fn --> Scan[ClamAV / Cloudmersive]
     Client --> Sentry[Sentry]
