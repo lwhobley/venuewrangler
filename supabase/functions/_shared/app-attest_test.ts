@@ -3,6 +3,8 @@
 // issuer's curve). The certificates here are hand-assembled minimal X.509 structures signed with
 // throwaway keys; they exercise parseCertificate + verifyCertificateSignature only, NOT Apple's
 // real chain. A real-device attestation fixture is still needed to prove the end-to-end path.
+import { p256, p384 } from "@noble/curves/nist";
+
 import {
   hashForSignatureAlgorithm,
   parseCertificate,
@@ -103,13 +105,17 @@ async function buildCertificate(opts: {
     sequence(tlv(0x31, sequence(oid("2.5.4.3"), tlv(0x0c, text("Synthetic Subject"))))), // subject
     await spkiOf(opts.subject.keyPair.publicKey),
   );
-  const rawSignature = new Uint8Array(
-    await crypto.subtle.sign(
-      { name: "ECDSA", hash: opts.signHash },
-      opts.issuer.keyPair.privateKey,
-      tbs as BufferSource,
-    ),
+  // Not crypto.subtle.sign: like the code under test, this has to run on the Edge runtime's Deno,
+  // which only pairs P-256 with SHA-256 and P-384 with SHA-384.
+  const { d } = await crypto.subtle.exportKey("jwk", opts.issuer.keyPair.privateKey);
+  const privateKey = Uint8Array.from(
+    atob(d!.replace(/-/g, "+").replace(/_/g, "/")),
+    (c) => c.charCodeAt(0),
   );
+  const digest = new Uint8Array(await crypto.subtle.digest(opts.signHash, tbs as BufferSource));
+  const curve = opts.issuer.namedCurve === "P-256" ? p256 : p384;
+  const rawSignature = curve.sign(digest, privateKey, { lowS: false, prehash: false })
+    .toCompactRawBytes();
   const bitString = tlv(0x03, concat(new Uint8Array([0]), rawSignatureToDer(rawSignature)));
   return sequence(tbs, sigAlg, bitString);
 }

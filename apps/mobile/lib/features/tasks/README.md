@@ -23,5 +23,6 @@ surface as a snackbar rather than a client-side role check, since
 duplicate that logic.
 
 Not yet implemented: offline support for task *creation* (only the status-toggle path is
-wired to the queue so far) and reassigning/editing a task's other fields from the UI (the RLS
-policies already allow it for managers; there's just no screen for it yet).
+wired to the queue so far) and editing a task's title, details or due time from the UI (the RLS
+policies already allow it for managers; there's just no screen for it yet). Managers choose who
+does a task on the board, when creating it or from its details.

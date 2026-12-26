@@ -33,9 +33,7 @@ class OrganizationVenueSwitcherScreen extends ConsumerWidget {
           IconButton(
             icon: const Icon(Icons.logout),
             tooltip: 'Sign out',
-            onPressed: () => signOutAndClearScopedData(
-              ProviderScope.containerOf(context, listen: false),
-            ),
+            onPressed: () => confirmAndSignOut(context),
           ),
         ],
       ),
@@ -215,9 +213,7 @@ class _WorkspaceFailed extends ConsumerWidget {
               child: const Text('Try again'),
             ),
             TextButton(
-              onPressed: () => signOutAndClearScopedData(
-                ProviderScope.containerOf(context, listen: false),
-              ),
+              onPressed: () => confirmAndSignOut(context),
               child: const Text('Sign out'),
             ),
           ],

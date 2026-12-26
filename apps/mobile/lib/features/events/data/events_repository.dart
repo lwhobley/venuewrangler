@@ -73,13 +73,12 @@ class SupabaseEventsRepository implements EventsRepository {
 
   @override
   Future<void> updateStatus(String eventId, EventStatus status) async {
-    final row = await _client
+    final rows = await _client
         .from('events')
         .update({'status': status.toDb()})
         .eq('id', eventId)
-        .select('id')
-        .maybeSingle();
-    if (row == null) {
+        .select('id');
+    if (rows.isEmpty) {
       await throwForUnappliedUpdate(
         rowExists: () => rowExistsById(_client, 'events', eventId),
         denialMessage: 'Event update was not applied',
@@ -89,13 +88,9 @@ class SupabaseEventsRepository implements EventsRepository {
 
   @override
   Future<void> deleteEvent(String eventId) async {
-    final row = await _client
-        .from('events')
-        .delete()
-        .eq('id', eventId)
-        .select('id')
-        .maybeSingle();
-    if (row == null) {
+    final rows =
+        await _client.from('events').delete().eq('id', eventId).select('id');
+    if (rows.isEmpty) {
       await throwForUnappliedUpdate(
         rowExists: () => rowExistsById(_client, 'events', eventId),
         denialMessage: 'Event deletion was not applied',

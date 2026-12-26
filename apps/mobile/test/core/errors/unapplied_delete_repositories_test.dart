@@ -11,8 +11,10 @@ import 'package:venuewrangler_mobile/features/crm/data/crm_repository.dart';
 import 'package:venuewrangler_mobile/features/insights/data/insights_repository.dart';
 import 'package:venuewrangler_mobile/features/inventory/data/inventory_repository.dart';
 
-/// PostgREST answers a single-object request that matched no rows with 406 / PGRST116;
-/// `maybeSingle()` turns that into null. [rowStillExists] controls the follow-up existence read.
+/// Answers like PostgREST 14: a list, or for a single-object request (which a write must not
+/// make) the object, or 406 / PGRST116 when there is none. Its wording changed in PostgREST 12, so
+/// `maybeSingle()` no longer turns that into null for a write. [rowStillExists] controls the
+/// follow-up existence read.
 SupabaseClient _client({
   required List<http.Request> requests,
   required bool writeApplies,
@@ -25,9 +27,12 @@ SupabaseClient _client({
       requests.add(r);
       final isWrite = r.method == 'DELETE' || r.method == 'PATCH';
       final hasRow = isWrite ? writeApplies : rowStillExists;
-      if (hasRow) {
+      final wantsObject =
+          (r.headers['Accept'] ?? '').contains('vnd.pgrst.object');
+      if (hasRow || !wantsObject) {
+        const row = {'id': 'row'};
         return http.Response(
-          jsonEncode({'id': 'row'}),
+          jsonEncode(wantsObject ? row : [if (hasRow) row]),
           200,
           request: r,
           headers: {'content-type': 'application/json'},
@@ -36,9 +41,8 @@ SupabaseClient _client({
       return http.Response(
         jsonEncode({
           'code': 'PGRST116',
-          'message': 'JSON object requested, multiple (or no) rows returned',
-          'details':
-              'Results contain 0 rows, application/vnd.pgrst.object+json requires 1 row',
+          'message': 'Cannot coerce the result to a single JSON object',
+          'details': 'The result contains 0 rows',
           'hint': null,
         }),
         406,

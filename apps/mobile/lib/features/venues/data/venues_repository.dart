@@ -20,7 +20,7 @@ class SupabaseVenuesRepository implements VenuesRepository {
         .from('venues')
         .select()
         .eq('organization_id', organizationId)
-        .order('name');
+        .order('name', ascending: true);
 
     return rows.map(Venue.fromJson).toList(growable: false);
   }

@@ -4,8 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/network/supabase_providers.dart';
 import '../../../core/privacy/screen_security.dart';
-import '../../schedules/application/schedules_providers.dart';
-import '../../workforce/domain/workforce_models.dart';
 import '../../venues/application/venue_clock.dart';
 import '../../venues/application/venues_providers.dart';
 import '../../venues/presentation/venue_time_widgets.dart';
@@ -13,15 +11,29 @@ import '../application/time_clock_providers.dart';
 import '../data/time_review_repository.dart';
 import '../domain/time_entry.dart';
 import 'hours_csv_export.dart';
+import 'punch_correction_dialog.dart';
 
 final timeReviewRepositoryProvider =
     Provider((ref) => TimeReviewRepository(ref.watch(supabaseClientProvider)));
-final timeReviewEntriesProvider = FutureProvider.autoDispose
-    .family<List<TimeEntry>, ({String venueId, DateTime from, DateTime to})>(
-  (ref, key) => ref
-      .watch(timeReviewRepositoryProvider)
-      .entries(key.venueId, key.from, key.to),
-);
+final timeReviewProvider = FutureProvider.autoDispose
+    .family<TimeReview, ({String venueId, DateTime from, DateTime to})>(
+        (ref, key) async {
+  final repository = ref.watch(timeReviewRepositoryProvider);
+  final (entries, people, retained) = await (
+    repository.entries(key.venueId, key.from, key.to),
+    repository.people(key.venueId, key.from, key.to),
+    repository.retained(key.venueId, key.from, key.to),
+  ).wait;
+  return TimeReview(
+    entries: [...entries, for (final r in retained) r.entry]
+      ..sort((a, b) => a.clockInAt.compareTo(b.clockInAt)),
+    names: {
+      for (final p in people.entries) p.key: p.value ?? 'Team member',
+      for (final r in retained) r.entry.userId: r.name ?? 'Deleted account',
+    },
+    deletedAccounts: {for (final r in retained) r.entry.id},
+  );
+});
 
 class TimeReviewScreen extends ConsumerStatefulWidget {
   const TimeReviewScreen({super.key});
@@ -31,6 +43,74 @@ class TimeReviewScreen extends ConsumerStatefulWidget {
 
 class _TimeReviewScreenState extends ConsumerState<TimeReviewScreen> {
   DateTime? _month;
+  bool _exporting = false;
+
+  String _summary(TimeEntry e, VenueClock clock) {
+    final unpaid = e.unpaidBreakDuration;
+    return '${clock.formatDateTime(e.clockInAt)} to '
+        '${e.clockOutAt == null ? 'Open' : clock.formatDateTime(e.clockOutAt!)}\n'
+        '${(e.workedDuration.inMinutes / 60).toStringAsFixed(2)} hours'
+        '${unpaid.inMinutes > 0 ? ', after ${formatBreakLength(unpaid)} unpaid break' : ''}';
+  }
+
+  Future<void> _export(
+    ({String venueId, DateTime from, DateTime to}) key,
+    DateTime month,
+    VenueClock clock,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _exporting = true);
+    try {
+      // The list may have been open for a while: the file always has the hours as they are now.
+      final review = await ref.refresh(timeReviewProvider(key).future);
+      await exportHoursCsv(
+        fileName: 'hours-${month.year}-${month.month}.csv',
+        bytes: Uint8List.fromList(
+          utf8.encode(
+            hoursCsv(review.entries, review.names, clock.formatDateTime),
+          ),
+        ),
+      );
+    } catch (_) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Could not export hours. Please try again.'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
+
+  Future<void> _correct(
+    TimeEntry entry,
+    ({String venueId, DateTime from, DateTime to}) key,
+    VenueClock clock,
+    String name,
+  ) async {
+    if (!ensureSupported(context, clock)) return;
+    final container = ProviderScope.containerOf(context, listen: false);
+    final repository = ref.read(timeReviewRepositoryProvider);
+    await showDialog<void>(
+      context: context,
+      builder: (_) => PunchCorrectionDialog(
+        entry: entry,
+        clock: clock,
+        name: name,
+        save: ({out, breaks, required reason}) => repository.correct(
+          entry,
+          out: out,
+          breaks: breaks,
+          reason: reason,
+        ),
+      ),
+    );
+    // Also after a refusal: the punch may have changed since it was listed.
+    container
+      ..invalidate(timeReviewProvider(key))
+      ..invalidate(venueClockBoardProvider(key.venueId));
+  }
+
   @override
   Widget build(BuildContext context) {
     final venue = ref.watch(activeVenueProvider);
@@ -47,48 +127,26 @@ class _TimeReviewScreenState extends ConsumerState<TimeReviewScreen> {
       from: clock.instant(month),
       to: clock.instant(DateTime.utc(month.year, month.month + 1))
     );
-    final entries = ref.watch(timeReviewEntriesProvider(key));
-    final roster = ref.watch(scheduleRosterForVenueProvider(venue.id));
-    final names = <String, String>{
-      for (final m in roster.valueOrNull ?? const <RosterMember>[])
-        m.userId: m.displayName ?? 'Team member',
-    };
+    final review = ref.watch(timeReviewProvider(key));
     return SecureScreen(
       child: Scaffold(
         appBar: AppBar(
           title: const Text('Hours and payroll'),
           actions: [
             IconButton(
-              icon: const Icon(Icons.download),
+              icon: const Icon(Icons.refresh),
+              tooltip: 'Refresh hours',
+              onPressed: () => ref.invalidate(timeReviewProvider(key)),
+            ),
+            IconButton(
+              icon: _exporting
+                  ? const SizedBox.square(
+                      dimension: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.download),
               tooltip: 'Export CSV',
-              onPressed: entries.hasValue && roster.hasValue
-                  ? () async {
-                      try {
-                        await exportHoursCsv(
-                          fileName: 'hours-${month.year}-${month.month}.csv',
-                          bytes: Uint8List.fromList(
-                            utf8.encode(
-                              hoursCsv(
-                                entries.requireValue,
-                                names,
-                                clock.formatDateTime,
-                              ),
-                            ),
-                          ),
-                        );
-                      } catch (_) {
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text(
-                                'Could not export hours. Please try again.',
-                              ),
-                            ),
-                          );
-                        }
-                      }
-                    }
-                  : null,
+              onPressed: _exporting ? null : () => _export(key, month, clock),
             ),
           ],
         ),
@@ -122,87 +180,36 @@ class _TimeReviewScreenState extends ConsumerState<TimeReviewScreen> {
               ),
             ),
             Expanded(
-              child: entries.when(
+              child: review.when(
+                skipLoadingOnRefresh: false,
                 loading: () => const Center(child: CircularProgressIndicator()),
                 error: (_, __) => Center(
                   child: TextButton(
-                    onPressed: () =>
-                        ref.invalidate(timeReviewEntriesProvider(key)),
+                    onPressed: () => ref.invalidate(timeReviewProvider(key)),
                     child: const Text('Could not load hours. Retry'),
                   ),
                 ),
-                data: (rows) => rows.isEmpty
+                data: (data) => data.entries.isEmpty
                     ? const Center(child: Text('No punches in this month.'))
                     : ListView(
                         children: [
-                          for (final e in rows)
+                          for (final e in data.entries)
                             ListTile(
-                              title: Text(names[e.userId] ?? 'Team member'),
-                              subtitle: Text(
-                                '${clock.formatDateTime(e.clockInAt)} to ${e.clockOutAt == null ? 'Open' : clock.formatDateTime(e.clockOutAt!)}\n${(e.workedDuration.inMinutes / 60).toStringAsFixed(2)} hours',
-                              ),
+                              title:
+                                  Text(data.names[e.userId] ?? 'Team member'),
+                              subtitle: Text(_summary(e, clock)),
                               isThreeLine: true,
-                              trailing: TextButton(
-                                onPressed: () async {
-                                  if (!ensureSupported(context, clock)) return;
-                                  final nowWall = clock.now;
-                                  final picked = await pickVenueDateTime(
-                                    context,
-                                    initial: clock
-                                        .wall(e.clockOutAt ?? DateTime.now()),
-                                    nowWall: nowWall,
-                                    // Any punch this screen lists can be corrected; the
-                                    // correction RPC decides what is allowed.
-                                    daysBack: correctionDaysBack(
-                                      nowWall,
-                                      clock.wall(e.clockInAt),
-                                    ),
-                                  );
-                                  if (picked == null || !context.mounted) {
-                                    return;
-                                  }
-                                  final clockOut = clock.instantOrNull(picked);
-                                  if (clockOut == null) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(
-                                        content: Text(
-                                          "That time doesn't exist on this date because clocks go forward. Choose another time.",
-                                        ),
+                              trailing: data.deletedAccounts.contains(e.id)
+                                  ? const Text('Account deleted')
+                                  : TextButton(
+                                      onPressed: () => _correct(
+                                        e,
+                                        key,
+                                        clock,
+                                        data.names[e.userId] ?? 'Team member',
                                       ),
-                                    );
-                                    return;
-                                  }
-                                  final reason = await showDialog<String>(
-                                    context: context,
-                                    builder: (_) => const _CorrectionReason(),
-                                  );
-                                  if (reason == null || !mounted) return;
-                                  try {
-                                    await ref
-                                        .read(timeReviewRepositoryProvider)
-                                        .correct(e.id, clockOut, reason);
-                                    if (!mounted) return;
-                                    ref.invalidate(
-                                      timeReviewEntriesProvider(key),
-                                    );
-                                    ref.invalidate(
-                                      venueClockBoardProvider(venue.id),
-                                    );
-                                  } catch (_) {
-                                    if (context.mounted) {
-                                      ScaffoldMessenger.of(context)
-                                          .showSnackBar(
-                                        const SnackBar(
-                                          content: Text(
-                                            'Correction failed. Use an end after clock-in and before now. You cannot correct your own punch.',
-                                          ),
-                                        ),
-                                      );
-                                    }
-                                  }
-                                },
-                                child: const Text('Correct'),
-                              ),
+                                      child: const Text('Correct'),
+                                    ),
                             ),
                         ],
                       ),
@@ -223,41 +230,4 @@ int correctionDaysBack(DateTime nowWall, DateTime clockInWall) {
       DateTime.utc(clockInWall.year, clockInWall.month, clockInWall.day);
   final days = today.difference(clockInDay).inDays;
   return days < 1 ? 1 : days;
-}
-
-class _CorrectionReason extends StatefulWidget {
-  const _CorrectionReason();
-  @override
-  State<_CorrectionReason> createState() => _CorrectionReasonState();
-}
-
-class _CorrectionReasonState extends State<_CorrectionReason> {
-  final controller = TextEditingController();
-  @override
-  void dispose() {
-    controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-        title: const Text('Reason for correction'),
-        content: TextField(
-          controller: controller,
-          maxLength: 500,
-          onChanged: (_) => setState(() {}),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: controller.text.trim().isEmpty
-                ? null
-                : () => Navigator.pop(context, controller.text.trim()),
-            child: const Text('Save correction'),
-          ),
-        ],
-      );
 }

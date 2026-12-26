@@ -39,6 +39,9 @@ class _FakeTasksRepository implements TasksRepository {
   bool simulateOffline = false;
 
   @override
+  Future<void> assignTask(String taskId, String? userId) async {}
+
+  @override
   Future<List<OperationalTask>> fetchTasksForVenue(String venueId) async =>
       tasks;
 

@@ -159,6 +159,9 @@ class CountingRepository extends InventoryTestRepository {
   String status = 'in_progress';
   Object? saveError;
 
+  /// Saves the next values and then fails, as when the connection drops before the answer.
+  bool loseReply = false;
+
   @override
   Future<InventorySnapshot> fetchSnapshot(
     String venueId,
@@ -203,12 +206,21 @@ class CountingRepository extends InventoryTestRepository {
     bool cancel = false,
   }) async {
     if (saveError != null) throw saveError!;
+    for (final value in values) {
+      if (value['edit_revision'] != (versions[value['id']] ?? 0)) {
+        throw const PostgrestException(message: 'stale', code: 'PT409');
+      }
+    }
     saves.add(values);
     for (final value in values) {
       final quantity = value['quantity'] as String?;
       versions[value['id'] as String] = (value['edit_revision'] as int) + 1;
       counted[value['id'] as String] =
           quantity == null ? null : double.parse(quantity);
+    }
+    if (loseReply) {
+      loseReply = false;
+      throw TimeoutException('Response lost');
     }
   }
 }
@@ -492,6 +504,33 @@ void main() {
     expect(repo.counted['line1'], 5);
   });
 
+  testWidgets('entries that were saved before the connection dropped are kept',
+      (tester) async {
+    final repo = CountingRepository()..loseReply = true;
+    await tester.pumpWidget(
+      app(InventoryCountScreen(scope: scope, count: count), repo),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, '5');
+    await tester.enterText(find.byType(TextField).last, '7');
+    await tester.tap(find.text('Save progress'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save progress'));
+    await tester.pumpAndSettle();
+
+    // Nobody else edited them, so there is nothing to choose between and nothing left to save.
+    expect(find.textContaining('Another'), findsNothing);
+    expect(find.text('Keep my edit'), findsNothing);
+    expect(find.text('Your entries are saved.'), findsOneWidget);
+    expect(repo.counted, {'line1': 5.0, 'line2': 7.0});
+    await tester.enterText(find.byType(TextField).first, '6');
+    await tester.tap(find.text('Save progress'));
+    await tester.pumpAndSettle();
+    expect(repo.saves.last, [
+      {'id': 'line1', 'edit_revision': 1, 'quantity': '6'},
+    ]);
+  });
+
   testWidgets('a reload does not replace an entry that is still unsaved',
       (tester) async {
     final repo = CountingRepository();
@@ -604,6 +643,39 @@ void main() {
     await openAndSubmit();
     expect(repo.operationIds.last, isNot(repo.operationIds.first));
     expect(find.text('Confirm receive'), findsNothing);
+  });
+
+  testWidgets('a tab cannot be tapped while a count is open, so it asks first',
+      (tester) async {
+    var moreTaps = 0;
+    await tester.pumpWidget(
+      app(
+        Scaffold(
+          body: Navigator(
+            onGenerateRoute: (_) => MaterialPageRoute<void>(
+              builder: (_) => const InventoryListScreen(),
+            ),
+          ),
+          bottomNavigationBar:
+              TextButton(onPressed: () => moreTaps++, child: const Text('Tab')),
+        ),
+        CountingRepository(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Counts').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithIcon(ListTile, Icons.chevron_right).first);
+    await tester.pumpAndSettle();
+    expect(find.text('Physical count'), findsOneWidget);
+    expect(find.text('Tab').hitTestable(), findsNothing);
+
+    await tester.enterText(find.byType(TextField).first, '5');
+    await tester.pump();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Leave unsaved count?'), findsOneWidget);
+    expect(moreTaps, 0);
   });
 
   testWidgets('invalid count input stays visible without calling repository',

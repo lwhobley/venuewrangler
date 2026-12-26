@@ -81,7 +81,7 @@ class SupabaseInventoryRepository implements InventoryRepository {
           .select()
           .eq('venue_id', venueId)
           .eq('is_active', true)
-          .order('name')
+          .order('name', ascending: true)
           .order('id')
           .range(a, b),
     );
@@ -108,13 +108,12 @@ class SupabaseInventoryRepository implements InventoryRepository {
 
   @override
   Future<void> deleteItem(String itemId) async {
-    final row = await _client
+    final rows = await _client
         .from('inventory_items')
         .update({'is_active': false})
         .eq('id', itemId)
-        .select('id')
-        .maybeSingle();
-    if (row == null) {
+        .select('id');
+    if (rows.isEmpty) {
       await throwForUnappliedUpdate(
         rowExists: () => rowExistsById(_client, 'inventory_items', itemId),
         denialMessage: 'Item removal was not applied',
@@ -362,8 +361,8 @@ class SupabaseInventoryRepository implements InventoryRepository {
             .from('inventory_count_items')
             .select()
             .eq('count_id', countId)
-            .order('location_name')
-            .order('item_name')
+            .order('location_name', ascending: true)
+            .order('item_name', ascending: true)
             .order('id')
             .range(a, b),
       ))

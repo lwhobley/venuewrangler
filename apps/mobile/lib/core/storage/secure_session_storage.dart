@@ -32,6 +32,11 @@ class SecureSessionStorage {
 
   Future<void> delete(String key) => _storage.delete(key: key);
 
+  /// Whether [userId] has floor-plan changes on this device that were never published.
+  Future<bool> hasFloorDraft(String userId) async => (await _storage.readAll())
+      .keys
+      .any((k) => k.startsWith('$floorDraftStorageKeyPrefix${userId}_'));
+
   /// Clear user-scoped data while retaining device and appearance settings, the offline
   /// queue (already pruned of the signed-out user's entries), and other users' floor drafts.
   ///
@@ -43,6 +48,7 @@ class SecureSessionStorage {
       'theme_mode',
       'app_attest.device_id',
       'app_attest.key_id',
+      'app_attest.attested_for',
       pendingPushTokenRevocationStorageKey,
       pushInstallationSecretStorageKey,
       offlineMutationQueueStorageKey,

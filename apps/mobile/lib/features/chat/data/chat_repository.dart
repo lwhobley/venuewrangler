@@ -170,13 +170,12 @@ class SupabaseChatRepository implements ChatRepository {
 
   @override
   Future<void> deleteMessage({required String messageId}) async {
-    final row = await _client
+    final rows = await _client
         .from('messages')
         .delete()
         .eq('id', messageId)
-        .select('id')
-        .maybeSingle();
-    if (row == null) {
+        .select('id');
+    if (rows.isEmpty) {
       await throwForUnappliedUpdate(
         rowExists: () => rowExistsById(_client, 'messages', messageId),
         denialMessage: 'Message deletion was not applied',

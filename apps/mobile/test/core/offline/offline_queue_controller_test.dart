@@ -8,9 +8,11 @@ import 'package:venuewrangler_mobile/core/offline/pending_mutation.dart';
 
 class _InMemoryOfflineQueueStore implements OfflineQueueStore {
   List<PendingMutation> saved = const [];
+  bool failReads = false;
 
   @override
-  Future<List<PendingMutation>> loadAll() async => saved;
+  Future<List<PendingMutation>> loadAll() async =>
+      failReads ? throw StateError('storage is locked') : saved;
 
   @override
   Future<void> saveAll(List<PendingMutation> mutations) async {
@@ -180,10 +182,11 @@ void main() {
         'a mutation enqueued while flush is awaiting a handler survives the flush',
         () async {
       final store = _InMemoryOfflineQueueStore();
-      final handlerGate = Completer<void>();
+      final handlerGate = Completer<void>(), started = Completer<void>();
       late OfflineQueueController controller;
       controller = OfflineQueueController(store, {
         'test_kind': (payload) async {
+          started.complete();
           await handlerGate.future;
           return const MutationResult(MutationOutcome.applied);
         },
@@ -192,6 +195,7 @@ void main() {
       await controller.enqueue(_mutation(id: 'first'));
 
       final flushing = controller.flush();
+      await started.future;
       // flush() is now suspended inside the handler; this arrives mid-sync.
       await controller.enqueue(_mutation(id: 'arrived-during-sync'));
       handlerGate.complete();
@@ -225,11 +229,14 @@ void main() {
 
       final flushing = controller.flush();
       await started.future;
-      await controller.flush();
+      final again = controller.flush();
       reconnect.complete();
-      await flushing;
+      await again;
 
+      // Whoever asks during a flush (a sign-out) waits for all of it.
       expect(calls, 2);
+      expect(controller.state.pending, isEmpty);
+      await flushing;
       expect(controller.state.pending, isEmpty);
       expect(store.saved, isEmpty);
     });
@@ -691,9 +698,10 @@ void main() {
       test('replacing a change that a flush is applying keeps the new one',
           () async {
         final store = _InMemoryOfflineQueueStore();
-        final gate = Completer<void>();
+        final gate = Completer<void>(), started = Completer<void>();
         final controller = OfflineQueueController(store, {
           'test_kind': (payload) async {
+            started.complete();
             await gate.future;
             return const MutationResult(MutationOutcome.applied);
           },
@@ -702,12 +710,91 @@ void main() {
         await controller.enqueue(change('a1', 'a'));
 
         final flushing = controller.flush();
+        await started.future;
         await controller.enqueue(change('a2', 'a'), supersede: sameRecord);
         gate.complete();
         await flushing;
 
         expect(controller.state.pending.map((m) => m.id), ['a2']);
         expect(store.saved.map((m) => m.id), ['a2']);
+      });
+    });
+
+    group('two browser tabs share one stored queue', () {
+      late _InMemoryOfflineQueueStore store;
+      late List<String> sent;
+      Future<OfflineQueueController> tab({bool online = true}) async {
+        final controller = OfflineQueueController(
+          store,
+          {
+            'test_kind': (payload) async {
+              if (!online) throw const SocketException('offline');
+              sent.add('sent');
+              return const MutationResult(MutationOutcome.applied);
+            },
+          },
+          storeIsShared: true,
+        );
+        addTearDown(controller.dispose);
+        await controller.ready;
+        return controller;
+      }
+
+      Iterable<String> stored() => store.saved.map((m) => m.id);
+      setUp(() {
+        store = _InMemoryOfflineQueueStore();
+        sent = [];
+      });
+
+      test("neither a save nor an idle flush drops the other tab's work",
+          () async {
+        final first = await tab(online: false);
+        final second = await tab(online: false);
+        await first.enqueue(_mutation(id: 'first'));
+        await second.flush();
+        expect(stored(), ['first']);
+
+        await second.enqueue(_mutation(id: 'second'));
+        expect(stored().toSet(), {'first', 'second'});
+        await first.enqueue(_mutation(id: 'third'));
+        expect(stored().toSet(), {'first', 'second', 'third'});
+      });
+
+      test('unsent work is counted across tabs', () async {
+        final first = await tab(online: false);
+        final second = await tab(online: false);
+        await first.enqueue(_mutation(id: 'first'));
+        await second.enqueue(_mutation(id: 'second'));
+        expect(await first.unsentCount(_mutation().userId), 2);
+        expect(await first.unsentCount('someone-else'), 0);
+      });
+
+      test('what one tab sent is neither sent nor saved again by the other',
+          () async {
+        await (await tab(online: false)).enqueue(_mutation());
+        final first = await tab();
+        final second = await tab();
+        await first.flush();
+        await second.flush();
+        await second.enqueue(_mutation(id: 'm2'));
+
+        expect(sent, ['sent']);
+        expect(second.state.pending.map((m) => m.id), ['m2']);
+        expect(stored(), ['m2']);
+      });
+
+      test('work that could not be read at launch is kept, then sent',
+          () async {
+        store.saved = [_mutation(id: 'earlier')];
+        store.failReads = true;
+        final controller = await tab();
+        store.failReads = false;
+        await controller.enqueue(_mutation(id: 'new'));
+        expect(stored().toSet(), {'earlier', 'new'});
+
+        await controller.flush();
+        expect(sent, hasLength(2));
+        expect(stored(), isEmpty);
       });
     });
 

@@ -172,9 +172,7 @@ class SettingsScreen extends ConsumerWidget {
             ),
             const SizedBox(height: 24),
             OutlinedButton.icon(
-              onPressed: () => signOutAndClearScopedData(
-                ProviderScope.containerOf(context, listen: false),
-              ),
+              onPressed: () => confirmAndSignOut(context),
               icon: const Icon(Icons.logout),
               label: const Text('Sign out'),
             ),

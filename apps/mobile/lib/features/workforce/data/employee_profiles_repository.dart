@@ -168,19 +168,15 @@ class SupabaseEmployeeProfilesRepository implements EmployeeProfilesRepository {
           fileOptions:
               FileOptions(upsert: true, contentType: mime, cacheControl: '0'),
         );
-    final meta = await client
-        .from('staff_photos')
-        .upsert(
-          {
-            'venue_id': key.venueId,
-            'user_id': key.userId,
-            'storage_path': path,
-          },
-          onConflict: 'venue_id,user_id',
-        )
-        .select('user_id')
-        .maybeSingle();
-    if (meta == null) {
+    final metaRows = await client.from('staff_photos').upsert(
+      {
+        'venue_id': key.venueId,
+        'user_id': key.userId,
+        'storage_path': path,
+      },
+      onConflict: 'venue_id,user_id',
+    ).select('user_id');
+    if (metaRows.isEmpty) {
       await throwForUnappliedUpdate(
         rowExists: () async {
           final existing = await client

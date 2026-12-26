@@ -23,8 +23,12 @@ class _InventoryListState extends ConsumerState<InventoryListScreen> {
   String group = 'All', query = '', status = 'All', sort = 'Area';
   String? area, subArea, category, subcategory;
   bool includeInactive = false;
-  void open(Widget screen) => Navigator.of(context)
-      .push(MaterialPageRoute<void>(builder: (_) => screen));
+
+  /// Screens that hold unsaved entries cover the tab bar: tapping a tab would close them without
+  /// asking.
+  void open(Widget screen, {bool editing = false}) =>
+      Navigator.of(context, rootNavigator: editing)
+          .push(MaterialPageRoute<void>(builder: (_) => screen));
   @override
   Widget build(BuildContext context) {
     final venue = ref.watch(activeVenueProvider);
@@ -45,7 +49,8 @@ class _InventoryListState extends ConsumerState<InventoryListScreen> {
             IconButton(
               tooltip: 'Review invoice or count sheet',
               icon: const Icon(Icons.upload_file_outlined),
-              onPressed: () => open(InventoryImportScreen(scope: scope)),
+              onPressed: () =>
+                  open(InventoryImportScreen(scope: scope), editing: true),
             ),
           IconButton(
             tooltip: 'Areas and categories',
@@ -140,7 +145,7 @@ class _InventoryListState extends ConsumerState<InventoryListScreen> {
                     tab == 1 ? 'Add inventory item' : 'Start count',
                   ),
                   onPressed: () => tab == 1
-                      ? open(InventoryItemEditor(scope: scope))
+                      ? open(InventoryItemEditor(scope: scope), editing: true)
                       : startInventoryCount(context, ref, scope),
                 ),
               ),
@@ -265,7 +270,8 @@ class _InventoryListState extends ConsumerState<InventoryListScreen> {
                 .formatShortDate(c.startedAt.toLocal()),
           ),
           trailing: const Icon(Icons.chevron_right),
-          onTap: () => open(InventoryCountScreen(scope: scope, count: c)),
+          onTap: () =>
+              open(InventoryCountScreen(scope: scope, count: c), editing: true),
         ),
       inventoryHeading(context, 'Browse inventory'),
       Wrap(
@@ -469,7 +475,10 @@ class _InventoryListState extends ConsumerState<InventoryListScreen> {
               '${c.status.replaceAll('_', ' ')} • ${MaterialLocalizations.of(context).formatShortDate(c.startedAt.toLocal())}',
             ),
             trailing: const Icon(Icons.chevron_right),
-            onTap: () => open(InventoryCountScreen(scope: scope, count: c)),
+            onTap: () => open(
+              InventoryCountScreen(scope: scope, count: c),
+              editing: true,
+            ),
           ),
         if (s.counts.length == 100)
           const Text('Showing the latest 100 count sessions.'),

@@ -263,4 +263,38 @@ void main() {
   test('FlutterSecureStorage type is preserved for existing call sites', () {
     expect(const AppSecureStorage(), isA<FlutterSecureStorage>());
   });
+
+  test('a stored session that cannot be decrypted counts as signed out',
+      () async {
+    final keychain = _Undecryptable();
+    FlutterSecureStoragePlatform.instance = keychain;
+    final storage = SecureLocalStorage(firstRunWipe: () async => false);
+
+    // Anything thrown here would stop the app before its first frame.
+    expect(await storage.hasAccessToken(), isFalse);
+    expect(await storage.accessToken(), isNull);
+    expect(keychain.deleted, contains('supabase_persist_session'));
+  });
+}
+
+/// A browser whose stored values were encrypted with a key that is gone: Web Crypto rejects with
+/// a DOMException, which is not a Dart Exception.
+class _Undecryptable extends _FakeKeychain {
+  final deleted = <String>[];
+
+  @override
+  Future<String?> read({
+    required String key,
+    required Map<String, String> options,
+  }) async =>
+      // ignore: only_throw_errors
+      throw 'OperationError';
+
+  @override
+  Future<void> delete({
+    required String key,
+    required Map<String, String> options,
+  }) async {
+    deleted.add(key);
+  }
 }

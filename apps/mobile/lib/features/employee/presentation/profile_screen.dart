@@ -313,9 +313,7 @@ class ProfileScreen extends ConsumerWidget {
                       'Sign out',
                       style: TextStyle(color: context.ops.danger.fg),
                     ),
-                    onTap: () => signOutAndClearScopedData(
-                      ProviderScope.containerOf(context, listen: false),
-                    ),
+                    onTap: () => confirmAndSignOut(context),
                   ),
                 ],
               ),

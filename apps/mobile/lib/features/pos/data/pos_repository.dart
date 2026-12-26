@@ -54,7 +54,7 @@ class SupabasePosRepository implements PosRepository {
           'capability,state,verified_at,evidence_url',
         )
         .eq('connection_id', connectionId)
-        .order('capability');
+        .order('capability', ascending: true);
     return rows;
   }
 

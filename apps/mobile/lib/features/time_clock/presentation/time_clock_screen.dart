@@ -13,6 +13,7 @@ import '../application/time_clock_providers.dart';
 import '../domain/time_entry.dart';
 import '../../venues/application/venue_clock.dart';
 import '../../schedules/application/schedules_providers.dart';
+import 'punch_correction_dialog.dart' show formatBreakLength;
 import 'time_review_screen.dart';
 
 class TimeClockScreen extends ConsumerStatefulWidget {
@@ -63,6 +64,9 @@ class _TimeClockScreenState extends ConsumerState<TimeClockScreen> {
 
   Future<void> _handleClockOut(TimeEntry activeEntry, String venueId) async {
     if (!ref.read(timeClockPunchSupportedProvider)) return;
+    final onBreak = activeEntry.activeBreak;
+    if (onBreak != null && !await _confirmClockOutOnBreak(onBreak)) return;
+    if (!mounted) return;
     setState(() => _isProcessing = true);
     try {
       final repo = ref.read(timeClockRepositoryProvider);
@@ -94,6 +98,36 @@ class _TimeClockScreenState extends ConsumerState<TimeClockScreen> {
     } finally {
       _punchEnded(venueId);
     }
+  }
+
+  /// Clocking out ends an open break too, so a forgotten "End break" turns everything since into
+  /// break time.
+  Future<bool> _confirmClockOutOnBreak(TimeBreak onBreak) async {
+    final length = formatBreakLength(onBreak.duration);
+    return await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text("You're still on a break"),
+            content: Text(
+              onBreak.type == 'paid'
+                  ? 'Your paid break has been running for $length. Clocking out ends it now.'
+                  : 'Your unpaid break has been running for $length, and clocking out now takes '
+                      'all of it off your hours. If you went back to work and forgot to tap End '
+                      'break, clock out and ask your manager to correct it.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Not yet'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Clock out'),
+              ),
+            ],
+          ),
+        ) ??
+        false;
   }
 
   Future<void> _handleStartBreak(TimeEntry activeEntry, String venueId) async {

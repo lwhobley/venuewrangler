@@ -45,6 +45,18 @@ class AppSecureStorage extends FlutterSecureStorage {
     mOptions: _legacyMacOsOptions,
   );
 
+  static Future<void> _webChanges = Future<void>.value();
+
+  /// In a browser the first write creates the encryption key, without checking whether another
+  /// write is doing the same. Two at once each make a key, the second replaces the first, and what
+  /// the first one saved can never be read again. So there, one change runs at a time.
+  static Future<void> _inTurn(Future<void> Function() change) {
+    if (!kIsWeb) return change();
+    final result = _webChanges.then((_) => change());
+    _webChanges = result.then((_) {}, onError: (_) {});
+    return result;
+  }
+
   @override
   Future<String?> read({
     required String key,
@@ -101,7 +113,7 @@ class AppSecureStorage extends FlutterSecureStorage {
           wOptions: wOptions,
         );
     try {
-      await attempt();
+      await _inTurn(attempt);
     } on PlatformException {
       if (!_isApplePlatform() || value == null) rethrow;
       // A legacy item with the same account still exists (the keychain keys items without
@@ -186,13 +198,15 @@ class AppSecureStorage extends FlutterSecureStorage {
     AppleOptions? mOptions,
     WindowsOptions? wOptions,
   }) async {
-    await super.deleteAll(
-      iOptions: iOptions,
-      aOptions: aOptions,
-      lOptions: lOptions,
-      webOptions: webOptions,
-      mOptions: mOptions,
-      wOptions: wOptions,
+    await _inTurn(
+      () => super.deleteAll(
+        iOptions: iOptions,
+        aOptions: aOptions,
+        lOptions: lOptions,
+        webOptions: webOptions,
+        mOptions: mOptions,
+        wOptions: wOptions,
+      ),
     );
     if (_isApplePlatform()) await _legacy.deleteAll();
   }

@@ -90,8 +90,8 @@ class InventoryItemScreen extends ConsumerWidget {
                     runSpacing: 8,
                     children: [
                       OutlinedButton.icon(
-                        onPressed: () => Navigator.push(
-                          context,
+                        onPressed: () =>
+                            Navigator.of(context, rootNavigator: true).push(
                           MaterialPageRoute<String>(
                             builder: (_) => InventoryItemEditor(
                               scope: scope,

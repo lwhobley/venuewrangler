@@ -689,4 +689,50 @@ void main() {
     expect((await container.read(active.future))?.id, 'e-here');
     expect(fakeRepo.openEntryQueries, 3);
   });
+
+  testWidgets('clocking out on a break asks first', (tester) async {
+    final now = DateTime.now();
+    final fakeRepo = _FakeTimeClockRepository(
+      activeEntry: TimeEntry(
+        id: 'e1',
+        organizationId: 'o1',
+        venueId: 'v1',
+        userId: 'user-12345678',
+        clockInAt: now.subtract(const Duration(hours: 6)),
+        breaks: [
+          TimeBreak(
+            type: 'unpaid',
+            startAt: now.subtract(const Duration(hours: 3)),
+          ),
+        ],
+        isOpen: true,
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          activeVenueProvider.overrideWith((ref) => _testVenue),
+          timeClockRepositoryProvider.overrideWithValue(fakeRepo),
+          locationServiceProvider.overrideWithValue(_FakeLocationService()),
+        ],
+        child: const MaterialApp(home: TimeClockScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Clock Out'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('running for 3.00 hours'), findsOneWidget);
+    await tester.tap(find.text('Not yet'));
+    await tester.pumpAndSettle();
+    expect(fakeRepo.clockOutCalled, isFalse);
+
+    await tester.tap(find.text('Clock Out'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Clock out'));
+    await tester.pumpAndSettle();
+    expect(fakeRepo.clockOutCalled, isTrue);
+  });
 }

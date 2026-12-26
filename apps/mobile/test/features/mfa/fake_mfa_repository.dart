@@ -1,3 +1,4 @@
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:venuewrangler_mobile/core/auth/auth_repository.dart';
 
 /// In-memory [MfaRepository] for widget and router tests.
@@ -13,6 +14,9 @@ class FakeMfaRepository implements MfaRepository {
   bool aal1;
   Object? listFactorsError;
   Object? challengeError;
+
+  /// When set, only this factor's codes are right.
+  String? codesComeFrom;
   Object? verifyError;
   final challenges = <(String, String)>[];
   final verifications = <(String, String)>[];
@@ -55,6 +59,12 @@ class FakeMfaRepository implements MfaRepository {
   }) async {
     if (challengeError != null) throw challengeError!;
     challenges.add((factorId, code));
+    if (codesComeFrom != null && codesComeFrom != factorId) {
+      throw const AuthException(
+        'Invalid TOTP code entered',
+        code: 'mfa_verification_failed',
+      );
+    }
   }
 
   @override

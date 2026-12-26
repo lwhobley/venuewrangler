@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/auth/auth_providers.dart';
+import '../../../core/platform/unsaved_work.dart';
 import '../../../core/theme/ops_colors.dart';
 import '../../../core/widgets/status_chip.dart';
 import '../../venues/application/venues_providers.dart';
@@ -250,6 +251,7 @@ class _CountState extends ConsumerState<InventoryCountScreen> {
   String? error, closed;
   @override
   void dispose() {
+    setUnsavedWork(this, unsaved: false);
     for (final c in controllers.values) {
       c.dispose();
     }
@@ -335,6 +337,7 @@ class _CountState extends ConsumerState<InventoryCountScreen> {
     savedCount =
         snapshot?.counts.where((c) => c.id == widget.count.id).firstOrNull ??
             widget.count;
+    setUnsavedWork(this, unsaved: dirty && open);
     return PopScope(
       canPop: !(dirty && open) && !busy,
       onPopInvokedWithResult: (didPop, result) async {
@@ -373,6 +376,7 @@ class _CountState extends ConsumerState<InventoryCountScreen> {
             ),
           ),
           data: (rows) {
+            var alreadySaved = false;
             for (final r in rows) {
               final saved = r.counted ?? '';
               final controller = controllers.putIfAbsent(r.id, () {
@@ -398,11 +402,25 @@ class _CountState extends ConsumerState<InventoryCountScreen> {
                 }
                 baselines[r.id] = saved;
                 revisions[r.id] = r.revision;
+              } else if (!lines.isLoading &&
+                  r.revision > revisions[r.id]! &&
+                  _sameCount(controller.text.trim(), saved) &&
+                  (bottleCounts[r.id] == null ||
+                      bottleCounts[r.id] == r.bottles)) {
+                // Saved by this screen, whose answer was lost, or counted the same by someone
+                // else. Either way there is nothing to choose between.
+                baselines[r.id] = saved;
+                revisions[r.id] = r.revision;
+                alreadySaved = true;
               }
               // Once the server has a breakdown, its copy is the one to follow.
               if (!lines.isLoading && bottleCounts[r.id] == r.bottles) {
                 bottleCounts.remove(r.id);
               }
+            }
+            if (alreadySaved) {
+              WidgetsBinding.instance
+                  .addPostFrameCallback((_) => _alreadySaved(rows));
             }
             final bottleRows =
                 rows.where((r) => countsInBottles(r, snapshot)).toList();
@@ -666,13 +684,30 @@ class _CountState extends ConsumerState<InventoryCountScreen> {
         controllers[id]!.text = baselines[id]!;
         bottleCounts.remove(id);
       }
-      dirty = bottleCounts.isNotEmpty ||
-          controllers.entries.any(
-            (e) => !_sameCount(e.value.text.trim(), baselines[e.key]!),
-          );
+      dirty = _hasUnsaved;
       error = null;
     });
   }
+
+  /// Entries the server turned out to have already (see build) are no longer unsaved.
+  void _alreadySaved(List<InventoryCountLine> rows) {
+    if (!mounted || !open) return;
+    final conflicts = rows.any((r) => r.revision > (revisions[r.id] ?? 0));
+    setState(() {
+      dirty = _hasUnsaved;
+      if (!conflicts) error = null;
+    });
+    if (conflicts || dirty) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Your entries are saved.')),
+    );
+  }
+
+  bool get _hasUnsaved =>
+      bottleCounts.isNotEmpty ||
+      controllers.entries.any(
+        (e) => !_sameCount(e.value.text.trim(), baselines[e.key]!),
+      );
 
   Future<void> _save(bool complete) async {
     final rows =

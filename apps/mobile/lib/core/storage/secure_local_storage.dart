@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -29,12 +30,27 @@ class SecureLocalStorage extends LocalStorage {
 
   @override
   Future<bool> hasAccessToken() async {
-    final value = await _storage.read(key: persistSessionKey);
+    final value = await accessToken();
     return value != null && value.isNotEmpty;
   }
 
+  /// A session that cannot be decrypted counts as signed out. This runs before the first frame,
+  /// so an error here would leave the app blank on every launch until its data is cleared.
   @override
-  Future<String?> accessToken() => _storage.read(key: persistSessionKey);
+  Future<String?> accessToken() async {
+    try {
+      return await _storage.read(key: persistSessionKey);
+    } catch (error) {
+      // Browsers throw a DOMException here, which is not a Dart Exception.
+      debugPrint('The stored session could not be read: $error');
+      try {
+        await _storage.delete(key: persistSessionKey);
+      } catch (_) {
+        // The next sign-in replaces it.
+      }
+      return null;
+    }
+  }
 
   @override
   Future<void> removePersistedSession() =>

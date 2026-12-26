@@ -29,7 +29,7 @@ void main() {
       {'user': '=IMPORTDATA("bad")'},
       const VenueClock('America/Chicago').formatDateTime,
     );
-    expect(csv, contains('"7.50"'));
+    expect(csv, contains('"0.50","7.50"'));
     expect(csv, contains('5:00 PM'));
     expect(csv, contains("\"'=IMPORTDATA(\"\"bad\"\")\""));
     expect(csv, contains('"Closed"'));

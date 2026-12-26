@@ -136,13 +136,12 @@ class SupabaseDocumentsRepository implements DocumentsRepository {
       // Prefer RETURNING on the delete itself: a follow-up SELECT can miss
       // manager-only categories (`form`/`other`) for staff, which made a blocked
       // delete look like success.
-      final deleted = await _client
+      final deletedRows = await _client
           .from('documents')
           .delete()
           .eq('id', documentId)
-          .select('id')
-          .maybeSingle();
-      if (deleted != null) return;
+          .select('id');
+      if (deletedRows.isNotEmpty) return;
       final stillVisible = await rowExistsById(
         _client,
         'documents',

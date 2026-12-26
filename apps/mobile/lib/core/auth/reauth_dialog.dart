@@ -36,9 +36,9 @@ Future<bool> confirmPasswordReauth(
   final mfa = ref.read(mfaRepositoryProvider);
   // Prefer a live factor list over session user.factors — that list can be empty/stale
   // while the account still has a verified authenticator (H6).
-  final String? totpFactorId;
+  final List<String> totpFactorIds;
   try {
-    totpFactorId = await _resolveVerifiedTotpFactorId(user, mfa);
+    totpFactorIds = await _resolveVerifiedTotpFactorIds(user, mfa);
   } catch (_) {
     // Fail closed: without proof of the MFA status, step-up could end at AAL1.
     if (context.mounted) {
@@ -57,7 +57,7 @@ Future<bool> confirmPasswordReauth(
 
   // OAuth-only accounts with no verified TOTP factor have neither a password nor
   // an authenticator code to re-confirm.
-  if (!needsPassword && totpFactorId == null) {
+  if (!needsPassword && totpFactorIds.isEmpty) {
     return true;
   }
 
@@ -74,7 +74,7 @@ Future<bool> confirmPasswordReauth(
         reason: needsPassword
             ? reason
             : 'Enter the current code from your authenticator app to continue.',
-        totpFactorId: totpFactorId,
+        totpFactorIds: totpFactorIds,
         authRepository: ref.read(authRepositoryProvider),
         mfaRepository: mfa,
       ),
@@ -101,29 +101,28 @@ bool _hasPassword(User user) {
   return provider == null || provider == 'email';
 }
 
-String? _verifiedTotpFactorIdFromUser(User user) {
-  for (final factor in user.factors ?? const <Factor>[]) {
-    if (factor.factorType == FactorType.totp &&
-        factor.status == FactorStatus.verified) {
-      return factor.id;
-    }
-  }
-  return null;
-}
-
-/// Throws when the factor list cannot be loaded and the session user does not already prove a
-/// verified authenticator.
-Future<String?> _resolveVerifiedTotpFactorId(
+/// Every verified authenticator, since the person may use any of them. The session user's own list
+/// counts too when the loaded one is empty or cannot be loaded; throws when neither proves one.
+Future<List<String>> _resolveVerifiedTotpFactorIds(
   User user,
   MfaRepository mfa,
 ) async {
-  final fromUser = _verifiedTotpFactorIdFromUser(user);
-  if (fromUser != null) return fromUser;
-  final factors = await mfa.listFactors();
-  for (final factor in factors) {
-    if (factor.verified) return factor.id;
+  final known = [
+    for (final factor in user.factors ?? const <Factor>[])
+      if (factor.factorType == FactorType.totp &&
+          factor.status == FactorStatus.verified)
+        factor.id,
+  ];
+  try {
+    final listed = [
+      for (final factor in await mfa.listFactors())
+        if (factor.verified) factor.id,
+    ];
+    return listed.isEmpty ? known : listed;
+  } catch (_) {
+    if (known.isEmpty) rethrow;
+    return known;
   }
-  return null;
 }
 
 @visibleForTesting
@@ -133,7 +132,7 @@ class ReauthDialog extends StatefulWidget {
     required this.email,
     required this.title,
     required this.reason,
-    required this.totpFactorId,
+    required this.totpFactorIds,
     required this.authRepository,
     required this.mfaRepository,
     this.requirePassword = true,
@@ -144,8 +143,8 @@ class ReauthDialog extends StatefulWidget {
   final String title;
   final String reason;
 
-  /// Set when the account has a verified authenticator that must be re-answered.
-  final String? totpFactorId;
+  /// The account's verified authenticators, one of which must be re-answered. Empty without any.
+  final List<String> totpFactorIds;
   final AuthRepository authRepository;
   final MfaRepository mfaRepository;
 
@@ -169,7 +168,7 @@ class _ReauthDialogState extends State<ReauthDialog> {
 
   Future<void> _submit() async {
     final needsPassword = widget.requirePassword;
-    final needsCode = widget.totpFactorId != null;
+    final needsCode = widget.totpFactorIds.isNotEmpty;
     if ((needsPassword && _password.text.isEmpty) ||
         (needsCode && _code.text.trim().isEmpty)) {
       setState(() => _error = 'Fill in every field.');
@@ -201,8 +200,9 @@ class _ReauthDialogState extends State<ReauthDialog> {
     }
     if (needsCode) {
       try {
-        await widget.mfaRepository.challenge(
-          factorId: widget.totpFactorId!,
+        await challengeAnyFactor(
+          widget.mfaRepository,
+          factorIds: widget.totpFactorIds,
           code: _code.text.trim(),
         );
       } on AuthRetryableFetchException {
@@ -248,11 +248,11 @@ class _ReauthDialogState extends State<ReauthDialog> {
                 decoration:
                     const InputDecoration(labelText: 'Current password'),
                 onSubmitted: (_) =>
-                    widget.totpFactorId == null ? _submit() : null,
+                    widget.totpFactorIds.isEmpty ? _submit() : null,
               ),
-              if (widget.totpFactorId != null) const SizedBox(height: 12),
+              if (widget.totpFactorIds.isNotEmpty) const SizedBox(height: 12),
             ],
-            if (widget.totpFactorId != null) ...[
+            if (widget.totpFactorIds.isNotEmpty) ...[
               TextField(
                 controller: _code,
                 enabled: !_busy,

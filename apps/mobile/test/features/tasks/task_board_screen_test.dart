@@ -17,6 +17,7 @@ import 'package:venuewrangler_mobile/features/venues/application/venues_provider
 import 'package:venuewrangler_mobile/features/venues/domain/venue.dart';
 import 'package:venuewrangler_mobile/features/venues/domain/venue_clock.dart';
 import 'package:venuewrangler_mobile/features/workforce/application/workforce_providers.dart';
+import 'package:venuewrangler_mobile/features/workforce/domain/workforce_models.dart';
 
 import '../guests_reservations/spring_forward_gap.dart';
 
@@ -61,9 +62,18 @@ class _Repo implements TasksRepository {
     if (writeError != null) throw writeError!;
     createdTitle = title;
     createdDueAt = dueAt;
+    createdAssignee = assignedTo;
   }
 
   DateTime? createdDueAt;
+  String? createdAssignee;
+  final assigned = <(String, String?)>[];
+
+  @override
+  Future<void> assignTask(String taskId, String? userId) async {
+    if (writeError != null) throw writeError!;
+    assigned.add((taskId, userId));
+  }
 
   String? createdRequestId;
 
@@ -149,6 +159,7 @@ void main() {
       WidgetTester tester,
       List<OperationalTask> tasks, {
       String timezone = 'UTC',
+      bool manager = true,
     }) async {
       tester.view.physicalSize = const Size(1000, 1200);
       tester.view.devicePixelRatio = 1;
@@ -169,7 +180,21 @@ void main() {
             currentUserIdProvider.overrideWith((ref) => 'user-1'),
             tasksRepositoryProvider.overrideWithValue(repo),
             offlineQueueStoreProvider.overrideWithValue(_Store()),
-            rosterForVenueProvider.overrideWith((ref, id) async => const []),
+            canManageActiveVenueProvider.overrideWith((ref) async => manager),
+            rosterForVenueProvider.overrideWith(
+              (ref, id) async => const [
+                RosterMember(
+                  userId: 'sam',
+                  role: 'staff',
+                  displayName: 'Sam',
+                ),
+                RosterMember(
+                  userId: 'alex',
+                  role: 'staff',
+                  displayName: 'Alex',
+                ),
+              ],
+            ),
           ],
           child: MaterialApp(
             theme: AppTheme.dark(),
@@ -200,6 +225,48 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(repo.moves, [('t1', TaskStatus.inProgress)]);
+    });
+
+    testWidgets('a manager gives a new task and an existing one to someone',
+        (tester) async {
+      final repo = await pump(tester, [
+        _task('t1', 'Restock ice', TaskStatus.open),
+      ]);
+
+      await tester.tap(find.text('New task'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'Polish glasses');
+      await tester.tap(find.text('Nobody yet'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sam').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Create'));
+      await tester.pumpAndSettle();
+      expect(
+        (repo.createdTitle, repo.createdAssignee),
+        ('Polish glasses', 'sam'),
+      );
+
+      await tester.tap(find.text('Restock ice'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Nobody yet'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Alex').last);
+      await tester.pumpAndSettle();
+      expect(repo.assigned, [('t1', 'alex')]);
+    });
+
+    testWidgets('someone who may not assign tasks is not offered it',
+        (tester) async {
+      await pump(
+        tester,
+        [_task('t1', 'Restock ice', TaskStatus.open)],
+        manager: false,
+      );
+      await tester.tap(find.text('Restock ice'));
+      await tester.pumpAndSettle();
+      expect(find.text('Assigned to'), findsNothing);
+      expect(find.text('Move to'), findsOneWidget);
     });
 
     testWidgets('tapping a card offers a button-based way to move it',

@@ -88,14 +88,15 @@ void main() {
   String methodResponse = 'generated-key-1';
   Uint8List attestationObjectResponse = Uint8List.fromList([1, 2, 3, 4]);
   bool isSupportedResponse = true;
-  bool attestKeyShouldFail = false;
+  // The DCError code attestKey fails with, or null when it works.
+  int? attestKeyError;
 
   setUp(() {
     methodCalls.clear();
     isSupportedResponse = true;
     methodResponse = 'generated-key-1';
     attestationObjectResponse = Uint8List.fromList([1, 2, 3, 4]);
-    attestKeyShouldFail = false;
+    attestKeyError = null;
     FlutterSecureStoragePlatform.instance = _FakeSecureStoragePlatform();
 
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -109,10 +110,11 @@ void main() {
           case 'generateKey':
             return methodResponse;
           case 'attestKey':
-            if (attestKeyShouldFail) {
+            if (attestKeyError != null) {
               throw PlatformException(
                 code: 'attest_key_failed',
-                message: 'invalid key',
+                message: 'failed',
+                details: attestKeyError,
               );
             }
             return attestationObjectResponse;
@@ -233,64 +235,84 @@ void main() {
     expect(await service.attestDevice(), isFalse);
   });
 
-  test(
-      'a second attestDevice call reuses the cached key id instead of calling generateKey again',
-      () async {
-    final nonceBytes1 = Uint8List.fromList(List.generate(32, (i) => i));
-    final nonceBytes2 = Uint8List.fromList(List.generate(32, (i) => 31 - i));
+  /// Answers every challenge, and every verification with [status].
+  SupabaseClient server({String Function()? status}) =>
+      buildClient((req) async {
+        final body =
+            jsonDecode(utf8.decode(req.bodyBytes)) as Map<String, dynamic>;
+        return body['action'] == 'challenge'
+            ? _jsonResponse(
+                {'challenge': _buildChallengeToken(Uint8List(32))},
+              )
+            : _jsonResponse({'status': status?.call() ?? 'valid'});
+      });
+  int calls(String method) =>
+      methodCalls.where((c) => c.method == method).length;
+  String attestedKey() =>
+      (methodCalls.lastWhere((c) => c.method == 'attestKey').arguments
+          as Map)['keyId'] as String;
 
-    var challengeCount = 0;
-    final client = buildClient((req) async {
-      final body =
-          jsonDecode(utf8.decode(req.bodyBytes)) as Map<String, dynamic>;
-      if (body['action'] == 'challenge') {
-        challengeCount++;
-        final nonce = challengeCount == 1 ? nonceBytes1 : nonceBytes2;
-        return _jsonResponse({'challenge': _buildChallengeToken(nonce)});
-      }
-      return _jsonResponse({'status': 'valid'});
-    });
+  test('an accepted key is not attested again at the next sign-in', () async {
+    final service = AppAttestService(client: server(), isIOS: () => true);
 
-    final service = AppAttestService(client: client, isIOS: () => true);
-
-    await service.attestDevice();
-    await service.attestDevice();
-
-    final generateKeyCalls =
-        methodCalls.where((c) => c.method == 'generateKey');
-    expect(
-      generateKeyCalls.length,
-      1,
-      reason: 'generateKey should only be called once per install',
-    );
-
-    final attestKeyCalls = methodCalls.where((c) => c.method == 'attestKey');
-    expect(attestKeyCalls.length, 2);
-  });
-
-  test(
-      'a failed attestKey drops the cached key so the next attempt generates a fresh one',
-      () async {
-    final nonceBytes = Uint8List.fromList(List.generate(32, (i) => i));
-    final client = buildClient((req) async {
-      final body =
-          jsonDecode(utf8.decode(req.bodyBytes)) as Map<String, dynamic>;
-      if (body['action'] == 'challenge') {
-        return _jsonResponse({'challenge': _buildChallengeToken(nonceBytes)});
-      }
-      return _jsonResponse({'status': 'valid'});
-    });
-    final service = AppAttestService(client: client, isIOS: () => true);
-
-    attestKeyShouldFail = true;
-    expect(await service.attestDevice(), isFalse);
-
-    attestKeyShouldFail = false;
-    methodResponse = 'generated-key-2';
+    expect(await service.attestDevice(), isTrue);
     expect(await service.attestDevice(), isTrue);
 
-    expect(methodCalls.where((c) => c.method == 'generateKey').length, 2);
-    final lastAttest = methodCalls.lastWhere((c) => c.method == 'attestKey');
-    expect((lastAttest.arguments as Map)['keyId'], 'generated-key-2');
+    expect(calls('generateKey'), 1);
+    expect(calls('attestKey'), 1);
+    await service.generateAssertion(Uint8List(1));
+    expect(calls('generateAssertion'), 1);
+  });
+
+  test('a key the server refused is replaced, and never signs a punch',
+      () async {
+    var status = 'invalid';
+    final service = AppAttestService(
+      client: server(status: () => status),
+      isIOS: () => true,
+    );
+    expect(await service.attestDevice(), isFalse);
+    expect(await service.generateAssertion(Uint8List(1)), isNull);
+    expect(calls('generateAssertion'), 0);
+
+    status = 'valid';
+    methodResponse = 'generated-key-2';
+    expect(await service.attestDevice(), isTrue);
+    expect(attestedKey(), 'generated-key-2');
+  });
+
+  test('an old key Apple refuses is replaced at once', () async {
+    await FlutterSecureStoragePlatform.instance.write(
+      key: 'app_attest.key_id',
+      value: 'old-key',
+      options: const {},
+    );
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      methodCalls.add(call);
+      if (call.method == 'isSupported') return true;
+      if (call.method == 'generateKey') return 'new-key';
+      if ((call.arguments as Map)['keyId'] == 'old-key') {
+        throw PlatformException(code: 'attest_key_failed', details: 3);
+      }
+      return Uint8List(4);
+    });
+    final service = AppAttestService(client: server(), isIOS: () => true);
+
+    expect(await service.attestDevice(), isTrue);
+    expect(attestedKey(), 'new-key');
+  });
+
+  test("the same key is tried again when Apple's server did not answer",
+      () async {
+    final service = AppAttestService(client: server(), isIOS: () => true);
+    attestKeyError = 4;
+    expect(await service.attestDevice(), isFalse);
+
+    attestKeyError = null;
+    methodResponse = 'generated-key-2';
+    expect(await service.attestDevice(), isTrue);
+    expect(calls('generateKey'), 1);
+    expect(attestedKey(), 'generated-key-1');
   });
 }

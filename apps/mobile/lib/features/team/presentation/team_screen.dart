@@ -169,7 +169,14 @@ class _MemberList extends ConsumerWidget {
             );
         success = 'You are now an admin.';
       case TeamMemberAction.remove:
-        if (!await confirmRemoveMember(context, member)) return;
+        if (!await confirmRemoveMember(
+          context,
+          member,
+          alsoOrgLevel: !member.isOrgLevel &&
+              members.any((m) => m.isOrgLevel && m.userId == member.userId),
+        )) {
+          return;
+        }
         request = () => repository.removeMember(member.membershipId);
         success = '${member.name} was removed.';
       case TeamMemberAction.transferOwnership:
