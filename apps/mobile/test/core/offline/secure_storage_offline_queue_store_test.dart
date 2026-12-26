@@ -1,5 +1,7 @@
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:venuewrangler_mobile/core/offline/offline_queue_store.dart';
@@ -16,8 +18,8 @@ void main() {
 
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
 
-  test('an empty store loads as an empty queue', () async {
-    expect(await const SecureStorageOfflineQueueStore().loadAll(), isEmpty);
+  test('a store that was never saved to holds no queue', () async {
+    expect(await const SecureStorageOfflineQueueStore().loadAll(), isNull);
   });
 
   test('saved mutations round-trip through storage in order', () async {
@@ -26,7 +28,7 @@ void main() {
 
     final loaded = await const SecureStorageOfflineQueueStore().loadAll();
 
-    expect(loaded.map((m) => m.id), ['a', 'b']);
+    expect(loaded!.map((m) => m.id), ['a', 'b']);
     expect(loaded.first.userId, 'user-a');
     expect(loaded.first.payload, {'value': 'a'});
   });
@@ -39,12 +41,12 @@ void main() {
     expect(await store.loadAll(), isEmpty);
   });
 
-  test('a corrupt stored blob loads as empty instead of throwing', () async {
+  test('a corrupt stored blob holds no queue instead of throwing', () async {
     FlutterSecureStorage.setMockInitialValues(
       {'offline_mutation_queue': '[{"id": '},
     );
 
-    expect(await const SecureStorageOfflineQueueStore().loadAll(), isEmpty);
+    expect(await const SecureStorageOfflineQueueStore().loadAll(), isNull);
   });
 
   test('an entry that cannot be read is dropped without losing the others',
@@ -62,7 +64,7 @@ void main() {
 
     final loaded = await store.loadAll();
 
-    expect(loaded.map((m) => m.id), ['c']);
+    expect(loaded!.map((m) => m.id), ['c']);
   });
 
   test('a corrupt blob is kept under a corrupt-backup key', () async {
@@ -78,5 +80,30 @@ void main() {
       (e) => e.key.startsWith('offline_mutation_queue.corrupt.'),
     );
     expect(backups.map((e) => e.value), [corrupt]);
+  });
+
+  test('a damaged file from an old version does not stop saving for good',
+      () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final dir = Directory.systemTemp.createTempSync('queue');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const channel = MethodChannel('plugins.flutter.io/path_provider');
+    messenger.setMockMethodCallHandler(channel, (_) async => dir.path);
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final file = File('${dir.path}/offline_mutation_queue.json')
+      ..writeAsStringSync('[{"id":');
+    const store = SecureStorageOfflineQueueStore(migrateLegacyFile: true);
+
+    expect(await store.loadAll(), isNull);
+    expect(file.existsSync(), isFalse);
+    await store.saveAll([mutation('a')]);
+    expect((await store.loadAll())!.single.id, 'a');
+    expect(
+      await const FlutterSecureStorage()
+          .read(key: 'offline_mutation_queue.corrupt.latest'),
+      '[{"id":',
+    );
   });
 }

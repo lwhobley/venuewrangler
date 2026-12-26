@@ -14,7 +14,7 @@ class _SlowStore implements OfflineQueueStore {
   Future<void> _pause() => Future.delayed(const Duration(milliseconds: 2));
 
   @override
-  Future<List<PendingMutation>> loadAll() async {
+  Future<List<PendingMutation>?> loadAll() async {
     final entries = await inner.loadAll();
     await _pause();
     return entries;
@@ -29,14 +29,24 @@ class _SlowStore implements OfflineQueueStore {
 
 class _InMemoryOfflineQueueStore implements OfflineQueueStore {
   List<PendingMutation> saved = const [];
-  bool failReads = false;
+  bool failReads = false, failWrites = false, damaged = false;
+
+  /// What a read or save waits for before it finishes.
+  Completer<void>? readGate, writeGate;
 
   @override
-  Future<List<PendingMutation>> loadAll() async =>
-      failReads ? throw StateError('storage is locked') : saved;
+  Future<List<PendingMutation>?> loadAll() async {
+    if (failReads) throw StateError('storage is locked');
+    final entries = damaged ? null : saved;
+    await readGate?.future;
+    return entries;
+  }
 
   @override
   Future<void> saveAll(List<PendingMutation> mutations) async {
+    await writeGate?.future;
+    if (failWrites) throw StateError('storage is full');
+    damaged = false;
     saved = mutations;
   }
 }
@@ -886,6 +896,107 @@ void main() {
         await refused.flush();
         expect(refused.state.conflicts, isEmpty);
         expect(stored(), isEmpty);
+      });
+
+      test("a newer change does not erase another tab's conflict", () async {
+        store.saved = [_mutation()];
+        final refused = OfflineQueueController(
+          store,
+          {
+            'test_kind': (_) async =>
+                const MutationResult(MutationOutcome.conflict),
+          },
+          storeIsShared: true,
+        );
+        addTearDown(refused.dispose);
+        final stale = await tab(online: false);
+        await refused.flush();
+        await stale.enqueue(_mutation(id: 'm2'), supersede: (_, next) => next);
+        expect(
+          {for (final m in store.saved) m.id: m.isConflict},
+          {'m1': true, 'm2': false},
+        );
+      });
+
+      test('a save that failed behind one that worked is tried again',
+          () async {
+        final controller = await tab(online: false);
+        store.writeGate = Completer();
+        final first = controller.enqueue(_mutation(id: 'one'));
+        await pumpEventQueue();
+        final second = controller.enqueue(_mutation(id: 'two'));
+        await pumpEventQueue();
+        store.writeGate!.complete();
+        store.writeGate = null;
+        expect(await first, isTrue);
+        store.failWrites = true;
+        expect(await second, isFalse);
+        expect(controller.state.storeBehind, isTrue);
+
+        store.failWrites = false;
+        await controller.flush();
+        expect(stored(), ['one', 'two']);
+        expect(controller.state.storeBehind, isFalse);
+      });
+
+      test('work outlives a stored queue that got damaged', () async {
+        final offline = await tab(online: false);
+        await offline.enqueue(_mutation());
+        store
+          ..damaged = true
+          ..saved = const [];
+        await offline.flush();
+        expect(offline.state.pending.map((m) => m.id), ['m1']);
+        expect(stored(), ['m1']);
+      });
+
+      test('signing out drops what is being taken in from another tab',
+          () async {
+        OfflineQueueController open() {
+          final controller = OfflineQueueController(
+            store,
+            {'test_kind': (_) async => throw const SocketException('offline')},
+            currentUserId: () => 'u',
+            storeIsShared: true,
+          );
+          addTearDown(controller.dispose);
+          return controller;
+        }
+
+        final a = open();
+        final b = open();
+        await Future.wait([a.ready, b.ready]);
+        await b.enqueue(_mutation());
+        store.readGate = Completer();
+        final flushing = a.flush();
+        await pumpEventQueue();
+        final clearing = a.clearAll(forUserId: 'u');
+        await pumpEventQueue();
+        store.readGate!.complete();
+        store.readGate = null;
+        await Future.wait([clearing, flushing]);
+        expect(stored(), isEmpty);
+        expect(a.state.pending, isEmpty);
+      });
+
+      test('counting unsent work does not wait for storage that is busy',
+          () async {
+        final controller = await tab(online: false);
+        store.failWrites = true;
+        await controller.enqueue(_mutation());
+        store
+          ..failWrites = false
+          ..writeGate = Completer();
+        final saving = controller.enqueue(_mutation(id: 'm2'));
+        await pumpEventQueue();
+        expect(
+          await controller
+              .unsentCount(null)
+              .timeout(const Duration(seconds: 4)),
+          2,
+        );
+        store.writeGate!.complete();
+        await saving;
       });
 
       test('work of a tab that was closed is sent by the one still open',

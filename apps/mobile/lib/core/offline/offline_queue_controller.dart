@@ -17,7 +17,11 @@ String queuedOfflineMessage({required bool saved}) => saved
     : "This isn't saved on your device yet. Keep the app open until you're back online.";
 
 class OfflineQueueState {
-  const OfflineQueueState({this.pending = const [], this.conflicts = const []});
+  const OfflineQueueState({
+    this.pending = const [],
+    this.conflicts = const [],
+    this.storeBehind = false,
+  });
 
   final List<PendingMutation> pending;
 
@@ -26,6 +30,10 @@ class OfflineQueueState {
   /// the person decide (discard the local change, or re-view the current record and redo it),
   /// per the migration plan's "never silently overwrite a manager's changes" requirement.
   final List<PendingMutation> conflicts;
+
+  /// Whether the last read or save of the stored queue failed. It may then hold work that is not
+  /// here, or lack some that is, so it has to be tried again even with nothing pending.
+  final bool storeBehind;
 
   /// The slice of the queue owned by [userId]. The queue is shared by everyone who signs in
   /// on a device, so any screen that shows or acts on queued work must view it through this
@@ -40,10 +48,12 @@ class OfflineQueueState {
   OfflineQueueState copyWith({
     List<PendingMutation>? pending,
     List<PendingMutation>? conflicts,
+    bool? storeBehind,
   }) =>
       OfflineQueueState(
         pending: pending ?? this.pending,
         conflicts: conflicts ?? this.conflicts,
+        storeBehind: storeBehind ?? this.storeBehind,
       );
 }
 
@@ -102,9 +112,6 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
   final _known = <String>{};
   Set<String> _stored = const {};
 
-  /// Whether the last save failed, so the store does not have what this controller has.
-  bool _unsaved = false;
-
   // Every write to the store goes through this chain so two overlapping writes (an enqueue
   // landing while flush() is saving) can never finish out of order and persist a stale list.
   // Each link saves whatever state.pending is *when it runs*, not a snapshot taken earlier.
@@ -121,6 +128,13 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
       // An unreadable queue must never wedge offline writes for the whole session. It is read
       // again before anything is sent, and never saved over without being read.
       debugPrint('Offline queue could not be read; starting empty: $error');
+      _setStoreBehind(true);
+    }
+  }
+
+  void _setStoreBehind(bool behind) {
+    if (mounted && state.storeBehind != behind) {
+      state = state.copyWith(storeBehind: behind);
     }
   }
 
@@ -150,6 +164,8 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
             conflictReason: mutation.conflictReason,
             dependsOn: mutation.dependsOn,
           );
+    // Another tab may have sent the change this one replaces, or recorded a conflict on it.
+    if (supersede != null && _storeIsShared) await _refresh(save: false);
     final kept = <PendingMutation>[];
     PendingMutation? merged;
     for (final queued in state.pending) {
@@ -170,9 +186,8 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
 
   /// Saves the queue, merged with what other tabs saved. Fails, changing nothing, when the stored
   /// queue cannot be read: saving over it would erase whatever it holds. Entries of [dropUserId]
-  /// that this tab had not seen are dropped too.
+  /// are dropped, whichever tab they came from.
   Future<void> _persist({String? dropUserId}) {
-    _unsaved = true;
     // Conflicts are persisted alongside pending so they survive an app restart; _merge() splits
     // them back apart via isConflict.
     final write = _writeChain.then(
@@ -181,11 +196,11 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
         final entries = [...state.pending, ...state.conflicts];
         await _store.saveAll(entries);
         _stored = {for (final m in entries) m.id};
-        _unsaved = false;
+        _setStoreBehind(false);
       }),
     );
     // A failed write must not wedge every later one; the caller still sees its own error.
-    _writeChain = write.then((_) {}, onError: (_) {});
+    _writeChain = write.then((_) {}, onError: (_) => _setStoreBehind(true));
     return write;
   }
 
@@ -208,16 +223,25 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
   /// Throws when the store cannot be read. Only runs inside [_writeChain], so no save of this
   /// controller's own can be in progress.
   Future<bool> _merge({String? dropUserId}) async {
-    final stored = {for (final m in await _store.loadAll()) m.id: m};
+    final loaded = await _store.loadAll();
     if (!mounted) return false;
+    final stored = {
+      for (final m in loaded ?? const <PendingMutation>[]) m.id: m,
+    };
     var changed = false;
-    var needsSave = false;
+    // Nothing usable is stored: what is here is all there is.
+    var needsSave = loaded == null &&
+        (state.pending.isNotEmpty || state.conflicts.isNotEmpty);
     final merged = <PendingMutation>[];
     for (final ours in [...state.pending, ...state.conflicts]) {
+      if (dropUserId != null && ours.userId == dropUserId) {
+        changed = true;
+        continue;
+      }
       final theirs = stored[ours.id];
       if (theirs == null) {
         // Where nothing else writes to the store, a missing entry was lost, not sent.
-        if (_storeIsShared && _stored.contains(ours.id)) {
+        if (loaded != null && _storeIsShared && _stored.contains(ours.id)) {
           changed = true;
         } else {
           merged.add(ours);
@@ -258,7 +282,7 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
     if (added.isNotEmpty) {
       mergeSort(all, compare: (a, b) => a.createdAt.compareTo(b.createdAt));
     }
-    state = OfflineQueueState(
+    state = state.copyWith(
       pending: all.where((m) => !m.isConflict).toList(growable: false),
       conflicts: all.where((m) => m.isConflict).toList(growable: false),
     );
@@ -267,7 +291,7 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
 
   /// Brings this controller up to date before sending anything, and saves what an earlier save
   /// could not. Without a readable store it goes on with what it has in memory.
-  Future<void> _refresh() async {
+  Future<void> _refresh({bool save = true}) async {
     var needsSave = false;
     final refresh = _writeChain.then((_) async => needsSave = await _merge());
     _writeChain = refresh.then((_) {}, onError: (_) {});
@@ -275,16 +299,20 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
       await refresh;
     } catch (error) {
       debugPrint('Offline queue could not be reread: $error');
+      _setStoreBehind(true);
       return;
     }
-    if (mounted && (needsSave || _unsaved)) await _tryPersist();
+    if (save && mounted && (needsSave || state.storeBehind)) {
+      await _tryPersist();
+    }
   }
 
   /// How many of [userId]'s changes are waiting on this device, in any browser tab: signing out
-  /// deletes them all.
+  /// deletes them all. Counts what this tab knows of when the store does not answer quickly.
   Future<int> unsentCount(String? userId) async {
     await _loaded;
-    await _refresh();
+    await _refresh(save: false)
+        .timeout(const Duration(seconds: 2), onTimeout: () {});
     return [...state.pending, ...state.conflicts]
         .where((m) => m.userId == userId)
         .length;
@@ -303,7 +331,7 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
     final signedOut = forUserId ?? _currentUserId?.call();
     bool shouldDrop(PendingMutation m) =>
         m.userId == null || (signedOut != null && m.userId == signedOut);
-    state = OfflineQueueState(
+    state = state.copyWith(
       pending:
           state.pending.where((m) => !shouldDrop(m)).toList(growable: false),
       conflicts:

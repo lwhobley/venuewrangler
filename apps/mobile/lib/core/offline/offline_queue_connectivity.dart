@@ -30,18 +30,17 @@ final offlineQueueConnectivityProvider = Provider<void>((ref) {
 
   // A write queued after a timeout or a 5xx on a steady connection sees no connectivity
   // change, so it would otherwise wait for the next app start. One timer at a time: it is
-  // (re)armed while this user has pending writes and dropped as soon as they have none.
+  // (re)armed while this user has pending writes, or the stored queue could not be read or
+  // saved, and dropped as soon as neither holds.
   Timer? retryTimer;
   var retryDelay = kOfflineQueueFirstRetryDelay;
   var disposed = false;
   void syncRetryTimer() {
     final userId = ref.read(currentUserIdProvider);
-    final hasPending = userId != null &&
-        ref
-            .read(offlineQueueControllerProvider)
-            .pending
-            .any((m) => m.userId == userId);
-    if (!hasPending) {
+    final queue = ref.read(offlineQueueControllerProvider);
+    final needsRetry = userId != null &&
+        (queue.storeBehind || queue.pending.any((m) => m.userId == userId));
+    if (!needsRetry) {
       retryTimer?.cancel();
       retryTimer = null;
       retryDelay = kOfflineQueueFirstRetryDelay;
