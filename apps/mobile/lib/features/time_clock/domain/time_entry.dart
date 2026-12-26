@@ -37,6 +37,19 @@ class TimeBreak {
       };
 }
 
+/// Whether any two breaks share time. One ending as the next starts is fine; one that was never
+/// ended runs into everything after it. The same rule as `app_hidden.time_breaks_overlap`.
+bool breaksOverlap(List<TimeBreak> breaks) {
+  bool startsBeforeEndOf(TimeBreak a, TimeBreak b) =>
+      b.endAt == null || a.startAt.isBefore(b.endAt!);
+  for (final (i, a) in breaks.indexed) {
+    for (final b in breaks.skip(i + 1)) {
+      if (startsBeforeEndOf(a, b) && startsBeforeEndOf(b, a)) return true;
+    }
+  }
+  return false;
+}
+
 class TimeEntry {
   const TimeEntry({
     required this.id,
@@ -113,18 +126,29 @@ class TimeEntry {
     final clippedEnd = end.isBefore(to) ? end : to;
     if (!clippedEnd.isAfter(start)) return 0;
 
-    var worked = clippedEnd.difference(start);
-    for (final b in breaks) {
-      if (b.type != 'unpaid') continue;
-      final bStart = b.startAt;
-      final bEnd = b.endAt ?? DateTime.now();
-      final overlapStart = bStart.isAfter(start) ? bStart : start;
-      final overlapEnd = bEnd.isBefore(clippedEnd) ? bEnd : clippedEnd;
-      if (overlapEnd.isAfter(overlapStart)) {
-        worked -= overlapEnd.difference(overlapStart);
-      }
-    }
+    final worked =
+        clippedEnd.difference(start) - _unpaidWithin(start, clippedEnd);
     return worked.isNegative ? 0 : worked.inMinutes;
+  }
+
+  /// Unpaid time between [from] and [to]. Time inside two breaks at once counts once: a manager
+  /// correction could make breaks overlap before that was refused.
+  Duration _unpaidWithin(DateTime from, DateTime to) {
+    final unpaid = [
+      for (final b in breaks)
+        if (b.type == 'unpaid') b,
+    ]..sort((a, b) => a.startAt.compareTo(b.startAt));
+    var total = Duration.zero;
+    var counted = from;
+    for (final b in unpaid) {
+      final start = b.startAt.isAfter(counted) ? b.startAt : counted;
+      final breakEnd = b.endAt ?? to;
+      final end = breakEnd.isBefore(to) ? breakEnd : to;
+      if (!end.isAfter(start)) continue;
+      total += end.difference(start);
+      counted = end;
+    }
+    return total;
   }
 
   TimeBreak? get activeBreak => breaks.cast<TimeBreak?>().firstWhere(
@@ -140,18 +164,11 @@ class TimeEntry {
   /// Unpaid break time inside this entry. A break is clipped to the entry, and a break that was
   /// never ended stops at the clock-out: a manager correction can close an entry while its
   /// last break is still open, and that break must not keep growing with the wall clock.
-  Duration get unpaidBreakDuration {
-    final entryEnd = clockOutAt ?? DateTime.now();
-    var total = Duration.zero;
-    for (final b in breaks) {
-      if (b.type != 'unpaid') continue;
-      final start = b.startAt.isAfter(clockInAt) ? b.startAt : clockInAt;
-      final breakEnd = b.endAt ?? entryEnd;
-      final end = breakEnd.isBefore(entryEnd) ? breakEnd : entryEnd;
-      if (end.isAfter(start)) total += end.difference(start);
-    }
-    return total;
-  }
+  Duration get unpaidBreakDuration =>
+      _unpaidWithin(clockInAt, clockOutAt ?? DateTime.now());
+
+  /// Someone cannot be on two breaks at once, so one of them is wrong and a manager should look.
+  bool get hasOverlappingBreaks => breaksOverlap(breaks);
 
   Duration get workedDuration {
     final raw = totalElapsed - unpaidBreakDuration;

@@ -10,6 +10,12 @@ import 'pending_mutation.dart';
 /// as a conflict (surfaced to the user rather than retried forever in the background).
 const int kMaxMutationAttempts = 5;
 
+/// What to tell someone whose change was queued, given what [OfflineQueueController.enqueue]
+/// returned.
+String queuedOfflineMessage({required bool saved}) => saved
+    ? "Saved offline — this will sync once you're back online."
+    : "This isn't saved on your device yet. Keep the app open until you're back online.";
+
 class OfflineQueueState {
   const OfflineQueueState({this.pending = const [], this.conflicts = const []});
 
@@ -51,11 +57,18 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
     String? Function()? currentUserId,
     bool storeIsShared = kIsWeb,
     Future<void> Function(Future<void> Function() change)? exclusively,
+    Future<void> Function(Future<void> Function() send)? whileSending,
   })  : _currentUserId = currentUserId,
         _storeIsShared = storeIsShared,
         _exclusively = exclusively ??
             ((change) =>
                 inOneTabAtATime('venuewrangler-offline-queue', change)),
+        _whileSending = whileSending ??
+            ((send) => inOneTabAtATime(
+                  'venuewrangler-offline-send',
+                  send,
+                  patience: const Duration(minutes: 1),
+                )),
         super(const OfflineQueueState()) {
     _loaded = _load();
   }
@@ -71,6 +84,11 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
   /// Runs a change to the store while no other tab is making one. Rereading the queue and saving
   /// it are separate steps, and what another tab saved in between would be lost.
   final Future<void> Function(Future<void> Function() change) _exclusively;
+
+  /// Runs a pass over the queue while no other tab is sending. The browser ends a tab's turn when
+  /// the tab closes, so a crash leaves nothing to clean up. A tab that takes very long loses its
+  /// turn, which can send a change twice: every handler has to be safe to repeat.
+  final Future<void> Function(Future<void> Function() send) _whileSending;
   late final Future<void> _loaded;
   Future<void>? _flushing;
   bool _flushRequested = false;
@@ -78,11 +96,14 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
   int _queueGeneration = 0;
 
   // On the web every tab has its own controller over the same stored queue, and each save
-  // replaces the whole of it. These tell apart what another tab added (never seen here) and
-  // what another tab finished with (saved here once, and since gone from the store).
+  // replaces the whole of it, so the two are merged first (see [_merge]). These tell apart what
+  // another tab added (never seen here) and what another tab finished with (in the store when it
+  // was last read or saved, and since gone).
   final _known = <String>{};
   Set<String> _stored = const {};
-  bool _loadFailed = false;
+
+  /// Whether the last save failed, so the store does not have what this controller has.
+  bool _unsaved = false;
 
   // Every write to the store goes through this chain so two overlapping writes (an enqueue
   // landing while flush() is saving) can never finish out of order and persist a stale list.
@@ -94,66 +115,24 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
   Future<void> get ready => _loaded;
 
   Future<void> _load() async {
-    List<PendingMutation> loaded;
     try {
-      loaded = await _store.loadAll();
+      if (await _merge()) await _persist();
     } catch (error) {
-      // A corrupt or unreadable queue must never wedge offline writes for the whole session.
-      // The stored entries are read again before anything is saved over them.
+      // An unreadable queue must never wedge offline writes for the whole session. It is read
+      // again before anything is sent, and never saved over without being read.
       debugPrint('Offline queue could not be read; starting empty: $error');
-      _loadFailed = true;
-      loaded = const [];
     }
-    _stored = {for (final m in loaded) m.id};
-    if (_adopt(loaded)) {
-      try {
-        await _persist();
-      } catch (error) {
-        debugPrint('Offline queue could not be re-saved after load: $error');
-      }
-    }
-  }
-
-  /// Takes stored entries into this controller's queue. Returns whether they must be saved
-  /// again because some were dropped or became conflicts.
-  bool _adopt(List<PendingMutation> stored) {
-    _known.addAll(stored.map((m) => m.id));
-    // When auth is wired, legacy rows without a userId never flush or prune by owner.
-    // Drop them once on upgrade so they cannot linger in encrypted storage. Controllers
-    // without a current-user callback (unit tests) keep null-owner rows as before.
-    final loaded = _currentUserId == null
-        ? stored
-        : stored.where((m) => m.userId != null).toList(growable: false);
-    final conflicts = <PendingMutation>[];
-    final pending = <PendingMutation>[];
-    for (final m in loaded) {
-      if (m.isConflict || m.attemptCount >= kMaxMutationAttempts) {
-        conflicts.add(
-          m.isConflict
-              ? m
-              : m.withConflict(
-                  'This change reached the retry limit and needs your review.',
-                ),
-        );
-      } else {
-        pending.add(m);
-      }
-    }
-    state = OfflineQueueState(
-      pending: [...pending, ...state.pending],
-      conflicts: [...conflicts, ...state.conflicts],
-    );
-    return loaded.length != stored.length ||
-        loaded.any(
-          (m) => m.attemptCount >= kMaxMutationAttempts && !m.isConflict,
-        );
   }
 
   /// [supersede] lets a feature keep one queued change per record. It is called with each
   /// change the same user still has pending and the new one; where it returns a mutation, the
   /// pending change is dropped, and what the oldest such call returned is queued instead of
   /// [mutation]. Returning null leaves that pending change alone.
-  Future<void> enqueue(
+  ///
+  /// Returns whether the change is stored on this device. When it is not, it is kept in memory
+  /// and both saving and sending are tried again, but closing the app loses it: say so (see
+  /// [queuedOfflineMessage]).
+  Future<bool> enqueue(
     PendingMutation mutation, {
     PendingMutation? Function(PendingMutation queued, PendingMutation next)?
         supersede,
@@ -186,24 +165,23 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
     final queued = merged ?? stamped;
     _known.add(queued.id);
     state = state.copyWith(pending: [...kept, queued]);
-    await _persist();
+    return _tryPersist();
   }
 
-  /// Saves the queue. Entries another tab added are kept, except those of [dropUserId].
+  /// Saves the queue, merged with what other tabs saved. Fails, changing nothing, when the stored
+  /// queue cannot be read: saving over it would erase whatever it holds. Entries of [dropUserId]
+  /// that this tab had not seen are dropped too.
   Future<void> _persist({String? dropUserId}) {
-    // Conflicts are persisted alongside pending so they survive an app restart; _load() splits
+    _unsaved = true;
+    // Conflicts are persisted alongside pending so they survive an app restart; _merge() splits
     // them back apart via isConflict.
     final write = _writeChain.then(
       (_) => _exclusively(() async {
-        final others = await _reconcile();
-        final entries = [
-          for (final m in others)
-            if (dropUserId == null || m.userId != dropUserId) m,
-          ...state.pending,
-          ...state.conflicts,
-        ];
+        await _merge(dropUserId: dropUserId);
+        final entries = [...state.pending, ...state.conflicts];
         await _store.saveAll(entries);
         _stored = {for (final m in entries) m.id};
+        _unsaved = false;
       }),
     );
     // A failed write must not wedge every later one; the caller still sees its own error.
@@ -211,58 +189,103 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
     return write;
   }
 
-  /// Rereads the store: drops entries another tab has finished with, so they are neither sent
-  /// again nor saved back, and returns the ones another tab added. Only runs inside
-  /// [_writeChain], so no save of this controller's own can be in progress.
-  Future<List<PendingMutation>> _reconcile() async {
-    final List<PendingMutation> stored;
+  /// [_persist], reporting whether it worked. What could not be saved is saved by the next flush
+  /// that can.
+  Future<bool> _tryPersist() async {
     try {
-      stored = await _store.loadAll();
+      await _persist();
+      return true;
     } catch (error) {
-      debugPrint('Offline queue could not be reread: $error');
-      return const [];
+      debugPrint('Offline queue could not be saved: $error');
+      return false;
     }
-    if (!mounted) return const [];
-    final ids = {for (final m in stored) m.id};
-    bool gone(PendingMutation m) =>
-        _storeIsShared && _stored.contains(m.id) && !ids.contains(m.id);
-    if (state.pending.any(gone) || state.conflicts.any(gone)) {
-      state = OfflineQueueState(
-        pending: state.pending.where((m) => !gone(m)).toList(growable: false),
-        conflicts:
-            state.conflicts.where((m) => !gone(m)).toList(growable: false),
-      );
-    }
-    return [
-      for (final m in stored)
-        if (!_known.contains(m.id)) m,
-    ];
   }
 
-  /// Brings this controller up to date before sending anything.
-  Future<void> _refresh() {
-    final refresh = _writeChain.then((_) async {
-      final others = await _reconcile();
-      // The first read failed, so what looks like another tab's work may be this device's own.
-      if (_loadFailed && others.isNotEmpty && mounted) {
-        _loadFailed = false;
-        _stored = {..._stored, for (final m in others) m.id};
-        _adopt(others);
+  /// Rereads the store and brings this controller's queue up to date with it: takes in what
+  /// another tab added, drops what another tab finished with, and keeps the further along of two
+  /// copies, so a conflict one tab recorded is never undone by another tab's older copy. Returns
+  /// whether the store needs saving, because entries in it were dropped or became conflicts.
+  /// Throws when the store cannot be read. Only runs inside [_writeChain], so no save of this
+  /// controller's own can be in progress.
+  Future<bool> _merge({String? dropUserId}) async {
+    final stored = {for (final m in await _store.loadAll()) m.id: m};
+    if (!mounted) return false;
+    var changed = false;
+    var needsSave = false;
+    final merged = <PendingMutation>[];
+    for (final ours in [...state.pending, ...state.conflicts]) {
+      final theirs = stored[ours.id];
+      if (theirs == null) {
+        // Where nothing else writes to the store, a missing entry was lost, not sent.
+        if (_storeIsShared && _stored.contains(ours.id)) {
+          changed = true;
+        } else {
+          merged.add(ours);
+        }
+        continue;
       }
-    });
+      final latest = ours.mergedWith(theirs);
+      if (!identical(latest, ours)) changed = true;
+      merged.add(latest);
+    }
+    final added = <PendingMutation>[];
+    for (final m in stored.values) {
+      // Known and not in this queue: finished with here, and not saved yet.
+      if (!_known.add(m.id)) continue;
+      // When auth is wired, legacy rows without a userId never flush or prune by owner.
+      // Drop them so they cannot linger in encrypted storage. Controllers without a
+      // current-user callback (unit tests) keep null-owner rows as before.
+      if ((_currentUserId != null && m.userId == null) ||
+          (dropUserId != null && m.userId == dropUserId)) {
+        needsSave = true;
+        continue;
+      }
+      if (!m.isConflict && m.attemptCount >= kMaxMutationAttempts) {
+        needsSave = true;
+        added.add(
+          m.withConflict(
+            'This change reached the retry limit and needs your review.',
+          ),
+        );
+      } else {
+        added.add(m);
+      }
+    }
+    _stored = stored.keys.toSet();
+    if (!changed && added.isEmpty) return needsSave;
+    final all = [...added, ...merged];
+    // Oldest first, whichever tab a change was made in.
+    if (added.isNotEmpty) {
+      mergeSort(all, compare: (a, b) => a.createdAt.compareTo(b.createdAt));
+    }
+    state = OfflineQueueState(
+      pending: all.where((m) => !m.isConflict).toList(growable: false),
+      conflicts: all.where((m) => m.isConflict).toList(growable: false),
+    );
+    return needsSave;
+  }
+
+  /// Brings this controller up to date before sending anything, and saves what an earlier save
+  /// could not. Without a readable store it goes on with what it has in memory.
+  Future<void> _refresh() async {
+    var needsSave = false;
+    final refresh = _writeChain.then((_) async => needsSave = await _merge());
     _writeChain = refresh.then((_) {}, onError: (_) {});
-    return refresh;
+    try {
+      await refresh;
+    } catch (error) {
+      debugPrint('Offline queue could not be reread: $error');
+      return;
+    }
+    if (mounted && (needsSave || _unsaved)) await _tryPersist();
   }
 
   /// How many of [userId]'s changes are waiting on this device, in any browser tab: signing out
   /// deletes them all.
   Future<int> unsentCount(String? userId) async {
     await _loaded;
-    var others = const <PendingMutation>[];
-    final read = _writeChain.then((_) async => others = await _reconcile());
-    _writeChain = read.then((_) {}, onError: (_) {});
-    await read;
-    return [...others, ...state.pending, ...state.conflicts]
+    await _refresh();
+    return [...state.pending, ...state.conflicts]
         .where((m) => m.userId == userId)
         .length;
   }
@@ -322,14 +345,15 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
           .where((m) => !removedIds.contains(m.id))
           .toList(growable: false),
     );
-    await _persist();
+    await _tryPersist();
   }
 
   /// Attempts every pending mutation once, in queue order (oldest first), so an earlier
   /// change to the same record is applied — and can be conflict-detected against — before a
   /// later one. Safe to call repeatedly (e.g. on every connectivity-restored event); a second
   /// call while one is already running schedules another pass and completes with it, so a
-  /// sign-out waits for what is being sent.
+  /// sign-out waits for what is being sent. One browser tab sends at a time: the next one first
+  /// takes in what the previous one finished with, so a change is not sent twice.
   ///
   /// When auth is configured, only entries stamped for the current user run.
   /// Null-owner legacy rows are dropped on load / sign-out and are never flushed.
@@ -349,7 +373,9 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
       var userId = effectiveUserId;
       do {
         _flushRequested = false;
-        await _flushOnce(userId);
+        await _loaded;
+        final attempts = {for (final m in state.pending) m.id: m.attemptCount};
+        await _whileSending(() => _flushOnce(userId, attempts));
         if (!mounted || !_flushRequested) break;
         userId = _currentUserId == null ? _nextFlushUserId : _currentUserId();
       } while (_currentUserId == null || userId != null);
@@ -359,8 +385,11 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
     }
   }
 
-  Future<void> _flushOnce(String? effectiveUserId) async {
-    await _loaded;
+  /// [attempts] are the attempts each change had when this pass was asked for.
+  Future<void> _flushOnce(
+    String? effectiveUserId,
+    Map<String, int> attempts,
+  ) async {
     await _refresh();
     if (!mounted) return;
     // Outcomes are recorded by id and applied to the queue as it is *after* the loop, not
@@ -381,6 +410,9 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
       if (!state.pending.any((m) => m.id == mutation.id) ||
           mutation.isConflict ||
           mutation.attemptCount >= kMaxMutationAttempts ||
+          // Another tab tried it while this one waited its turn: once is enough for now.
+          mutation.attemptCount >
+              (attempts[mutation.id] ?? mutation.attemptCount) ||
           (_currentUserId != null && mutation.userId != effectiveUserId) ||
           (_currentUserId == null &&
               mutation.userId != null &&
@@ -464,7 +496,7 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
           if (queuedIds.contains(c.id)) c,
       ],
     );
-    await _persist();
+    await _tryPersist();
   }
 
   /// Returns the handler's result, or a thrown error converted to a retryable failure. Returns

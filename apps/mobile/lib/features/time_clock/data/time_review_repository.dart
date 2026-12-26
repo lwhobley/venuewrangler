@@ -1,4 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../../../core/network/paged_rows.dart';
 import '../domain/time_entry.dart';
 
 class TimeReviewRepository {
@@ -33,12 +35,17 @@ class TimeReviewRepository {
     DateTime from,
     DateTime to,
   ) async {
-    final rows = await client.rpc(
-      'time_review_people',
-      params: _period(venueId, from, to),
-    ) as List<dynamic>;
+    final rows = await fetchAllRows(
+      (first, last) => client
+          .rpc<List<Map<String, dynamic>>>(
+            'time_review_people',
+            params: _period(venueId, from, to),
+          )
+          .order('user_id', ascending: true)
+          .range(first, last),
+    );
     return {
-      for (final row in rows.cast<Map<String, dynamic>>())
+      for (final row in rows)
         row['user_id'] as String: row['display_name'] as String?,
     };
   }
@@ -49,12 +56,18 @@ class TimeReviewRepository {
     DateTime from,
     DateTime to,
   ) async {
-    final rows = await client.rpc(
-      'retained_time_review',
-      params: _period(venueId, from, to),
-    ) as List<dynamic>;
+    final rows = await fetchAllRows(
+      (first, last) => client
+          .rpc<List<Map<String, dynamic>>>(
+            'retained_time_review',
+            params: _period(venueId, from, to),
+          )
+          .order('clock_in_at', ascending: true)
+          .order('id', ascending: true)
+          .range(first, last),
+    );
     return [
-      for (final row in rows.cast<Map<String, dynamic>>())
+      for (final row in rows)
         (
           entry: TimeEntry.fromJson({
             'id': row['id'],
@@ -134,7 +147,8 @@ String hoursCsv(
         e.clockOutAt == null ? '' : format(e.clockOutAt!),
         _hours(e.unpaidBreakDuration),
         _hours(e.workedDuration),
-        e.isOpen ? 'Open - provisional' : 'Closed',
+        '${e.isOpen ? 'Open - provisional' : 'Closed'}'
+            '${e.hasOverlappingBreaks ? ' - breaks overlap, check' : ''}',
       ].map(cell).join(','),
   ].join('\r\n');
 }

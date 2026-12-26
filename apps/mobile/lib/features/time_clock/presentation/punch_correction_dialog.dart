@@ -99,11 +99,19 @@ class _PunchCorrectionDialogState extends State<PunchCorrectionDialog> {
         _breaks[index] =
             TimeBreak(type: b.type, startAt: b.startAt, endAt: end);
         _breaksChanged = true;
+        if (breaksOverlap(_breaks)) _error = _overlapError;
       }
     });
   }
 
+  static const _overlapError =
+      'Two breaks overlap. Change when one ends, or remove one.';
+
   Future<void> _save() async {
+    if (_breaksChanged && breaksOverlap(_breaks)) {
+      setState(() => _error = _overlapError);
+      return;
+    }
     setState(() {
       _saving = true;
       _error = null;
@@ -124,6 +132,9 @@ class _PunchCorrectionDialogState extends State<PunchCorrectionDialog> {
             'This punch changed while you had it open. Close this and look at it again.',
           PostgrestException(code: '42501') =>
             "You can't correct this punch. Your own hours need another manager.",
+          PostgrestException(code: '22023', :final message)
+              when message.contains('overlap') =>
+            _overlapError,
           PostgrestException(code: '22023') =>
             'Use a clock-out after the clock-in and before now.',
           _ when isTransportFailure(error) =>
@@ -188,6 +199,7 @@ class _PunchCorrectionDialogState extends State<PunchCorrectionDialog> {
                             : () => setState(() {
                                   _breaks.removeAt(i);
                                   _breaksChanged = true;
+                                  _error = null;
                                 }),
                         child: const Text('Remove break'),
                       ),

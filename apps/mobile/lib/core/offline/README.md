@@ -29,9 +29,14 @@ deleting what could not be sent, then prune only that user's entries via `clearA
 When the server ends the session (or the app lock does), nothing is deleted: the entries wait for
 their owner's next sign-in on this device. Legacy entries with no owner are never shown or replayed.
 
-Browser tabs: each tab has its own controller over the same stored queue. The controller rereads
-the store before every save and before sending, so it keeps what another tab added and drops what
-another tab already sent.
+Browser tabs: each tab has its own controller over the same stored queue. The controller merges
+with the store before every save and before sending: it takes in what another tab added, drops what
+another tab finished with, and keeps the further along of two copies, so a recorded conflict is
+never undone. One tab sends at a time (`whileSending`), so a change is not sent twice; a tab stuck
+for over a minute loses its turn, so handlers still have to be safe to repeat.
+
+A store that cannot be read is never saved over. Until it can be, new work stays in memory,
+`enqueue` returns false and the person is told to keep the app open.
 
 Consumers, each registering its own `MutationHandler`(s) into `offlineQueueHandlersProvider`
 (merged in `app/bootstrap.dart`) rather than this folder growing feature-specific branches:

@@ -50,7 +50,8 @@ class _TimeReviewScreenState extends ConsumerState<TimeReviewScreen> {
     return '${clock.formatDateTime(e.clockInAt)} to '
         '${e.clockOutAt == null ? 'Open' : clock.formatDateTime(e.clockOutAt!)}\n'
         '${(e.workedDuration.inMinutes / 60).toStringAsFixed(2)} hours'
-        '${unpaid.inMinutes > 0 ? ', after ${formatBreakLength(unpaid)} unpaid break' : ''}';
+        '${unpaid.inMinutes > 0 ? ', after ${formatBreakLength(unpaid)} unpaid break' : ''}'
+        '${e.hasOverlappingBreaks ? '\nBreaks overlap. Check them.' : ''}';
   }
 
   Future<void> _export(

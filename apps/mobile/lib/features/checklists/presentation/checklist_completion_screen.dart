@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 import '../../../core/auth/auth_providers.dart';
 import '../../../core/errors/edit_conflict.dart';
 import '../../../core/errors/transport_failure.dart';
+import '../../../core/offline/offline_queue_controller.dart';
 import '../../../core/offline/offline_queue_providers.dart';
 import '../application/checklists_providers.dart';
 import '../domain/checklist_item_check.dart';
@@ -373,16 +374,13 @@ class _ChecklistCompletionScreenState
       itemResults: itemResults,
       businessDate: day,
     );
-    await container
+    final saved = await container
         .read(offlineQueueControllerProvider.notifier)
         .enqueue(mutation);
 
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content:
-            Text("Saved offline — this will sync once you're back online."),
-      ),
+      SnackBar(content: Text(queuedOfflineMessage(saved: saved))),
     );
     context.pop();
   }

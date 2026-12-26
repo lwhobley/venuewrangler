@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/errors/transport_failure.dart';
+import '../../../core/offline/offline_queue_controller.dart';
 import '../../../core/offline/offline_queue_providers.dart';
 import '../../../core/offline/pending_mutation.dart';
 import '../../../core/widgets/offline_conflict_banner.dart';
@@ -261,15 +262,12 @@ class _TaskTile extends ConsumerWidget {
   ) async {
     final mutation =
         buildTaskStatusUpdateMutation(task: task, newStatus: newStatus);
-    await container
+    final saved = await container
         .read(offlineQueueControllerProvider.notifier)
         .enqueue(mutation, supersede: supersedeTaskStatusUpdate);
 
     messenger.showSnackBar(
-      const SnackBar(
-        content:
-            Text("Saved offline — this will sync once you're back online."),
-      ),
+      SnackBar(content: Text(queuedOfflineMessage(saved: saved))),
     );
   }
 }

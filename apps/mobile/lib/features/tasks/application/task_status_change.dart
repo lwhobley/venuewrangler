@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/errors/transport_failure.dart';
+import '../../../core/offline/offline_queue_controller.dart';
 import '../../../core/offline/offline_queue_providers.dart';
 import '../../../core/offline/pending_mutation.dart';
 import '../domain/operational_task.dart';
@@ -70,13 +71,12 @@ Future<void> _queue(
   OperationalTask task,
   TaskStatus newStatus,
 ) async {
-  await container.read(offlineQueueControllerProvider.notifier).enqueue(
-        buildTaskStatusUpdateMutation(task: task, newStatus: newStatus),
-        supersede: supersedeTaskStatusUpdate,
-      );
+  final saved =
+      await container.read(offlineQueueControllerProvider.notifier).enqueue(
+            buildTaskStatusUpdateMutation(task: task, newStatus: newStatus),
+            supersede: supersedeTaskStatusUpdate,
+          );
   messenger.showSnackBar(
-    const SnackBar(
-      content: Text("Saved offline — this will sync once you're back online."),
-    ),
+    SnackBar(content: Text(queuedOfflineMessage(saved: saved))),
   );
 }

@@ -11,11 +11,14 @@ extension type _LockManager(JSObject _) implements JSObject {
   external JSPromise<JSAny?> request(String name, JSFunction callback);
 }
 
-/// A tab the browser has frozen can keep a lock. Nothing here takes this long otherwise.
-const _patience = Duration(seconds: 5);
-
-/// Runs [body] while no other browser tab of this app runs one with the same [name].
-Future<T> inOneTabAtATime<T>(String name, Future<T> Function() body) {
+/// Runs [body] while no other browser tab of this app runs one with the same [name]. A tab the
+/// browser has frozen can keep its turn, so after [patience], which is longer than [body] should
+/// ever take, this goes ahead anyway.
+Future<T> inOneTabAtATime<T>(
+  String name,
+  Future<T> Function() body, {
+  Duration patience = const Duration(seconds: 5),
+}) {
   final locks = _locks;
   if (locks == null) return body(); // Browsers from before 2022.
   final done = Completer<T>();
@@ -30,7 +33,7 @@ Future<T> inOneTabAtATime<T>(String name, Future<T> Function() body) {
     }
   }
 
-  final giveUp = Timer(_patience, run);
+  final giveUp = Timer(patience, run);
   unawaited(
     locks
         .request(name, ((JSAny? _) => run().toJS).toJS)
