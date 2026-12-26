@@ -496,7 +496,8 @@ function hasExpectedTextTaskShape(task: string, value: unknown): boolean {
     case "scheduling_suggestion":
       return Array.isArray(obj.suggestions);
     case "wrangler_ask":
-      return typeof obj.answer === "string" && typeof obj.needs_more_info === "boolean";
+      // The app reads a missing needs_more_info as false, so the answer is still good without it.
+      return typeof obj.answer === "string";
     case "shift_insights":
       return Array.isArray(obj.insights);
     default:

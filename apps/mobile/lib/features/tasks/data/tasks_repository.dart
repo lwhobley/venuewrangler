@@ -1,5 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/errors/unapplied_update.dart';
 import '../../../core/network/paged_rows.dart';
 import '../../../core/network/retry_created_row.dart';
 import '../domain/operational_task.dart';
@@ -23,6 +24,9 @@ abstract interface class TasksRepository {
   });
 
   Future<void> updateStatus(String taskId, TaskStatus status);
+
+  /// Gives the task to a member of the venue, or to nobody. Managers only.
+  Future<void> assignTask(String taskId, String? userId);
 
   /// Like [updateStatus], but only applies when the row's `updated_at` still equals
   /// [expectedUpdatedAt] — an optimistic-concurrency check. Returns `false` (no exception)
@@ -88,14 +92,28 @@ class SupabaseTasksRepository implements TasksRepository {
   }
 
   @override
+  Future<void> assignTask(String taskId, String? userId) async {
+    final rows = await _client
+        .from('operational_tasks')
+        .update({'assigned_to': userId})
+        .eq('id', taskId)
+        .select('id');
+    if (rows.isEmpty) {
+      await throwForUnappliedUpdate(
+        rowExists: () => rowExistsById(_client, 'operational_tasks', taskId),
+        denialMessage: 'Task assignment was not applied',
+      );
+    }
+  }
+
+  @override
   Future<void> updateStatus(String taskId, TaskStatus status) async {
-    final row = await _client
+    final rows = await _client
         .from('operational_tasks')
         .update({'status': status.toDb()})
         .eq('id', taskId)
-        .select('id')
-        .maybeSingle();
-    if (row == null) {
+        .select('id');
+    if (rows.isEmpty) {
       throw const PostgrestException(
         message: 'Task update was not applied',
         code: '42501',
@@ -136,13 +154,12 @@ class SupabaseTasksRepository implements TasksRepository {
 
   @override
   Future<void> deleteTask(String taskId) async {
-    final row = await _client
+    final rows = await _client
         .from('operational_tasks')
         .delete()
         .eq('id', taskId)
-        .select('id')
-        .maybeSingle();
-    if (row == null) {
+        .select('id');
+    if (rows.isEmpty) {
       throw const PostgrestException(
         message: 'Task deletion was not applied',
         code: '42501',

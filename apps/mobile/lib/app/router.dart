@@ -274,7 +274,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/mfa-challenge',
         builder: (context, state) => const MfaChallengeScreen(),
       ),
-      if (employee) _employeeShell() else _fullShell(rootKey),
+      if (employee) _employeeShell(rootKey) else _fullShell(rootKey),
     ],
   );
   ref.onDispose(router.dispose);
@@ -283,8 +283,12 @@ final routerProvider = Provider<GoRouter>((ref) {
 
 /// Paths a team member may open; anything else sends them home.
 @visibleForTesting
-bool employeeCanOpen(String path) => const {
+bool employeeCanOpen(String path) =>
+    path.startsWith('/checklists/') ||
+    const {
       '/',
+      '/checklists',
+      '/incidents',
       '/me',
       '/notifications',
       '/time-clock',
@@ -313,7 +317,36 @@ class _LoadingScreen extends StatelessWidget {
       const Scaffold(body: Center(child: CircularProgressIndicator()));
 }
 
-StatefulShellRoute _employeeShell() {
+/// Everyone at the venue ticks checklists and reports incidents, so both apps have these.
+GoRoute _checklistsRoute(GlobalKey<NavigatorState> rootKey) => GoRoute(
+      path: '/checklists',
+      builder: (context, state) => const ChecklistListScreen(),
+      routes: [
+        GoRoute(
+          path: ':templateId',
+          parentNavigatorKey: rootKey,
+          builder: (context, state) => ChecklistCompletionScreen(
+            templateId: state.pathParameters['templateId']!,
+            title: switch (state.extra) {
+              final ChecklistTemplate template => template.title,
+              final String title => title,
+              _ => null,
+            },
+            perPerson: switch (state.extra) {
+              final ChecklistTemplate template => template.perPerson,
+              _ => false,
+            },
+          ),
+        ),
+      ],
+    );
+
+GoRoute _incidentsRoute() => GoRoute(
+      path: '/incidents',
+      builder: (context, state) => const IncidentListScreen(),
+    );
+
+StatefulShellRoute _employeeShell(GlobalKey<NavigatorState> rootKey) {
   return StatefulShellRoute.indexedStack(
     builder: (context, state, shell) => AppShell(
       navigationShell: shell,
@@ -342,6 +375,8 @@ StatefulShellRoute _employeeShell() {
             path: '/availability',
             builder: (context, state) => const AvailabilityScreen(),
           ),
+          _checklistsRoute(rootKey),
+          _incidentsRoute(),
         ],
       ),
       StatefulShellBranch(
@@ -505,32 +540,8 @@ StatefulShellRoute _fullShell(GlobalKey<NavigatorState> rootKey) {
               ),
             ],
           ),
-          GoRoute(
-            path: '/checklists',
-            builder: (context, state) => const ChecklistListScreen(),
-            routes: [
-              GoRoute(
-                path: ':templateId',
-                parentNavigatorKey: rootKey,
-                builder: (context, state) => ChecklistCompletionScreen(
-                  templateId: state.pathParameters['templateId']!,
-                  title: switch (state.extra) {
-                    final ChecklistTemplate template => template.title,
-                    final String title => title,
-                    _ => null,
-                  },
-                  perPerson: switch (state.extra) {
-                    final ChecklistTemplate template => template.perPerson,
-                    _ => false,
-                  },
-                ),
-              ),
-            ],
-          ),
-          GoRoute(
-            path: '/incidents',
-            builder: (context, state) => const IncidentListScreen(),
-          ),
+          _checklistsRoute(rootKey),
+          _incidentsRoute(),
           GoRoute(
             path: '/inventory',
             builder: (context, state) => const InventoryListScreen(),

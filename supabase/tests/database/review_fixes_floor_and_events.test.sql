@@ -125,8 +125,9 @@ select throws_ok($$ update public.reservations set party_size = 3 where beo_id =
 select throws_ok($$ update public.reservations set reservation_time = now() + interval '20 days' where beo_id = 'b1800000-0000-4000-8000-000000000001' $$, '42501', null, 'or move it');
 select throws_ok($$ update public.reservations set status = 'no_show' where beo_id = 'b1800000-0000-4000-8000-000000000001' $$, '42501', null, 'or mark it a no-show');
 select lives_ok($$ update public.reservations set status = 'seated' where beo_id = 'b1800000-0000-4000-8000-000000000001' $$, 'but can seat it');
-select lives_ok($$ update public.reservations set status = 'completed' where beo_id = 'b1800000-0000-4000-8000-000000000001' $$, 'and complete it');
+select throws_ok($$ update public.reservations set status = 'completed' where beo_id = 'b1800000-0000-4000-8000-000000000001' $$, '42501', null, 'and not complete it before it starts');
 select pg_temp.act_as('b1100000-0000-4000-8000-000000000001');
+select lives_ok($$ update public.reservations set status = 'completed' where beo_id = 'b1800000-0000-4000-8000-000000000001' $$, 'a manager can');
 update public.crm_beos set guest_count = 25 where id = 'b1800000-0000-4000-8000-000000000001';
 select results_eq($$ select status, party_size from public.reservations where beo_id = 'b1800000-0000-4000-8000-000000000001' $$, $$ values ('completed', 25) $$,
   'correcting the guest count does not reopen a finished event');

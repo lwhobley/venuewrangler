@@ -84,6 +84,7 @@ class _TaskBoardScreenState extends ConsumerState<TaskBoardScreen> {
         ),
         child: _NewTaskForm(
           clock: container.read(venueClockProvider),
+          people: _people(venueId),
           save: (result) async {
             if (!mounted || ref.read(activeVenueProvider)?.id != venueId) {
               return 'Venue changed. Close this form and try again.';
@@ -95,6 +96,7 @@ class _TaskBoardScreenState extends ConsumerState<TaskBoardScreen> {
                     title: result.title,
                     description: result.description,
                     dueAt: result.dueAt,
+                    assignedTo: result.assignedTo,
                   );
               container.invalidate(tasksForVenueProvider(venueId));
               return null;
@@ -107,6 +109,20 @@ class _TaskBoardScreenState extends ConsumerState<TaskBoardScreen> {
         ),
       ),
     );
+  }
+
+  /// Everyone a task can be given to, by name. Empty until the team has loaded, and for people
+  /// who may not assign tasks.
+  List<RosterMember> _people(String venueId) {
+    if (ref.read(canManageActiveVenueProvider).valueOrNull != true) {
+      return const [];
+    }
+    final roster = ref.read(rosterForVenueProvider(venueId)).valueOrNull;
+    return [...?roster]..sort(
+        (a, b) => (a.displayName ?? '')
+            .toLowerCase()
+            .compareTo((b.displayName ?? '').toLowerCase()),
+      );
   }
 
   Future<void> _details(
@@ -123,11 +139,36 @@ class _TaskBoardScreenState extends ConsumerState<TaskBoardScreen> {
         task: task,
         shown: shown,
         assignee: assignee,
+        people: _people(task.venueId),
       ),
     );
     if (action == null || !mounted) return;
     if (action is TaskStatus) {
       await _move(task, action);
+    } else if (action is _Assign) {
+      final messenger = ScaffoldMessenger.of(context);
+      try {
+        await container
+            .read(tasksRepositoryProvider)
+            .assignTask(task.id, action.userId);
+      } catch (e) {
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              switch (e) {
+                PostgrestException(code: '42501') =>
+                  "You don't have permission to assign tasks.",
+                PostgrestException(code: '23503') =>
+                  'That person is no longer on the team here.',
+                PostgrestException(code: 'PGRST116') =>
+                  'This task was deleted.',
+                _ => 'Something went wrong. Please try again.',
+              },
+            ),
+          ),
+        );
+      }
+      container.invalidate(tasksForVenueProvider(task.venueId));
     } else if (action == 'delete') {
       final messenger = ScaffoldMessenger.of(context);
       try {
@@ -161,6 +202,7 @@ class _TaskBoardScreenState extends ConsumerState<TaskBoardScreen> {
       userId: ref.watch(currentUserIdProvider),
     );
     _pending = pending;
+    ref.watch(canManageActiveVenueProvider);
     final roster = ref.watch(rosterForVenueProvider(venue.id)).valueOrNull;
     final names = <String, String>{
       for (final m in roster ?? const <RosterMember>[])
@@ -530,18 +572,62 @@ class _TaskCard extends StatelessWidget {
   }
 }
 
+/// What the details sheet returns when someone else (or nobody) is chosen for the task.
+class _Assign {
+  const _Assign(this.userId);
+
+  final String? userId;
+}
+
+/// Who does a task. [people] does not include someone who has left; they are still shown when
+/// the task is theirs.
+class _AssigneeField extends StatelessWidget {
+  const _AssigneeField({
+    required this.people,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final List<RosterMember> people;
+  final String? value;
+  final ValueChanged<String?> onChanged;
+
+  @override
+  Widget build(BuildContext context) => DropdownButtonFormField<String?>(
+        initialValue: value,
+        isExpanded: true,
+        decoration: const InputDecoration(labelText: 'Assigned to'),
+        items: [
+          const DropdownMenuItem(child: Text('Nobody yet')),
+          for (final person in people)
+            DropdownMenuItem(
+              value: person.userId,
+              child: Text(person.displayName ?? 'Team member'),
+            ),
+          if (value != null && !people.any((p) => p.userId == value))
+            DropdownMenuItem(
+              value: value,
+              child: const Text('Former team member'),
+            ),
+        ],
+        onChanged: onChanged,
+      );
+}
+
 class _TaskDetails extends StatelessWidget {
   const _TaskDetails({
     required this.clock,
     required this.task,
     required this.shown,
     required this.assignee,
+    required this.people,
   });
 
   final VenueClock clock;
   final OperationalTask task;
   final TaskStatus shown;
   final String? assignee;
+  final List<RosterMember> people;
 
   @override
   Widget build(BuildContext context) {
@@ -561,7 +647,18 @@ class _TaskDetails extends StatelessWidget {
             const SizedBox(height: 8),
             if (task.dueAt != null)
               Text('Due ${_dueLabel(clock.wall(task.dueAt!))}'),
-            if (assignee != null) Text('Assigned to $assignee'),
+            if (people.isEmpty) ...[
+              if (assignee != null) Text('Assigned to $assignee'),
+            ] else
+              _AssigneeField(
+                people: people,
+                value: task.assignedTo,
+                onChanged: (userId) {
+                  if (userId != task.assignedTo) {
+                    Navigator.pop(context, _Assign(userId));
+                  }
+                },
+              ),
             const SizedBox(height: 16),
             Text('Move to', style: theme.textTheme.labelMedium),
             const SizedBox(height: 8),
@@ -596,17 +693,23 @@ class _TaskDetails extends StatelessWidget {
 }
 
 class _NewTask {
-  const _NewTask(this.title, this.description, this.dueAt);
+  const _NewTask(this.title, this.description, this.dueAt, this.assignedTo);
 
   final String title;
   final String? description;
   final DateTime? dueAt;
+  final String? assignedTo;
 }
 
 class _NewTaskForm extends StatefulWidget {
-  const _NewTaskForm({required this.clock, required this.save});
+  const _NewTaskForm({
+    required this.clock,
+    required this.people,
+    required this.save,
+  });
 
   final VenueClock clock;
+  final List<RosterMember> people;
   final Future<String?> Function(_NewTask) save;
 
   @override
@@ -620,6 +723,7 @@ class _NewTaskFormState extends State<_NewTaskForm> {
   /// A venue wall time; converted to an instant only when saved.
   DateTime? _due;
   String? _dueError;
+  String? _assignedTo;
   String? _error;
 
   @override
@@ -663,6 +767,7 @@ class _NewTaskFormState extends State<_NewTaskForm> {
         title,
         _description.text.trim(),
         due == null ? null : widget.clock.instant(due),
+        _assignedTo,
       ),
     );
     if (!mounted) return;
@@ -733,6 +838,14 @@ class _NewTaskFormState extends State<_NewTaskForm> {
                     ),
               onTap: _pickDue,
             ),
+            if (widget.people.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              _AssigneeField(
+                people: widget.people,
+                value: _assignedTo,
+                onChanged: (userId) => setState(() => _assignedTo = userId),
+              ),
+            ],
             const SizedBox(height: 12),
             FilledButton(
               onPressed: _saving ? null : _submit,

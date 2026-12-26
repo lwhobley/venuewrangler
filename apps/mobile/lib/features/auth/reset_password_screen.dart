@@ -84,7 +84,10 @@ class _ResetPasswordScreenState extends ConsumerState<ResetPasswordScreen> {
                     final container =
                         ProviderScope.containerOf(context, listen: false);
                     try {
-                      await signOutAndClearScopedData(container);
+                      await signOutAndClearScopedData(
+                        container,
+                        discardUnsent: false,
+                      );
                     } catch (_) {
                       if (!context.mounted) return;
                       ScaffoldMessenger.of(context).showSnackBar(

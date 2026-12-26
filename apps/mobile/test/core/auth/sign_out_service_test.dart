@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -310,11 +312,12 @@ void main() {
       await emit(AuthChangeEvent.signedOut, null);
 
       expect(notifications.revoked, [('device-token', 'install-secret')]);
-      expect(store.saved.map((m) => m.id), ['b-pending']);
+      // Nobody chose to throw this work away: it waits for their next sign-in.
+      expect(store.saved.map((m) => m.id), ['a-pending', 'b-pending']);
       expect(pickerCleanups, 1);
       final values = await storedValues();
       expect(values.containsKey('supabase_persist_session'), isFalse);
-      expect(values.containsKey('floor_draft_user-a_plan'), isFalse);
+      expect(values.containsKey('floor_draft_user-a_plan'), isTrue);
       expect(values['floor_draft_user-b_plan'], '{"tables": [{"id": "b"}]}');
       expect(values['theme_mode'], 'dark');
     });
@@ -357,8 +360,7 @@ void main() {
       await emit(AuthChangeEvent.signedOut, null);
 
       expect(pickerCleanups, 2);
-      // user-a's entries went with the first sign-out, user-b's with the second.
-      expect(store.saved, isEmpty);
+      expect(store.saved, hasLength(2));
     });
 
     test('a failed UI sign-out still allows the listener to clean up later',
@@ -380,6 +382,18 @@ void main() {
       await emit(AuthChangeEvent.signedOut, null);
 
       expect(pickerCleanups, 1);
+      expect(store.saved.map((m) => m.id), ['a-pending', 'b-pending']);
+    });
+
+    test('the signed-out event of a UI sign-out still discards their work',
+        () async {
+      final container = await makeContainer();
+      container.read(serverSignOutCleanupProvider);
+      await emit(AuthChangeEvent.signedIn, _session('user-a'));
+      container.read(signOutCleanupGateProvider).discardUnsent = true;
+
+      await emit(AuthChangeEvent.signedOut, null);
+
       expect(store.saved.map((m) => m.id), ['b-pending']);
     });
 
@@ -417,6 +431,87 @@ void main() {
 
     await runSignOutCleanup(container);
 
-    expect(store.saved.map((m) => m.id), ['b-pending']);
+    expect(pickerCleanups, 1);
+    expect(
+      (await storedValues()).containsKey('supabase_persist_session'),
+      isFalse,
+    );
+  });
+
+  group('confirmAndSignOut', () {
+    Future<void> tapSignOut(
+      WidgetTester tester,
+      ProviderContainer container,
+    ) async {
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            home: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => confirmAndSignOut(context),
+                child: const Text('Sign out'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Sign out'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('asks before deleting what could not be sent', (tester) async {
+      final container = await makeContainer(
+        handlers: {
+          'test_kind': (_) async => throw const SocketException('offline'),
+        },
+      );
+      await tapSignOut(tester, container);
+      expect(find.text("1 change hasn't been sent"), findsOneWidget);
+      await tester.tap(find.text('Stay signed in'));
+      await tester.pumpAndSettle();
+      expect(_calls, isNot(contains('signOut')));
+      expect(store.saved, hasLength(2));
+
+      await tapSignOut(tester, container);
+      await tester.tap(find.text('Sign out and delete'));
+      await tester.pumpAndSettle();
+      expect(_calls, contains('signOut'));
+      expect(store.saved.map((m) => m.id), ['b-pending']);
+    });
+
+    testWidgets('does not ask when everything was sent', (tester) async {
+      final container = await makeContainer(
+        handlers: {
+          'test_kind': (_) async =>
+              const MutationResult(MutationOutcome.applied),
+        },
+      );
+      await const FlutterSecureStorage().delete(key: 'floor_draft_user-a_plan');
+      await tapSignOut(tester, container);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(_calls, contains('signOut'));
+    });
+
+    testWidgets('asks about an unpublished floor plan too', (tester) async {
+      final container = await makeContainer(
+        handlers: {
+          'test_kind': (_) async =>
+              const MutationResult(MutationOutcome.applied),
+        },
+      );
+      await tapSignOut(tester, container);
+      expect(
+        find.text("Your floor plan changes aren't published"),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Stay signed in'));
+      await tester.pumpAndSettle();
+      expect(_calls, isNot(contains('signOut')));
+      expect(
+        (await storedValues()).containsKey('floor_draft_user-a_plan'),
+        isTrue,
+      );
+    });
   });
 }

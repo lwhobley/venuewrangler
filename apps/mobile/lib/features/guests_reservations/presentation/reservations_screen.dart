@@ -34,6 +34,11 @@ String _reservationWriteErrorMessage(Object error, {required String fallback}) {
       error.message.contains('This event was cancelled')) {
     return 'This event was cancelled. A manager must confirm its event order again first.';
   }
+  if (error is PostgrestException &&
+      error.code == '42501' &&
+      error.message.contains('has not started yet')) {
+    return error.message;
+  }
   return fallback;
 }
 

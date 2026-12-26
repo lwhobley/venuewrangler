@@ -148,13 +148,12 @@ class SupabaseInsightsRepository implements InsightsRepository {
   @override
   Future<void> deleteInsight({required String insightId}) async {
     try {
-      final row = await _client
+      final rows = await _client
           .from('shift_insights')
           .delete()
           .eq('id', insightId)
-          .select('id')
-          .maybeSingle();
-      if (row == null) {
+          .select('id');
+      if (rows.isEmpty) {
         await throwForUnappliedUpdate(
           rowExists: () => rowExistsById(_client, 'shift_insights', insightId),
           denialMessage: 'Insight deletion was not applied',

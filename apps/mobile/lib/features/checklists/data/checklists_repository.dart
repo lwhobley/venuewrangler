@@ -64,7 +64,7 @@ class SupabaseChecklistsRepository implements ChecklistsRepository {
           .from('checklist_templates')
           .select()
           .eq('venue_id', venueId)
-          .order('title')
+          .order('title', ascending: true)
           .order('id')
           .range(from, to),
     );
@@ -81,7 +81,7 @@ class SupabaseChecklistsRepository implements ChecklistsRepository {
           .from('checklist_template_items')
           .select()
           .eq('template_id', templateId)
-          .order('position')
+          .order('position', ascending: true)
           .order('id')
           .range(from, to),
     );

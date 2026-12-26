@@ -1,6 +1,7 @@
 {
   "nodeModulesDir": "auto",
   "imports": {
+    "@noble/curves/nist": "npm:@noble/curves@1.9.7/nist",
     "@sentry/deno": "npm:@sentry/deno@^8",
     "@supabase/supabase-js": "npm:@supabase/supabase-js@2",
     "stripe": "npm:stripe@23.0.0"

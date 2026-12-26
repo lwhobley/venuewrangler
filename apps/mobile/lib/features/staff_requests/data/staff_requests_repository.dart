@@ -86,13 +86,12 @@ class SupabaseStaffRequestsRepository implements StaffRequestsRepository {
 
   @override
   Future<void> cancelRequest(String requestId) async {
-    final row = await _client
+    final rows = await _client
         .from('staff_requests')
         .update({'status': 'cancelled'})
         .eq('id', requestId)
-        .select('id')
-        .maybeSingle();
-    if (row == null) {
+        .select('id');
+    if (rows.isEmpty) {
       await throwForUnappliedUpdate(
         rowExists: () => rowExistsById(_client, 'staff_requests', requestId),
         denialMessage: 'Request cancellation was not applied',
@@ -106,7 +105,7 @@ class SupabaseStaffRequestsRepository implements StaffRequestsRepository {
     required StaffRequestStatus status,
     String? responseNotes,
   }) async {
-    final row = await _client
+    final rows = await _client
         .from('staff_requests')
         .update({
           'status': status.toDb(),
@@ -114,9 +113,8 @@ class SupabaseStaffRequestsRepository implements StaffRequestsRepository {
             'response_notes': responseNotes,
         })
         .eq('id', requestId)
-        .select('id')
-        .maybeSingle();
-    if (row == null) {
+        .select('id');
+    if (rows.isEmpty) {
       await throwForUnappliedUpdate(
         rowExists: () => rowExistsById(_client, 'staff_requests', requestId),
         denialMessage: 'Request review was not applied',

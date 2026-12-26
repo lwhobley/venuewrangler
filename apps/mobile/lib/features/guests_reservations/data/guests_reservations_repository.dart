@@ -196,13 +196,12 @@ class SupabaseGuestsReservationsRepository
       updates['cancelled_at'] = DateTime.now().toUtc().toIso8601String();
     }
 
-    final row = await _client
+    final rows = await _client
         .from('reservations')
         .update(updates)
         .eq('id', reservationId)
-        .select('id')
-        .maybeSingle();
-    if (row == null) {
+        .select('id');
+    if (rows.isEmpty) {
       await throwForUnappliedUpdate(
         rowExists: () => rowExistsById(_client, 'reservations', reservationId),
         denialMessage: 'Reservation status update was not applied',
@@ -215,13 +214,12 @@ class SupabaseGuestsReservationsRepository
     required String reservationId,
     String? userId,
   }) async {
-    final row = await _client
+    final rows = await _client
         .from('reservations')
         .update({'assigned_to': userId})
         .eq('id', reservationId)
-        .select('id')
-        .maybeSingle();
-    if (row == null) {
+        .select('id');
+    if (rows.isEmpty) {
       await throwForUnappliedUpdate(
         rowExists: () => rowExistsById(_client, 'reservations', reservationId),
         denialMessage: 'Reservation assignment was not applied',

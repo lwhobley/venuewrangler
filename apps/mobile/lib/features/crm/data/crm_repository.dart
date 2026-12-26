@@ -166,13 +166,12 @@ class SupabaseCrmRepository implements CrmRepository {
     required String leadId,
     required String status,
   }) async {
-    final row = await _client
+    final rows = await _client
         .from('crm_leads')
         .update({'status': status})
         .eq('id', leadId)
-        .select('id')
-        .maybeSingle();
-    if (row == null) {
+        .select('id');
+    if (rows.isEmpty) {
       await throwForUnappliedUpdate(
         rowExists: () => rowExistsById(_client, 'crm_leads', leadId),
         denialMessage: 'Lead status update was not applied',
@@ -276,13 +275,12 @@ class SupabaseCrmRepository implements CrmRepository {
         if (entry.value != before[entry.key]) entry.key: entry.value,
     };
     if (changes.isEmpty) return;
-    final row = await _client
+    final rows = await _client
         .from('crm_beos')
         .update(changes)
         .eq('id', original.id)
-        .select('id')
-        .maybeSingle();
-    if (row == null) {
+        .select('id');
+    if (rows.isEmpty) {
       await throwForUnappliedUpdate(
         rowExists: () => rowExistsById(_client, 'crm_beos', original.id),
         denialMessage: 'BEO update was not applied',
@@ -295,13 +293,12 @@ class SupabaseCrmRepository implements CrmRepository {
     required String beoId,
     required String status,
   }) async {
-    final row = await _client
+    final rows = await _client
         .from('crm_beos')
         .update({'status': status})
         .eq('id', beoId)
-        .select('id')
-        .maybeSingle();
-    if (row == null) {
+        .select('id');
+    if (rows.isEmpty) {
       await throwForUnappliedUpdate(
         rowExists: () => rowExistsById(_client, 'crm_beos', beoId),
         denialMessage: 'BEO status update was not applied',
@@ -316,7 +313,7 @@ class SupabaseCrmRepository implements CrmRepository {
           .from('crm_beo_charges')
           .select()
           .eq('beo_id', beoId)
-          .order('created_at')
+          .order('created_at', ascending: true)
           .order('id')
           .range(from, to),
     );
@@ -350,13 +347,12 @@ class SupabaseCrmRepository implements CrmRepository {
 
   @override
   Future<void> deleteBeoCharge({required String chargeId}) async {
-    final row = await _client
+    final rows = await _client
         .from('crm_beo_charges')
         .delete()
         .eq('id', chargeId)
-        .select('id')
-        .maybeSingle();
-    if (row == null) {
+        .select('id');
+    if (rows.isEmpty) {
       await throwForUnappliedUpdate(
         rowExists: () => rowExistsById(_client, 'crm_beo_charges', chargeId),
         denialMessage: 'Charge deletion was not applied',
@@ -409,13 +405,12 @@ class SupabaseCrmRepository implements CrmRepository {
     required String contractId,
     required String status,
   }) async {
-    final row = await _client
+    final rows = await _client
         .from('crm_contracts')
         .update({'status': status})
         .eq('id', contractId)
-        .select('id')
-        .maybeSingle();
-    if (row == null) {
+        .select('id');
+    if (rows.isEmpty) {
       await throwForUnappliedUpdate(
         rowExists: () => rowExistsById(_client, 'crm_contracts', contractId),
         denialMessage: 'Contract status update was not applied',

@@ -19,8 +19,9 @@ import '../storage/secure_session_storage.dart';
 ///      (`action: "challenge"`). The server now also tracks it server-side for single-use
 ///      enforcement (see the `attestation_challenges` table) — this client doesn't need to know
 ///      that, it just has to send the same challenge token back unmodified.
-///   2. Generate (or reuse) a DeviceCheck key, attest it against that challenge's nonce, and
-///      send the attestation object back for verification.
+///   2. Generate a DeviceCheck key, attest it against that challenge's nonce, and send the
+///      attestation object back for verification. Once accepted, the key is kept and later
+///      sign-ins by the same person skip all of this.
 ///
 /// This feature runs in `observe` mode only on the server (see device-attestation/index.ts's
 /// header comment) — it never blocks or gates anything here either. [attestDevice] never
@@ -48,6 +49,21 @@ class AppAttestService {
   static const _deviceIdStorageKey = 'app_attest.device_id';
   static const _keyIdStorageKey = 'app_attest.key_id';
 
+  /// User id, a space and the key id, once the server has accepted the key. The server keeps keys per
+  /// person, and Apple lets a key be attested only once, so another person signing in on this
+  /// device needs a key of their own.
+  static const _attestedForStorageKey = 'app_attest.attested_for';
+
+  // DCError codes, passed through by AppAttestPlugin.swift.
+  static const _invalidKey = 3;
+  static const _serverUnavailable = 4;
+
+  String _attestedFor(String keyId) =>
+      '${_client.auth.currentUser?.id ?? ''} $keyId';
+
+  Future<bool> _isAttested(String keyId) async =>
+      await _storage.read(_attestedForStorageKey) == _attestedFor(keyId);
+
   /// True only on iOS where the current OS/device actually supports App Attest (iOS 14+, and
   /// not every simulator configuration does — the simulator generally does not). This is not a
   /// generic "is some device attestation available" check.
@@ -72,6 +88,7 @@ class AppAttestService {
     if (!await isSupported()) return null;
     final keyId = await _storage.read(_keyIdStorageKey);
     if (keyId == null || keyId.isEmpty) return null;
+    if (!await _isAttested(keyId)) return null;
     try {
       final assertion = await _channel.invokeMethod<Uint8List>(
         'generateAssertion',
@@ -79,7 +96,9 @@ class AppAttestService {
       );
       if (assertion == null) return null;
       return (keyId: keyId, assertion: assertion);
-    } on PlatformException {
+    } on PlatformException catch (error) {
+      // The key did not survive (a restored device): the next sign-in makes a new one.
+      if (error.details == _invalidKey) await _forgetKey();
       return null;
     } on MissingPluginException {
       return null;
@@ -94,6 +113,9 @@ class AppAttestService {
     if (!await isSupported()) return false;
 
     try {
+      final cached = await _storage.read(_keyIdStorageKey);
+      if (cached != null && await _isAttested(cached)) return true;
+
       final deviceId = await _getOrCreateDeviceId();
 
       final challengeResponse = await _client.functions.invoke(
@@ -107,24 +129,9 @@ class AppAttestService {
       final nonceBytes = _extractNonceBytes(challengeToken);
       if (nonceBytes == null) return false;
 
-      final keyId = await _getOrGenerateKeyId();
-      if (keyId == null) return false;
-
-      final Uint8List? attestationObject;
-      try {
-        attestationObject =
-            await _channel.invokeMethod<Uint8List>('attestKey', {
-          'keyId': keyId,
-          'nonceBytes': nonceBytes,
-        });
-      } on PlatformException {
-        // Apple's guidance when a key stops working (DCError.invalidKey — e.g. after a device
-        // restore) is to generate a new one. Dropping the cached id makes the next attempt do
-        // that instead of retrying a dead key forever.
-        await _storage.delete(_keyIdStorageKey);
-        return false;
-      }
-      if (attestationObject == null) return false;
+      final attested = await _attestKey(nonceBytes);
+      if (attested == null) return false;
+      final (:keyId, :attestationObject) = attested;
 
       final verifyResponse = await _client.functions.invoke(
         'device-attestation',
@@ -137,7 +144,10 @@ class AppAttestService {
         },
       );
       final status = (verifyResponse.data as Map?)?['status'] as String?;
-      return status == 'valid';
+      if (status != 'valid') return false;
+      await _storage.write(_keyIdStorageKey, keyId);
+      await _storage.write(_attestedForStorageKey, _attestedFor(keyId));
+      return true;
     } catch (_) {
       // Fail silently — see class doc. The `device_attestations` row the server inserts (if it
       // got that far) is the durable record of what actually happened; this boolean only tells
@@ -158,22 +168,42 @@ class AppAttestService {
     return generated;
   }
 
-  /// Apple's guidance is to generate an attestation key once per app install and reuse it —
-  /// repeated `generateKey()` calls mint unrelated keys for no benefit and cost an extra
-  /// `attestKey()` round trip each time. Cached in secure storage, not just memory, so a
-  /// restarted app doesn't silently keep minting new keys.
-  Future<String?> _getOrGenerateKeyId() async {
-    final existing = await _storage.read(_keyIdStorageKey);
-    if (existing != null && existing.isNotEmpty) return existing;
-
-    try {
-      final generated = await _channel.invokeMethod<String>('generateKey');
-      if (generated == null) return null;
-      await _storage.write(_keyIdStorageKey, generated);
-      return generated;
-    } on PlatformException {
-      return null;
+  /// Has Apple attest a key against [nonceBytes]. The key id is remembered only while Apple has
+  /// not answered yet: once it has, the key cannot be attested again, so unless the server accepts
+  /// it (see [attestDevice]) the next attempt starts with a new one.
+  Future<({String keyId, Uint8List attestationObject})?> _attestKey(
+    Uint8List nonceBytes,
+  ) async {
+    var keyId = await _storage.read(_keyIdStorageKey);
+    final wasCached = keyId != null && keyId.isNotEmpty;
+    for (var attempt = wasCached ? 0 : 1; attempt < 2; attempt++) {
+      try {
+        if (attempt == 1) {
+          keyId = await _channel.invokeMethod<String>('generateKey');
+          if (keyId == null) return null;
+          await _storage.write(_keyIdStorageKey, keyId);
+        }
+        final object = await _channel.invokeMethod<Uint8List>('attestKey', {
+          'keyId': keyId,
+          'nonceBytes': nonceBytes,
+        });
+        await _forgetKey();
+        return object == null
+            ? null
+            : (keyId: keyId!, attestationObject: object);
+      } on PlatformException catch (error) {
+        // Apple's guidance: try the same key again later when its server did not answer, and
+        // discard the key after any other failure.
+        if (error.details == _serverUnavailable) return null;
+        await _forgetKey();
+      }
     }
+    return null;
+  }
+
+  Future<void> _forgetKey() async {
+    await _storage.delete(_keyIdStorageKey);
+    await _storage.delete(_attestedForStorageKey);
   }
 
   /// Parses the signed challenge token's unsigned payload segment to pull out the raw nonce

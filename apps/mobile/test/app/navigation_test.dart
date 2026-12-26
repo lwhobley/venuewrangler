@@ -390,7 +390,11 @@ void main() {
         '/floor',
         '/chat',
         '/staff-requests',
+        '/checklists',
+        '/checklists/template-1',
+        '/incidents',
       ]) {
+        expect(employeeCanOpen(path), isTrue, reason: path);
         expect(
           router.configuration.findMatch(Uri.parse(path)).isError,
           isFalse,

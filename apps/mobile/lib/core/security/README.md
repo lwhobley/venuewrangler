@@ -8,7 +8,8 @@
 (a small hand-rolled MethodChannel over `DeviceCheck.DCAppAttestService` — see that file's
 header comment for why this isn't a third-party plugin). Wired in at `app/app.dart` via
 `appAttestTriggerProvider` (`core/security/app_attest_providers.dart`), which fires one
-attestation attempt per sign-in, fire-and-forget.
+attestation attempt per sign-in, fire-and-forget. Once the server accepts a key it is kept, and
+later sign-ins by the same person on this device skip it.
 
 This runs in `observe` mode only, per `docs/migration/flutter-supabase-rebuild-plan.md` §3/§4/§5
 — it records a verdict server-side and never blocks anything. Per the plan, `enforce` mode is

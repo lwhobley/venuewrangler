@@ -203,26 +203,12 @@ void main() {
         'public-test-key',
         httpClient: MockClient((r) async {
           requests.add(r);
-          // An update asks for a single object; none is a 406, not an empty list.
           final refused = r.method == 'PATCH' && !applied;
           return http.Response(
-            jsonEncode(
-              refused
-                  ? {
-                      'code': 'PGRST116',
-                      'message': 'JSON object requested, multiple (or no) '
-                          'rows returned',
-                      'details': 'Results contain 0 rows, '
-                          'application/vnd.pgrst.object+json requires 1 row',
-                      'hint': null,
-                    }
-                  : r.method == 'PATCH'
-                      ? {'id': 'beo-1'}
-                      : [
-                          {'id': 'beo-1'},
-                        ],
-            ),
-            refused ? 406 : 200,
+            jsonEncode([
+              if (!refused) {'id': 'beo-1'},
+            ]),
+            200,
             request: r,
             headers: {'content-type': 'application/json'},
           );

@@ -126,7 +126,7 @@ class WranglerAskResult {
   factory WranglerAskResult.fromJson(Map<String, dynamic> json) =>
       WranglerAskResult(
         answer: json['answer'] as String,
-        needsMoreInfo: json['needs_more_info'] as bool? ?? false,
+        needsMoreInfo: json['needs_more_info'] == true,
       );
 }
 

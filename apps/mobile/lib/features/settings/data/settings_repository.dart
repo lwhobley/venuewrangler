@@ -40,13 +40,12 @@ class SupabaseSettingsRepository implements SettingsRepository {
 
   @override
   Future<void> updateDisplayName(String userId, String displayName) async {
-    final row = await _client
+    final rows = await _client
         .from('profiles')
         .update({'display_name': displayName})
         .eq('id', userId)
-        .select('id')
-        .maybeSingle();
-    if (row == null) {
+        .select('id');
+    if (rows.isEmpty) {
       await throwForUnappliedUpdate(
         rowExists: () => rowExistsById(_client, 'profiles', userId),
         denialMessage: 'Display name update was not applied',

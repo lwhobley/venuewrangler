@@ -73,7 +73,13 @@ void main() {
       httpClient: MockClient((r) async {
         requests.add(r);
         return http.Response(
-          jsonEncode({'id': 'item'}),
+          jsonEncode(
+            (r.headers['Accept'] ?? '').contains('vnd.pgrst.object')
+                ? {'id': 'item'}
+                : [
+                    {'id': 'item'},
+                  ],
+          ),
           200,
           request: r,
           headers: {'content-type': 'application/json'},

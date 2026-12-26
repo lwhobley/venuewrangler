@@ -147,7 +147,7 @@ class SupabaseFloorRepository implements FloorRepository {
               .from('floor_tables')
               .select()
               .eq('venue_id', venueId)
-              .order('label')
+              .order('label', ascending: true)
               .order('id')
               .range(from, to),
         );

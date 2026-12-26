@@ -67,9 +67,7 @@ class _PendingInvitesScreenState extends ConsumerState<PendingInvitesScreen> {
             IconButton(
               icon: const Icon(Icons.logout),
               tooltip: 'Sign out',
-              onPressed: () => signOutAndClearScopedData(
-                ProviderScope.containerOf(context, listen: false),
-              ),
+              onPressed: () => confirmAndSignOut(context),
             ),
         ],
       ),

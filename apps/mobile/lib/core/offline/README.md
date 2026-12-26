@@ -23,10 +23,15 @@ Implemented: a feature-agnostic offline mutation queue.
 Ownership: the queue is shared by everyone who signs in on a device, so every entry is stamped
 with its owner (`PendingMutation.userId`). `flush` only runs the current user's entries;
 `OfflineQueueState.forUser` / `userOfflineQueueProvider` are the only way a screen should read
-the queue; `dismissConflict` ignores entries owned by someone else; and sign-out
-(`core/auth/sign_out_service.dart`, run for UI and server-initiated sign-outs alike) prunes only
-the signed-out user's entries via `clearAll(forUserId:)`. Legacy entries with no owner are kept
-but never shown or replayed.
+the queue; and `dismissConflict` ignores entries owned by someone else. Sign-out buttons
+(`confirmAndSignOut` in `core/auth/sign_out_service.dart`) try to send what is waiting, ask before
+deleting what could not be sent, then prune only that user's entries via `clearAll(forUserId:)`.
+When the server ends the session (or the app lock does), nothing is deleted: the entries wait for
+their owner's next sign-in on this device. Legacy entries with no owner are never shown or replayed.
+
+Browser tabs: each tab has its own controller over the same stored queue. The controller rereads
+the store before every save and before sending, so it keeps what another tab added and drops what
+another tab already sent.
 
 Consumers, each registering its own `MutationHandler`(s) into `offlineQueueHandlersProvider`
 (merged in `app/bootstrap.dart`) rather than this folder growing feature-specific branches:

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -31,10 +32,14 @@ class SignOutCleanupGate {
   bool _done = false;
   Future<void>? _running;
 
+  /// Whether the person chose to sign out, so whatever they have not sent goes too.
+  bool discardUnsent = false;
+
   /// A session exists: remember its owner and re-arm the cleanup for its eventual sign-out.
   void sessionStarted(String userId) {
     lastUserId = userId;
     _done = false;
+    discardUnsent = false;
   }
 
   /// Runs [body] unless the cleanup for this session already ran (or is running, in which case
@@ -55,9 +60,11 @@ final signOutCleanupGateProvider =
     Provider<SignOutCleanupGate>((ref) => SignOutCleanupGate());
 
 /// Everything that must happen when a session ends, whoever ended it: push-token revocation
-/// (queued for the next sign-in when offline or unauthenticated), the signed-out user's offline
-/// queue entries (and any legacy null-owner rows), picker temp files, and the secure-storage
-/// wipe (which drops that user's floor-plan drafts while retaining other accounts').
+/// (queued for the next sign-in when offline or unauthenticated), picker temp files and the
+/// secure-storage wipe. When the person chose to sign out ([SignOutCleanupGate.discardUnsent])
+/// their unsent changes and floor-plan drafts go too. When the server ended the session they
+/// did not choose that, so both stay, encrypted and marked with their owner, for the next time
+/// they sign in here.
 ///
 /// Each step is isolated: a failure in one never prevents the others. Idempotent per session via
 /// [SignOutCleanupGate]. [userId] is the account that is signing out; when the session is
@@ -109,15 +116,16 @@ Future<void> _cleanup(ProviderContainer container, String? userId) async {
   // A UI sign-out already revoked the token while signed in; this covers server-initiated
   // sign-outs, where it can only queue the token for the next session.
   await _revokePushToken(container);
-  try {
-    // clearAll also drops legacy null-owner rows. When the owner is unknown, still call it
-    // so those orphans are pruned without touching other users' stamped entries.
-    await container
-        .read(offlineQueueControllerProvider.notifier)
-        .clearAll(forUserId: userId);
-  } catch (error) {
-    // Queue clear must never block sign-out.
-    debugPrint('Sign-out: offline queue clear failed: $error');
+  final discard = container.read(signOutCleanupGateProvider).discardUnsent;
+  if (discard) {
+    try {
+      await container
+          .read(offlineQueueControllerProvider.notifier)
+          .clearAll(forUserId: userId);
+    } catch (error) {
+      // Queue clear must never block sign-out.
+      debugPrint('Sign-out: offline queue clear failed: $error');
+    }
   }
   try {
     await container.read(pickerTemporaryFilesCleanerProvider)();
@@ -125,7 +133,7 @@ Future<void> _cleanup(ProviderContainer container, String? userId) async {
     debugPrint('Sign-out: picker temp files not cleared: $error');
   }
   try {
-    await storage.clearAll(signingOutUserId: userId);
+    await storage.clearAll(signingOutUserId: discard ? userId : null);
   } catch (error) {
     // Secure-storage clear must never block sign-out.
     debugPrint('Sign-out: secure storage clear failed: $error');
@@ -143,11 +151,13 @@ Future<void> _cleanup(ProviderContainer container, String? userId) async {
 /// first (and may be unmounted when it resumes) can capture the container before the await.
 /// Each cleanup step is isolated: a failure in one never prevents the others.
 ///
-/// Queued offline writes get one last chance to sync first, for at most [flushTimeout]: the
-/// cleanup discards whatever is still queued for this user.
+/// Queued offline writes get one last chance to sync first, for at most [flushTimeout]. What is
+/// still unsent is then discarded, unless [discardUnsent] is false because something other than
+/// the person is ending the session. Sign-out buttons use [confirmAndSignOut], which asks.
 Future<void> signOutAndClearScopedData(
   ProviderContainer container, {
   Duration flushTimeout = const Duration(seconds: 5),
+  bool discardUnsent = true,
 }) async {
   String? userId;
   try {
@@ -167,6 +177,9 @@ Future<void> signOutAndClearScopedData(
   // the previous account's notifications would keep reaching this device.
   await _revokePushToken(container);
   final auth = container.read(authRepositoryProvider);
+  // Set before signing out: the signed-out event starts the cleanup on its own.
+  final gate = container.read(signOutCleanupGateProvider);
+  gate.discardUnsent = discardUnsent;
   try {
     await auth.signOut();
   } catch (_) {
@@ -175,11 +188,81 @@ Future<void> signOutAndClearScopedData(
     // is really still alive is the queue and secure storage left untouched; rebuild the push
     // registration service since _revokePushToken disposed the old instance.
     if (auth.currentSession != null) {
+      gate.discardUnsent = false;
       container.invalidate(pushRegistrationServiceProvider);
       rethrow;
     }
   }
   await runSignOutCleanup(container, userId: userId);
+}
+
+/// What a sign-out button does: sends what is waiting, asks first if some of it could not be
+/// sent, then [signOutAndClearScopedData].
+Future<void> confirmAndSignOut(
+  BuildContext context, {
+  Duration flushTimeout = const Duration(seconds: 5),
+}) async {
+  final container = ProviderScope.containerOf(context, listen: false);
+  final userId = container.read(currentUserIdProvider);
+  var unsent = 0;
+  var draft = false;
+  try {
+    final queue = container.read(offlineQueueControllerProvider.notifier);
+    unsent = await queue.unsentCount(userId).timeout(flushTimeout);
+    if (unsent > 0) {
+      try {
+        await queue.flush(onlyUserId: userId).timeout(flushTimeout);
+      } catch (_) {
+        // Offline or slow: the count below says what is left.
+      }
+      unsent = await queue.unsentCount(userId).timeout(flushTimeout);
+    }
+  } catch (error) {
+    debugPrint('Sign-out: unsent changes could not be counted: $error');
+  }
+  try {
+    draft = userId != null &&
+        await const SecureSessionStorage().hasFloorDraft(userId);
+  } catch (error) {
+    debugPrint('Sign-out: floor-plan drafts could not be checked: $error');
+  }
+  if (unsent > 0 || draft) {
+    if (!context.mounted) return;
+    final discard = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(
+          switch (unsent) {
+            0 => "Your floor plan changes aren't published",
+            1 => "1 change hasn't been sent",
+            _ => "$unsent changes haven't been sent",
+          },
+        ),
+        content: Text(
+          [
+            if (unsent > 0)
+              'What was not sent is saved on this device only, and signing out deletes it. To '
+                  'keep it, stay signed in and open the app when you have a connection.',
+            if (draft)
+              'Floor plan changes you have not published are deleted too. To keep them, stay '
+                  'signed in and publish them first.',
+          ].join('\n\n'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Sign out and delete'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Stay signed in'),
+          ),
+        ],
+      ),
+    );
+    if (discard != true) return;
+  }
+  await signOutAndClearScopedData(container, flushTimeout: flushTimeout);
 }
 
 /// Side-effect only, watched once at the app root (app/app.dart): runs [runSignOutCleanup] when

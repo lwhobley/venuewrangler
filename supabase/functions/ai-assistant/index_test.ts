@@ -147,3 +147,28 @@ Deno.test("ai-assistant 402 monthly_user_budget_exceeded omits stale env cap and
   equal(f.envReads.includes("AI_MONTHLY_ORG_BUDGET_USD"), false, "does not read AI_MONTHLY_ORG_BUDGET_USD");
   equal(f.envReads.includes("AI_MONTHLY_USER_BUDGET_USD"), false, "does not read AI_MONTHLY_USER_BUDGET_USD");
 });
+
+// The model sometimes leaves needs_more_info out. The app treats that as false, so the answer is
+// good: it must not be charged for and thrown away.
+Deno.test("ai-assistant returns an answer that omits needs_more_info", async () => {
+  const f = makeFixture({ reserveError: "" });
+  const service = f.deps.createServiceClient() as unknown as {
+    rpc: (fn: string, params: Record<string, unknown>) => Promise<unknown>;
+  };
+  service.rpc = (fn) =>
+    Promise.resolve({ data: fn === "reserve_ai_budget" ? "reservation-1" : true, error: null });
+  const res = await handleAiAssistant(f.req, {
+    ...f.deps,
+    createServiceClient: () => service as unknown as ReturnType<AiAssistantDeps["createServiceClient"]>,
+    callGroqJson: () =>
+      Promise.resolve({
+        content: JSON.stringify({ answer: "Sam is on until ten." }),
+        promptTokens: 10,
+        completionTokens: 5,
+        finishReason: "stop",
+      } as unknown as Awaited<ReturnType<AiAssistantDeps["callGroqJson"]>>),
+  });
+  const body = await res.json();
+  equal(res.status, 200, JSON.stringify(body));
+  equal(body.result, { answer: "Sam is on until ten." }, "answer");
+});

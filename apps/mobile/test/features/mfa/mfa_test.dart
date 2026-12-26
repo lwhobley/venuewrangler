@@ -16,6 +16,22 @@ import 'package:venuewrangler_mobile/features/venues/application/venues_provider
 
 import 'fake_mfa_repository.dart';
 
+class _CountingMfa implements MfaRepository {
+  _CountingMfa(this.inner, this.onChallenge);
+
+  final MfaRepository inner;
+  final void Function() onChallenge;
+
+  @override
+  Future<void> challenge({required String factorId, required String code}) {
+    onChallenge();
+    return inner.challenge(factorId: factorId, code: code);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+}
+
 class _OAuthAuthRepository implements AuthRepository {
   @override
   Session? get currentSession => Session(
@@ -178,6 +194,52 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(repository.challenges, [('f1', '123456')]);
+    });
+
+    testWidgets('a code from a second authenticator is accepted too', (
+      tester,
+    ) async {
+      final repository = await pump(tester);
+      repository
+        ..factors = [
+          const MfaFactor(id: 'f1', verified: true),
+          const MfaFactor(id: 'unfinished', verified: false),
+          const MfaFactor(id: 'f2', verified: true),
+        ]
+        ..codesComeFrom = 'f2';
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [mfaRepositoryProvider.overrideWithValue(repository)],
+          child: const MaterialApp(home: MfaChallengeScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), '123456');
+      await tester.tap(find.text('Verify'));
+      await tester.pumpAndSettle();
+
+      expect(repository.challenges, [('f1', '123456'), ('f2', '123456')]);
+      expect(find.textContaining("isn't correct"), findsNothing);
+    });
+
+    test('a rate limit is not tried again on the next authenticator', () async {
+      final repository = FakeMfaRepository()
+        ..challengeError = const AuthException(
+          'Request rate limit reached',
+          statusCode: '429',
+        );
+      var calls = 0;
+      await expectLater(
+        challengeAnyFactor(
+          _CountingMfa(repository, () => calls++),
+          factorIds: ['f1', 'f2'],
+          code: '123456',
+        ),
+        throwsA(isA<AuthException>()),
+      );
+      expect(calls, 1);
     });
 
     testWidgets('a short code is rejected without calling the server', (

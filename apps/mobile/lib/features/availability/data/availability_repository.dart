@@ -98,7 +98,7 @@ class SupabaseAvailabilityRepository implements AvailabilityRepository {
       if (staffId != null) query = query.eq('user_id', staffId);
 
       final rows = await query
-          .order('availability_date')
+          .order('availability_date', ascending: true)
           .order('user_id')
           .range(offset, offset + pageSize - 1);
       entries.addAll(
@@ -170,15 +170,14 @@ class SupabaseAvailabilityRepository implements AvailabilityRepository {
   }) async {
     final userId = _requireUserId();
     final day = formatIsoDate(date);
-    final row = await _client
+    final rows = await _client
         .from('staff_availability')
         .delete()
         .eq('venue_id', venueId)
         .eq('user_id', userId)
         .eq('availability_date', day)
-        .select('id')
-        .maybeSingle();
-    if (row != null) return;
+        .select('id');
+    if (rows.isNotEmpty) return;
     // Idempotent when the day was already empty; fail when a matching row remains
     // (RLS denied the delete).
     final remaining = await _client

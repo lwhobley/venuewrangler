@@ -273,6 +273,29 @@ class MfaEnrollment {
 
 /// TOTP multi-factor authentication on top of `supabase.auth.mfa`. A separate interface from
 /// [AuthRepository] so sign-in-only fakes do not have to stub it.
+/// Answers a challenge with [code] from whichever of the person's authenticators made it. The
+/// code itself does not say which one, and someone with two (a phone and a spare) uses either.
+Future<void> challengeAnyFactor(
+  MfaRepository mfa, {
+  required List<String> factorIds,
+  required String code,
+}) async {
+  for (final (index, id) in factorIds.indexed) {
+    try {
+      return await mfa.challenge(factorId: id, code: code);
+    } on AuthRetryableFetchException {
+      rethrow;
+    } on AuthException catch (error) {
+      // Only a wrong code is worth trying on the next one, not a rate limit or an outage.
+      final text = '${error.message} ${error.code}'.toLowerCase();
+      final wrongCode = text.contains('mfa_verification_failed') ||
+          (text.contains('invalid') &&
+              (text.contains('code') || text.contains('totp')));
+      if (!wrongCode || index == factorIds.length - 1) rethrow;
+    }
+  }
+}
+
 abstract interface class MfaRepository {
   /// True when the session is at AAL1 but the account has a verified factor, so the person must
   /// complete an authenticator challenge before using the app. Reads the session JWT: no

@@ -40,7 +40,12 @@ void main() {
       () async {
     final requests = <http.Request>[];
     final repo = SupabaseSchedulesRepository(
-      _supabase(requests, (r) => _json(r, {'id': 'shift-1'})),
+      _supabase(
+        requests,
+        (r) => _json(r, [
+          {'id': 'shift-1'},
+        ]),
+      ),
     );
 
     await repo.updateShift(shiftId: 'shift-1', roleLabel: '', section: '');
@@ -49,6 +54,57 @@ void main() {
     expect(
       jsonDecode(requests.single.body),
       {'role_label': null, 'section': null},
+    );
+  });
+
+  test('taking a shift applies only while nobody has offered to', () async {
+    final requests = <http.Request>[];
+    final repo = SupabaseSchedulesRepository(
+      // The write matches nothing; the check for the row finds it.
+      _supabase(
+        requests,
+        (r) => _json(
+          r,
+          r.method == 'PATCH'
+              ? []
+              : [
+                  {'id': 'swap-1'},
+                ],
+        ),
+      ),
+    );
+    await expectLater(
+      repo.acceptSwap(swapId: 'swap-1', accepterUserId: 'me'),
+      throwsA(
+        isA<PostgrestException>().having((e) => e.code, 'code', '42501'),
+      ),
+    );
+    expect(requests.first.url.queryParameters['status'], 'eq.pending');
+  });
+
+  test('a claim by someone whose account is gone can be rejected', () async {
+    final requests = <http.Request>[];
+    final repo = SupabaseSchedulesRepository(
+      _supabase(
+        requests,
+        (r) => _json(r, [
+          {'id': 'swap-1'},
+        ]),
+      ),
+    );
+    await repo.reopenSwap('swap-1', claimedBy: null);
+    expect(requests.single.url.queryParameters['accepted_by'], 'is.null');
+  });
+
+  test('shifts are read in the order they happen', () async {
+    final requests = <http.Request>[];
+    final repo = SupabaseSchedulesRepository(
+      _supabase(requests, (r) => _json(r, [])),
+    );
+    await repo.fetchShiftsForVenue('venue-1');
+    expect(
+      requests.single.url.queryParameters['order'],
+      startsWith('start_time.asc'),
     );
   });
 

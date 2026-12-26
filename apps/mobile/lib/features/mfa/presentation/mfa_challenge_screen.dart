@@ -22,15 +22,14 @@ class _MfaChallengeScreenState extends ConsumerState<MfaChallengeScreen> {
   final _code = TextEditingController();
   bool _busy = false;
   String? _error;
-  late Future<MfaFactor?> _factor = _loadFactor();
+  late Future<List<String>> _factors = _loadFactors();
 
-  Future<MfaFactor?> _loadFactor() async {
-    final factors = await ref.read(mfaRepositoryProvider).listFactors();
-    for (final factor in factors) {
-      if (factor.verified) return factor;
-    }
-    return null;
-  }
+  /// The person's working authenticators: a code from any of them is accepted.
+  Future<List<String>> _loadFactors() async => [
+        for (final factor
+            in await ref.read(mfaRepositoryProvider).listFactors())
+          if (factor.verified) factor.id,
+      ];
 
   void _retry() {
     // A password-recovery session is also held here when its factor check failed (see
@@ -41,7 +40,7 @@ class _MfaChallengeScreenState extends ConsumerState<MfaChallengeScreen> {
       ),
     );
     setState(() {
-      _factor = _loadFactor();
+      _factors = _loadFactors();
     });
   }
 
@@ -51,7 +50,7 @@ class _MfaChallengeScreenState extends ConsumerState<MfaChallengeScreen> {
     super.dispose();
   }
 
-  Future<void> _submit(MfaFactor factor) async {
+  Future<void> _submit(List<String> factorIds) async {
     final code = _code.text.trim();
     if (code.length != 6) {
       setState(() => _error = 'Enter the 6-digit code from your app.');
@@ -63,9 +62,11 @@ class _MfaChallengeScreenState extends ConsumerState<MfaChallengeScreen> {
     });
     try {
       // On success Supabase emits mfaChallengeVerified; the router then leaves this screen.
-      await ref
-          .read(mfaRepositoryProvider)
-          .challenge(factorId: factor.id, code: code);
+      await challengeAnyFactor(
+        ref.read(mfaRepositoryProvider),
+        factorIds: factorIds,
+        code: code,
+      );
     } catch (error) {
       if (mounted) setState(() => _error = mfaErrorMessage(error));
       _code.clear();
@@ -85,20 +86,18 @@ class _MfaChallengeScreenState extends ConsumerState<MfaChallengeScreen> {
           IconButton(
             icon: const Icon(Icons.logout),
             tooltip: 'Sign out',
-            onPressed: () => signOutAndClearScopedData(
-              ProviderScope.containerOf(context, listen: false),
-            ),
+            onPressed: () => confirmAndSignOut(context),
           ),
         ],
       ),
-      body: FutureBuilder<MfaFactor?>(
-        future: _factor,
+      body: FutureBuilder<List<String>>(
+        future: _factors,
         builder: (context, snapshot) {
           if (snapshot.connectionState != ConnectionState.done) {
             return const Center(child: CircularProgressIndicator());
           }
-          final factor = snapshot.data;
-          if (snapshot.hasError || factor == null) {
+          final factorIds = snapshot.data ?? const <String>[];
+          if (snapshot.hasError || factorIds.isEmpty) {
             return Center(
               child: Padding(
                 padding: const EdgeInsets.all(24),
@@ -155,7 +154,7 @@ class _MfaChallengeScreenState extends ConsumerState<MfaChallengeScreen> {
                         labelText: 'Authenticator code',
                         counterText: '',
                       ),
-                      onSubmitted: (_) => _submit(factor),
+                      onSubmitted: (_) => _submit(factorIds),
                     ),
                     if (_error != null) ...[
                       const SizedBox(height: 12),
@@ -167,7 +166,7 @@ class _MfaChallengeScreenState extends ConsumerState<MfaChallengeScreen> {
                     ],
                     const SizedBox(height: 16),
                     FilledButton(
-                      onPressed: _busy ? null : () => _submit(factor),
+                      onPressed: _busy ? null : () => _submit(factorIds),
                       child: _busy
                           ? const SizedBox(
                               width: 20,

@@ -7,6 +7,12 @@ import '../../../core/errors/unapplied_update.dart';
 
 import '../domain/shift.dart';
 
+/// The swap is no longer waiting on the claim the person was looking at: it was withdrawn, taken by
+/// someone else or already decided.
+class SwapChanged implements Exception {
+  const SwapChanged();
+}
+
 /// As with the other Phase 2/3 repositories, RLS is the actual authority (see
 /// supabase/migrations/20261002120000_schedules_schema.sql) — this class does not duplicate
 /// role checks.
@@ -56,11 +62,13 @@ abstract interface class SchedulesRepository {
   });
 
   /// Manager approval: the shift moves to whoever claimed it, via a database trigger.
-  Future<void> approveSwap(String swapId);
+  /// Applies only while [claimedBy] is still the one taking it, else throws [SwapChanged].
+  Future<void> approveSwap(String swapId, {required String claimedBy});
 
   /// Puts a claimed swap back to open: a manager rejecting the claim, or the person who
   /// claimed it withdrawing. Anyone can then offer to take it again.
-  Future<void> reopenSwap(String swapId);
+  /// Same condition as [approveSwap]; [claimedBy] is null when that person's account is gone.
+  Future<void> reopenSwap(String swapId, {required String? claimedBy});
 
   Future<void> cancelSwap(String swapId);
 
@@ -72,7 +80,13 @@ class SupabaseSchedulesRepository implements SchedulesRepository {
 
   final SupabaseClient _client;
 
-  Stream<void> watchShifts(String venueId) {
+  Stream<void> watchShifts(String venueId) => _watch('shifts', venueId);
+
+  /// Its own channel: joining fails for the whole channel when a table is not published for
+  /// realtime, and that must not stop shift updates.
+  Stream<void> watchSwaps(String venueId) => _watch('shift_swaps', venueId);
+
+  Stream<void> _watch(String table, String venueId) {
     late RealtimeChannel channel;
     late StreamController<void> changes;
     void notify() {
@@ -88,19 +102,19 @@ class SupabaseSchedulesRepository implements SchedulesRepository {
         );
         channel = _client
             .channel(
-              'schedule:$venueId:${DateTime.now().microsecondsSinceEpoch}',
+              '$table:$venueId:${DateTime.now().microsecondsSinceEpoch}',
             )
             .onPostgresChanges(
               event: PostgresChangeEvent.insert,
               schema: 'public',
-              table: 'shifts',
+              table: table,
               filter: venueFilter,
               callback: (_) => notify(),
             )
             .onPostgresChanges(
               event: PostgresChangeEvent.update,
               schema: 'public',
-              table: 'shifts',
+              table: table,
               filter: venueFilter,
               callback: (_) => notify(),
             )
@@ -108,7 +122,7 @@ class SupabaseSchedulesRepository implements SchedulesRepository {
             .onPostgresChanges(
               event: PostgresChangeEvent.delete,
               schema: 'public',
-              table: 'shifts',
+              table: table,
               callback: (_) => notify(),
             )
             // The first REST read can finish before the channel joins. Refresh
@@ -142,7 +156,7 @@ class SupabaseSchedulesRepository implements SchedulesRepository {
           .eq('venue_id', venueId)
           .gte('start_time', from)
           .lte('start_time', to)
-          .order('start_time')
+          .order('start_time', ascending: true)
           .order('id')
           .range(offset, offset + pageSize - 1);
       // Skip unknown-status rows instead of failing the entire schedule.
@@ -201,13 +215,12 @@ class SupabaseSchedulesRepository implements SchedulesRepository {
       if (status != null) 'status': status.toDb(),
     };
     if (patch.isEmpty) return;
-    final row = await _client
+    final rows = await _client
         .from('shifts')
         .update(patch)
         .eq('id', shiftId)
-        .select('id')
-        .maybeSingle();
-    if (row == null) {
+        .select('id');
+    if (rows.isEmpty) {
       await throwForUnappliedUpdate(
         rowExists: () => rowExistsById(_client, 'shifts', shiftId),
         denialMessage: 'Shift update was not applied',
@@ -269,15 +282,15 @@ class SupabaseSchedulesRepository implements SchedulesRepository {
     required String swapId,
     required String accepterUserId,
   }) async {
-    final row = await _client
+    final rows = await _client
         .from('shift_swaps')
         .update(
           {'status': 'claimed', 'accepted_by': accepterUserId},
         )
         .eq('id', swapId)
-        .select('id')
-        .maybeSingle();
-    if (row == null) {
+        .eq('status', 'pending')
+        .select('id');
+    if (rows.isEmpty) {
       await throwForUnappliedUpdate(
         rowExists: () => rowExistsById(_client, 'shift_swaps', swapId),
         denialMessage: 'Swap acceptance was not applied',
@@ -286,46 +299,39 @@ class SupabaseSchedulesRepository implements SchedulesRepository {
   }
 
   @override
-  Future<void> approveSwap(String swapId) async {
-    final row = await _client
+  Future<void> approveSwap(String swapId, {required String claimedBy}) async {
+    final rows = await _client
         .from('shift_swaps')
         .update({'status': 'accepted'})
         .eq('id', swapId)
-        .select('id')
-        .maybeSingle();
-    if (row == null) {
-      await throwForUnappliedUpdate(
-        rowExists: () => rowExistsById(_client, 'shift_swaps', swapId),
-        denialMessage: 'Swap approval was not applied',
-      );
-    }
+        .eq('status', 'claimed')
+        .eq('accepted_by', claimedBy)
+        .select('id');
+    if (rows.isEmpty) throw const SwapChanged();
   }
 
   @override
-  Future<void> reopenSwap(String swapId) async {
-    final row = await _client
+  Future<void> reopenSwap(String swapId, {required String? claimedBy}) async {
+    final claim = _client
         .from('shift_swaps')
         .update({'status': 'pending', 'accepted_by': null})
         .eq('id', swapId)
-        .select('id')
-        .maybeSingle();
-    if (row == null) {
-      await throwForUnappliedUpdate(
-        rowExists: () => rowExistsById(_client, 'shift_swaps', swapId),
-        denialMessage: 'Swap reopen was not applied',
-      );
-    }
+        .eq('status', 'claimed');
+    final rows = await (claimedBy == null
+            ? claim.isFilter('accepted_by', null)
+            : claim.eq('accepted_by', claimedBy))
+        .select('id');
+    if (rows.isEmpty) throw const SwapChanged();
   }
 
   @override
   Future<void> cancelSwap(String swapId) async {
-    final row = await _client
+    final rows = await _client
         .from('shift_swaps')
         .update({'status': 'cancelled'})
         .eq('id', swapId)
-        .select('id')
-        .maybeSingle();
-    if (row == null) {
+        .select('id');
+    if (rows.isEmpty) {
       await throwForUnappliedUpdate(
         rowExists: () => rowExistsById(_client, 'shift_swaps', swapId),
         denialMessage: 'Swap cancellation was not applied',
@@ -335,13 +341,12 @@ class SupabaseSchedulesRepository implements SchedulesRepository {
 
   @override
   Future<void> declineSwap(String swapId) async {
-    final row = await _client
+    final rows = await _client
         .from('shift_swaps')
         .update({'status': 'declined'})
         .eq('id', swapId)
-        .select('id')
-        .maybeSingle();
-    if (row == null) {
+        .select('id');
+    if (rows.isEmpty) {
       await throwForUnappliedUpdate(
         rowExists: () => rowExistsById(_client, 'shift_swaps', swapId),
         denialMessage: 'Swap decline was not applied',
