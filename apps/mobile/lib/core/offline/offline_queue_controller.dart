@@ -202,12 +202,26 @@ class OfflineQueueController extends StateNotifier<OfflineQueueState> {
           .any((m) => m.id == mutationId && m.userId == owner);
       if (!owned) return;
     }
+    // Also drop any pending children that transitively depended on the dismissed
+    // mutation so they cannot later run against a missing parent.
+    final removedIds = <String>{mutationId};
+    var grew = true;
+    while (grew) {
+      grew = false;
+      for (final m in state.pending) {
+        if (m.dependsOn != null &&
+            removedIds.contains(m.dependsOn) &&
+            removedIds.add(m.id)) {
+          grew = true;
+        }
+      }
+    }
     state = state.copyWith(
       pending: state.pending
-          .where((m) => m.id != mutationId)
+          .where((m) => !removedIds.contains(m.id))
           .toList(growable: false),
       conflicts: state.conflicts
-          .where((m) => m.id != mutationId)
+          .where((m) => !removedIds.contains(m.id))
           .toList(growable: false),
     );
     await _persist();

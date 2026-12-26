@@ -127,8 +127,15 @@ class _ProviderTile extends ConsumerWidget {
             .read(integrationsRepositoryProvider)
             .createConnectUrl(provider, venueId),
       );
-      final launched =
-          await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+      final uri = Uri.tryParse(url);
+      final isAllowed = uri != null &&
+          (uri.scheme == 'https' ||
+              (uri.scheme == 'http' &&
+                  (uri.host == 'localhost' ||
+                      uri.host == '127.0.0.1' ||
+                      uri.host == '10.0.2.2')));
+      final launched = isAllowed &&
+          await launchUrl(uri, mode: LaunchMode.externalApplication);
       if (!launched && context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Could not open the connection page.')),

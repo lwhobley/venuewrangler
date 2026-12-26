@@ -46,15 +46,25 @@ import {
 import { sha256Hex } from "../_shared/crypto.ts";
 import { readBoundedJson, RequestTooLargeError } from "../_shared/request-body.ts";
 
-const ALLOWED_IOS_ASSERTION_REASONS = new Set([
-  "assertion_invalid",
-  "assertion_malformed",
-  "assertion_cbor_invalid",
-  "assertion_rp_id_mismatch",
-  "assertion_counter_replay",
-  "assertion_signature_invalid",
-  "assertion_auth_data_too_short",
-]);
+const IOS_ASSERTION_REASON_MAP: Record<string, string> = {
+  "assertion: not a CBOR map": "assertion_cbor_invalid",
+  "assertion: missing signature or authenticatorData": "assertion_malformed",
+  "assertion: authenticatorData too short": "assertion_auth_data_too_short",
+  "assertion: rpIdHash mismatch": "assertion_rp_id_mismatch",
+  "assertion: counter did not increase": "assertion_counter_replay",
+  "assertion: signature verification failed": "assertion_signature_invalid",
+  "assertion: oversized signature integer": "assertion_signature_invalid",
+};
+
+function mapIosAssertionReason(error: unknown): string {
+  if (!(error instanceof Error)) return "assertion_invalid";
+  if (Object.hasOwn(IOS_ASSERTION_REASON_MAP, error.message)) {
+    return IOS_ASSERTION_REASON_MAP[error.message];
+  }
+  if (error.message.startsWith("cbor:")) return "assertion_cbor_invalid";
+  if (error.message.startsWith("der:")) return "assertion_signature_invalid";
+  return "assertion_invalid";
+}
 
 initObservability();
 
@@ -307,12 +317,9 @@ async function verifyIos(
       expectedRpIdHash: await sha256Bytes(utf8(`${teamId}.${bundleId}`)),
     }));
   } catch (verificationError) {
-    const candidate = verificationError instanceof Error
-      ? verificationError.message.replace(/^assertion: /, "assertion_")
-      : "assertion_invalid";
     return {
       attested: false,
-      reason: ALLOWED_IOS_ASSERTION_REASONS.has(candidate) ? candidate : "assertion_invalid",
+      reason: mapIosAssertionReason(verificationError),
     };
   }
 

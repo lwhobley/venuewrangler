@@ -62,7 +62,9 @@ class SupabaseChatRepository implements ChatRepository {
     controller = StreamController<void>(
       onListen: () {
         channel = _client
-            .channel('messages:$conversationId')
+            .channel(
+              'messages:$conversationId:${DateTime.now().microsecondsSinceEpoch}',
+            )
             .onPostgresChanges(
               event: PostgresChangeEvent.all,
               schema: 'public',

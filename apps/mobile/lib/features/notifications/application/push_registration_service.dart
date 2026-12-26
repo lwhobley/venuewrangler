@@ -135,7 +135,18 @@ class PushRegistrationService {
       revocationSecret: secret,
     );
     if (_disposed) {
-      await _repository.unregisterPushToken(token, revocationSecret: secret);
+      try {
+        await _repository.unregisterPushToken(token, revocationSecret: secret);
+      } catch (_) {
+        // Sign-out may have already cleared the session before this in-flight
+        // registration finished; queue the token so the next session revokes it.
+        try {
+          await _sessionStorage.write(
+            pendingPushTokenRevocationStorageKey,
+            token,
+          );
+        } catch (_) {}
+      }
       return;
     }
     try {

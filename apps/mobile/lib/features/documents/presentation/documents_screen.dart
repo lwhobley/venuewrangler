@@ -220,7 +220,17 @@ class _DocumentTile extends ConsumerWidget {
       final url = await ref
           .read(documentsRepositoryProvider)
           .getSignedUrl(storagePath: document.storagePath);
-      await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+      final uri = Uri.tryParse(url);
+      final isAllowed = uri != null &&
+          (uri.scheme == 'https' ||
+              (uri.scheme == 'http' &&
+                  (uri.host == 'localhost' ||
+                      uri.host == '127.0.0.1' ||
+                      uri.host == '10.0.2.2')));
+      if (!isAllowed) {
+        throw const FormatException('Unsupported document URL scheme');
+      }
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
     } on AppError catch (error) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context)

@@ -241,16 +241,22 @@ export async function handleRequest(req: Request): Promise<Response> {
   ));
 
   const minute = Math.floor(Date.now() / 60000);
-  const resendResponse = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${resendApiKey}`,
-      "Content-Type": "application/json",
-      "Idempotency-Key": `crm-email-${requestHash}-${minute}`,
-    },
-    body: JSON.stringify(emailPayload),
-    signal: AbortSignal.timeout(10000),
-  });
+  let resendResponse: Response;
+  try {
+    resendResponse = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${resendApiKey}`,
+        "Content-Type": "application/json",
+        "Idempotency-Key": `crm-email-${requestHash}-${minute}`,
+      },
+      body: JSON.stringify(emailPayload),
+      signal: AbortSignal.timeout(10000),
+    });
+  } catch (err) {
+    console.error("Resend send threw", err);
+    return jsonResponse({ error: "email_send_failed" }, 502);
+  }
 
   if (!resendResponse.ok) {
     const errBody = await resendResponse.text().catch(() => "");
