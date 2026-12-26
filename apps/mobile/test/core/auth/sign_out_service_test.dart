@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -491,6 +492,15 @@ void main() {
       await tapSignOut(tester, container);
       expect(find.byType(AlertDialog), findsNothing);
       expect(_calls, contains('signOut'));
+    });
+
+    testWidgets('waiting photos survive a session that ended by itself on iOS',
+        (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      final container = await makeContainer();
+      await signOutAndClearScopedData(container, discardUnsent: false);
+      expect(pickerCleanups, 0);
+      debugDefaultTargetPlatformOverride = null;
     });
 
     testWidgets('asks about an unpublished floor plan too', (tester) async {

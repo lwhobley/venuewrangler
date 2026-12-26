@@ -46,7 +46,7 @@ select is((select status from public.inventory_counts where id = (select count_i
 
 update public.inventory_items set count_unit = 'Case' where name = 'Item 4';
 select throws_ok('select pg_temp.finish_count()', '22023',
-  'The unit or size changed after this count started: Item 4. Change it back to finish this count.', 'an equal number in another unit is still refused');
+  'The unit or size changed after this count started: Item 4. Change it back to finish this count. An item''s stock has to be 0 before its unit or size can change.', 'an equal number in another unit is still refused');
 update public.inventory_items set count_unit = 'Bottle' where name = 'Item 4';
 
 select pg_temp.save(2, 1);

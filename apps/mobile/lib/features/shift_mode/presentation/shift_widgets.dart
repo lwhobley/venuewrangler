@@ -184,7 +184,7 @@ class ClockCard extends StatelessWidget {
     final active = entry.valueOrNull;
     final loading = entry.isLoading && active == null;
 
-    if (entry.hasError) {
+    if (entry.hasError && !entry.hasValue) {
       return const CardShell(
         child: Text('Time clock status is unavailable. Refresh to try again.'),
       );
@@ -219,6 +219,12 @@ class ClockCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (entry.hasError)
+                  Text(
+                    'Could not refresh. This may be out of date.',
+                    style: theme.textTheme.bodySmall
+                        ?.copyWith(color: context.ops.warning.fg),
+                  ),
                 if (loading)
                   const SizedBox(
                     height: 20,

@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../platform/browser_tabs.dart';
+
 /// Keychain accessibility for everything this app stores: readable after the first unlock
 /// (background push handling and token refresh keep working) but never migrated to another
 /// device through an iCloud/iTunes backup restore.
@@ -49,10 +51,12 @@ class AppSecureStorage extends FlutterSecureStorage {
 
   /// In a browser the first write creates the encryption key, without checking whether another
   /// write is doing the same. Two at once each make a key, the second replaces the first, and what
-  /// the first one saved can never be read again. So there, one change runs at a time.
+  /// the first one saved can never be read again. So there, one change runs at a time, in this tab
+  /// and across tabs.
   static Future<void> _inTurn(Future<void> Function() change) {
     if (!kIsWeb) return change();
-    final result = _webChanges.then((_) => change());
+    final result = _webChanges
+        .then((_) => inOneTabAtATime('venuewrangler-secure-storage', change));
     _webChanges = result.then((_) {}, onError: (_) {});
     return result;
   }

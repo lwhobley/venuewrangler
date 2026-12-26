@@ -273,7 +273,37 @@ void main() {
     // Anything thrown here would stop the app before its first frame.
     expect(await storage.hasAccessToken(), isFalse);
     expect(await storage.accessToken(), isNull);
-    expect(keychain.deleted, contains('supabase_persist_session'));
+    // A phone's keychain may only be busy, so the session stays for the next launch. (A browser,
+    // which these tests are not, drops it: its key is gone for good.)
+    expect(keychain.deleted, isEmpty);
+  });
+
+  test('in a browser, a sign-out only removes what has to go', () async {
+    final keychain = _Undecryptable();
+    FlutterSecureStoragePlatform.instance = keychain;
+    final storage = SecureSessionStorage(
+      const FlutterSecureStorage(),
+      () => [
+        'supabase_persist_session',
+        'theme_mode',
+        offlineMutationQueueStorageKey,
+        '${floorDraftStorageKeyPrefix}a_plan',
+        '${floorDraftStorageKeyPrefix}b_plan',
+      ],
+    );
+    expect(await storage.hasFloorDraft('a'), isTrue);
+    expect(await storage.hasFloorDraft('c'), isFalse);
+
+    // Another tab is doing the same: nothing is read, rewritten or wiped as a whole.
+    await storage.clearAll();
+    expect(keychain.deleted, ['supabase_persist_session']);
+
+    keychain.deleted.clear();
+    await storage.clearAll(signingOutUserId: 'a');
+    expect(keychain.deleted, [
+      'supabase_persist_session',
+      '${floorDraftStorageKeyPrefix}a_plan',
+    ]);
   });
 }
 

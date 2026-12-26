@@ -1,12 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'dart:io' show Platform;
 
 import '../../../core/location/location_service.dart';
+import '../../../core/network/reload_on_resume.dart';
 import '../../../core/network/supabase_providers.dart';
 import '../../../core/security/app_attest_providers.dart';
 import '../../../core/security/play_integrity_service.dart';
@@ -80,27 +80,24 @@ final _openTimeEntryLoaderProvider =
   };
 });
 
-/// The time clock tab stays open for days while a manager corrects a punch, or the person clocks
-/// out on another device, so what it shows is loaded again when they return to the app.
-void _reloadOnResume(Ref ref) {
-  final lifecycle = AppLifecycleListener(onResume: ref.invalidateSelf);
-  ref.onDispose(lifecycle.dispose);
-}
-
 /// The user's open entry when it is at [venueId] (null otherwise, including when they are
 /// clocked in at another venue). Clock-out and breaks operate on this entry only.
 final activeTimeEntryProvider =
     FutureProvider.autoDispose.family<TimeEntry?, String>((ref, venueId) async {
-  _reloadOnResume(ref);
-  final open = await ref.watch(_openTimeEntryLoaderProvider)();
+  final open = await loadAndReloadOnResume(
+    ref,
+    ref.watch(_openTimeEntryLoaderProvider),
+  );
   return open != null && open.venueId == venueId ? open : null;
 });
 
 /// The user's open entry when it is at a different venue than [venueId] (null otherwise).
 final openElsewhereTimeEntryProvider =
     FutureProvider.autoDispose.family<TimeEntry?, String>((ref, venueId) async {
-  _reloadOnResume(ref);
-  final open = await ref.watch(_openTimeEntryLoaderProvider)();
+  final open = await loadAndReloadOnResume(
+    ref,
+    ref.watch(_openTimeEntryLoaderProvider),
+  );
   return open != null && open.venueId != venueId ? open : null;
 });
 
@@ -111,8 +108,9 @@ final myTimeEntriesProvider =
 
 final venueClockBoardProvider =
     FutureProvider.autoDispose.family<List<TimeEntry>, String>((ref, venueId) {
-  _reloadOnResume(ref);
-  return ref
-      .watch(timeClockRepositoryProvider)
-      .getVenueEntries(venueId: venueId);
+  final repository = ref.watch(timeClockRepositoryProvider);
+  return loadAndReloadOnResume(
+    ref,
+    () => repository.getVenueEntries(venueId: venueId),
+  );
 });

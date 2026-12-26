@@ -43,10 +43,14 @@ class SecureLocalStorage extends LocalStorage {
     } catch (error) {
       // Browsers throw a DOMException here, which is not a Dart Exception.
       debugPrint('The stored session could not be read: $error');
-      try {
-        await _storage.delete(key: persistSessionKey);
-      } catch (_) {
-        // The next sign-in replaces it.
+      // In a browser its key is gone for good. A phone's keychain may only be busy, and works
+      // again at the next launch.
+      if (kIsWeb) {
+        try {
+          await _storage.delete(key: persistSessionKey);
+        } catch (_) {
+          // The next sign-in replaces it.
+        }
       }
       return null;
     }

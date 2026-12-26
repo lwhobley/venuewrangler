@@ -6,6 +6,27 @@ import 'package:venuewrangler_mobile/core/offline/offline_queue_controller.dart'
 import 'package:venuewrangler_mobile/core/offline/offline_queue_store.dart';
 import 'package:venuewrangler_mobile/core/offline/pending_mutation.dart';
 
+class _SlowStore implements OfflineQueueStore {
+  _SlowStore(this.inner);
+
+  final OfflineQueueStore inner;
+
+  Future<void> _pause() => Future.delayed(const Duration(milliseconds: 2));
+
+  @override
+  Future<List<PendingMutation>> loadAll() async {
+    final entries = await inner.loadAll();
+    await _pause();
+    return entries;
+  }
+
+  @override
+  Future<void> saveAll(List<PendingMutation> mutations) async {
+    await _pause();
+    await inner.saveAll(mutations);
+  }
+}
+
 class _InMemoryOfflineQueueStore implements OfflineQueueStore {
   List<PendingMutation> saved = const [];
   bool failReads = false;
@@ -758,6 +779,43 @@ void main() {
         expect(stored().toSet(), {'first', 'second'});
         await first.enqueue(_mutation(id: 'third'));
         expect(stored().toSet(), {'first', 'second', 'third'});
+      });
+
+      test('a change saved while another tab is saving is not lost', () async {
+        // The store takes time, and as in a browser only one tab changes it at a time.
+        final slow = _SlowStore(store);
+        Future<void> lock = Future.value();
+        Future<void> exclusively(Future<void> Function() change) =>
+            lock = lock.then((_) => change());
+        OfflineQueueController open(MutationHandler handler) {
+          final controller = OfflineQueueController(
+            slow,
+            {'test_kind': handler},
+            storeIsShared: true,
+            exclusively: exclusively,
+          );
+          addTearDown(controller.dispose);
+          return controller;
+        }
+
+        for (var delay = 0; delay < 8; delay++) {
+          store.saved = const [];
+          final a = open(
+            (_) async => const MutationResult(MutationOutcome.applied),
+          );
+          // A refused attempt is recorded, which saves the queue.
+          final b = open(
+            (_) async => const MutationResult(MutationOutcome.retryableFailure),
+          );
+          await Future.wait([a.ready, b.ready]);
+          await b.enqueue(_mutation(id: 'b'));
+          final flushing = b.flush();
+          await Future<void>.delayed(Duration(milliseconds: delay));
+          await a.enqueue(_mutation(id: 'a'));
+          await flushing;
+          expect(stored().toSet(), {'a', 'b'}, reason: 'after $delay ms');
+          expect(a.state.pending.map((m) => m.id), contains('a'));
+        }
       });
 
       test('unsent work is counted across tabs', () async {

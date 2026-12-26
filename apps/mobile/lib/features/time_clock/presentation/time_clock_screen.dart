@@ -295,7 +295,11 @@ class _TimeClockScreenState extends ConsumerState<TimeClockScreen> {
 
               if (_selectedTab == 0) ...[
                 // Active Punch Status Banner
+                if (activeEntryAsync.hasError && activeEntryAsync.hasValue)
+                  const _MayBeOutOfDate(),
                 activeEntryAsync.when(
+                  // A reload without a connection must not take the Clock Out button away.
+                  skipError: true,
                   loading: () => const Center(
                     child: Padding(
                       padding: EdgeInsets.all(32),
@@ -586,7 +590,10 @@ class _TimeClockScreenState extends ConsumerState<TimeClockScreen> {
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
                 const SizedBox(height: 8),
+                if (boardAsync.hasError && boardAsync.hasValue)
+                  const _MayBeOutOfDate(),
                 boardAsync.when(
+                  skipError: true,
                   loading: () => const Center(
                     child: Padding(
                       padding: EdgeInsets.all(16),
@@ -715,6 +722,23 @@ class _EverySecondState extends State<_EverySecond> {
 }
 
 /// Shown in place of the punch buttons on web, where a GPS fix can't be trusted.
+class _MayBeOutOfDate extends StatelessWidget {
+  const _MayBeOutOfDate();
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Text(
+          'Could not refresh. This may be out of date.',
+          textAlign: TextAlign.center,
+          style: Theme.of(context)
+              .textTheme
+              .bodySmall
+              ?.copyWith(color: context.ops.warning.fg),
+        ),
+      );
+}
+
 class _MobileOnlyNotice extends StatelessWidget {
   const _MobileOnlyNotice({required this.isClockedIn});
 

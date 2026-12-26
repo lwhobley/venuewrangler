@@ -40,10 +40,12 @@ create function pg_temp.fix_punch(p_seen timestamptz) returns jsonb language sql
 select throws_ok($$ select pg_temp.fix_punch(now() - interval '1 second') $$, 'PT409', null, 'a correction from an old screen is refused');
 select is((select jsonb_array_length(pg_temp.fix_punch((select updated_at from public.time_entries where user_id = pg_temp.u(3))))), 1, 'a manager can correct a break on its own');
 -- A waiting invitation would let someone who was removed straight back in.
-insert into public.invites (venue_id, email, role) values
-  (pg_temp.venue(), 'Priority-Fix-3@test.example', 'staff'), (pg_temp.venue(), 'priority-fix-4@test.example', 'supervisor');
 select pg_temp.act_as(1);
-select public.remove_member('fa400000-0000-4000-8000-000000000003');
+insert into public.invites (venue_id, email, role) values
+  (pg_temp.venue(), 'Priority-Fix-3@test.example', 'venue_manager'), (pg_temp.venue(), 'priority-fix-4@test.example', 'supervisor');
+select pg_temp.act_as(6);
+select throws_ok($$ update public.invites set status = 'revoked' where role = 'venue_manager' $$, '42501', null, 'a manager still cannot withdraw a manager invitation');
+select lives_ok($$ select public.remove_member('fa400000-0000-4000-8000-000000000003') $$, 'but can remove a staff member who has one');
 select results_eq($$ select email, status from public.invites order by email collate "C" $$,
   $$ values ('priority-fix-3@test.example'::text, 'revoked'::text), ('priority-fix-4@test.example', 'pending') $$,
   'removing someone withdraws their waiting invitation and no one else''s');
@@ -56,7 +58,10 @@ select pg_temp.act_as(6);
 select results_eq($$ select user_id, display_name, is_member from public.time_review_people(pg_temp.venue(), now() - interval '1 day', now()) $$,
   $$ values (pg_temp.u(3), 'Person 3', false) $$, 'someone removed keeps their name on their hours');
 select results_eq($$ select display_name, clock_out_at = now(), (breaks -> 0 ->> 'end_at')::timestamptz = now() from public.retained_time_review(pg_temp.venue(), now() - interval '1 day', now()) $$,
-  $$ values ('Edward Example'::text, true, true) $$, 'a deleted account''s hours are listed, ended when it was deleted');
+  $$ values (null::text, true, true) $$, 'a deleted account''s hours are listed, ended when it was deleted');
+select pg_temp.act_as(1);
+select is((select display_name from public.retained_time_review(pg_temp.venue(), now() - interval '1 day', now())), 'Edward Example', 'with the name for the owner only');
+select pg_temp.act_as(6);
 select is((select count(*)::int from public.retained_time_review(pg_temp.venue(), now() - interval '3 days', now() - interval '2 days')), 0, 'for the chosen period only');
 
 -- ------------------------------------------------------------------ removing a co-owner
@@ -101,6 +106,14 @@ select pg_temp.act_as(4);
 select lives_ok($$ select pg_temp.seat(5, 4) $$, 'also when the next booking is close');
 select is(pg_temp.ends(5) || ' ' || pg_temp.st(4), '00:20:00 seated', 'until it starts');
 select throws_ok($$ select pg_temp.seat(7, 5) $$, '22023', null, 'but not on top of people who are still there');
+-- T6 is due to party 8 in fifteen minutes and to party 9 in two hours; T7 to party 10 in an hour and party 11 in three.
+reset role;
+select pg_temp.book(8, '15 minutes', 6), pg_temp.book(9, '2 hours', 6), pg_temp.book(10, '1 hour', 7), pg_temp.book(11, '3 hours', 7);
+select app_hidden.promote_due_floor_holds();
+select pg_temp.act_as(4);
+select throws_ok($$ select pg_temp.seat(9, 6) $$, '22023', null, 'nor early on a table someone else is due at first');
+select throws_ok($$ select pg_temp.seat(11, 7) $$, '23P01', null, 'even while it still looks free');
+select lives_ok($$ select pg_temp.seat(8, 6) $$, 'whoever is due first can come early');
 
 -- ------------------------------------------------------------------ private events
 reset role;
@@ -119,6 +132,7 @@ select throws_ok($$ select pg_temp.next_booking(now() + interval '2 hours') $$, 
 select lives_ok($$ update public.reservations set status = 'completed' where beo_id = 'fa800000-0000-4000-8000-000000000002' $$, 'staff can complete one that has started');
 select lives_ok($$ select pg_temp.next_booking(now() + interval '2 hours') $$, 'and its remaining time is free again');
 select pg_temp.act_as(6);
+select throws_ok($$ update public.reservations set status = 'seated' where beo_id = 'fa800000-0000-4000-8000-000000000002' $$, '23505', null, 'it cannot be reopened over the booking that followed');
 select lives_ok($$ update public.crm_beos set guest_count = 25 where event_name = 'Brunch' $$, 'its details can be corrected after that time was booked');
 select is(pg_temp.booking('Brunch'), 'completed 25', 'and it stays completed');
 update public.crm_beos set status = 'cancelled' where event_name = 'Brunch';
@@ -127,6 +141,12 @@ update public.crm_beos set status = 'draft' where event_name = 'Brunch';
 update public.crm_beos set status = 'confirmed' where event_name = 'Brunch';
 select is(pg_temp.booking('Brunch'), 'completed 25', 'nor does restoring it');
 select lives_ok($$ update public.reservations set status = 'completed' where beo_id = 'fa800000-0000-4000-8000-000000000001' $$, 'a manager can complete one early');
+select throws_ok($$ select pg_temp.next_booking(now() + interval '10 days 1 hour') $$, '23505', null, 'which does not give its time away before the day');
+update public.crm_beos set status = 'cancelled' where event_name = 'Lunch';
+select is(pg_temp.booking('Lunch'), 'cancelled 20', 'and it can still be cancelled');
+update public.crm_beos set status = 'draft' where event_name = 'Lunch';
+update public.crm_beos set status = 'confirmed' where event_name = 'Lunch';
+select is(pg_temp.booking('Lunch'), 'confirmed 20', 'and restored');
 update public.crm_beos set status = 'cancelled' where event_name = 'Lunch';
 insert into public.crm_beos (id, venue_id, event_name, event_date, guest_count, status) values
   ('fa800000-0000-4000-8000-000000000003', pg_temp.venue(), 'Dinner', now() + interval '20 days', 20, 'confirmed');
@@ -141,7 +161,7 @@ select throws_ok($$ select pg_temp.next_booking(now() + interval '50 days 2 hour
 -- ------------------------------------------------------------------ erasing a guest
 reset role;
 insert into public.guests (id, venue_id, full_name, phone, email) values
-  ('fa810000-0000-4000-8000-000000000001', pg_temp.venue(), 'Ann Lee', '555-0100', null),
+  ('fa810000-0000-4000-8000-000000000001', pg_temp.venue(), 'Ann Lee', '555-0100', 'ann@lee.example'),
   ('fa810000-0000-4000-8000-000000000002', pg_temp.venue(), 'Bob Lee', '555-0100', null),
   ('fa810000-0000-4000-8000-000000000003', pg_temp.venue(), 'Cy Day', '555-0199', 'Cy@day.example');
 insert into public.reservations (venue_id, guest_id, guest_name, guest_phone, guest_email, party_size, reservation_time, status, notes) values
@@ -149,17 +169,19 @@ insert into public.reservations (venue_id, guest_id, guest_name, guest_phone, gu
   (pg_temp.venue(), null, 'ann lee ', '555-0100', null, 2, now() + interval '31 days', 'confirmed', 'a2'),
   (pg_temp.venue(), 'fa810000-0000-4000-8000-000000000002', 'Bob Lee', '555-0100', null, 2, now() + interval '32 days', 'confirmed', 'b1'),
   (pg_temp.venue(), null, 'Bob Lee', '555-0100', null, 2, now() + interval '33 days', 'confirmed', 'b2'),
-  (pg_temp.venue(), null, 'C. Day', null, 'cy@day.example', 2, now() + interval '34 days', 'confirmed', 'c1');
+  (pg_temp.venue(), null, 'C. Day', null, 'cy@day.example', 2, now() + interval '34 days', 'confirmed', 'c1'),
+  (pg_temp.venue(), null, 'A. Lee', null, 'Ann@lee.example', 2, now() + interval '35 days', 'confirmed', 'a3');
 insert into public.crm_leads (id, venue_id, guest_id, full_name, phone) values
-  ('fa820000-0000-4000-8000-000000000001', pg_temp.venue(), 'fa810000-0000-4000-8000-000000000001', 'Ann Lee', '555-0100'),
+  ('fa820000-0000-4000-8000-000000000001', pg_temp.venue(), 'fa810000-0000-4000-8000-000000000001', 'Ann M. Lee', '555-0100'),
   ('fa820000-0000-4000-8000-000000000002', pg_temp.venue(), 'fa810000-0000-4000-8000-000000000002', 'Bob Lee', '555-0100'),
   ('fa820000-0000-4000-8000-000000000003', pg_temp.venue(), null, 'Bob Lee', '555-0100');
 insert into public.crm_beos (venue_id, lead_id, event_name, event_date, guest_count, status) values
-  (pg_temp.venue(), 'fa820000-0000-4000-8000-000000000002', 'Bob''s party', now() + interval '40 days', 20, 'confirmed');
+  (pg_temp.venue(), 'fa820000-0000-4000-8000-000000000002', 'Bob''s party', now() + interval '40 days', 20, 'confirmed'),
+  (pg_temp.venue(), 'fa820000-0000-4000-8000-000000000001', 'Ann''s party', now() + interval '41 days', 20, 'confirmed');
 select pg_temp.act_as(6);
 select public.erase_guest('fa810000-0000-4000-8000-000000000001');
 select is((select string_agg(coalesce(notes, guest_name), ',' order by reservation_time) from public.reservations where reservation_time between now() + interval '29 days' and now() + interval '45 days'),
-  'Erased guest,Erased guest,b1,b2,c1,Bob Lee', 'erasing a guest erases their bookings, linked or not, and not those of someone with the same phone');
+  'Erased guest,Erased guest,b1,b2,c1,Erased guest,Bob Lee,Erased guest', 'erasing a guest erases their bookings, linked or not, and not those of someone with the same phone');
 select is((select string_agg(full_name, ',' order by id) from public.crm_leads where venue_id = pg_temp.venue()), 'Erased lead,Bob Lee,Bob Lee', 'the same for leads');
 select is((select count(*)::int from public.crm_beos where event_name = 'Bob''s party'), 1, 'and for events');
 select public.erase_guest('fa810000-0000-4000-8000-000000000003');
